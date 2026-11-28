@@ -15,13 +15,13 @@ All of the following must pass before a build is declared release-ready.
 dotnet build --configuration Release
 ```
 
-### 2. Unit tests
+### 2. Unit and component tests
 
 ```powershell
-dotnet test tests/Lantern.Core.Tests --configuration Release
+dotnet test Lantern.slnx --configuration Release
 ```
 
-All tests must pass. No skipped tests are acceptable in the unit test project.
+All selected tests must pass. Platform-specific capability skips are documented in [Testing](testing.md).
 
 ### 3. SQLite integration tests
 

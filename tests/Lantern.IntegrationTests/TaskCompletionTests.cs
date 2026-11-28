@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Component")]
 public sealed class TaskCompletionTests
 {
     [Fact]

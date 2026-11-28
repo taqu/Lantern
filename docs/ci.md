@@ -2,63 +2,24 @@
 
 This document describes the GitHub Actions CI configuration for Lantern.
 
-## Workflow Overview
+## Workflows
 
-| Workflow | File | Trigger | Purpose |
-|---|---|---|---|
-| CI | `.github/workflows/ci.yml` | Every PR and push to `main` | Build, format, unit tests, integration tests, audit, publish |
-| Native Embedding | `.github/workflows/native-embedding.yml` | Manual (`workflow_dispatch`) | GGUF model inference and hybrid search |
+| Workflow | Trigger | Tests |
+|---|---|---|
+| `ci.yml` | Branch pushes, PRs to `main`, and manual runs | Windows and Linux default suites, plus an isolated Meilisearch job |
+| `release.yml` | Version tags or manual runs | Default suite and Meilisearch qualification in separate jobs |
+| `native-embedding.yml` | Manual dispatch | Real Granite inference, hybrid search, and the crawler-to-public-search scenario |
 
-### ci.yml jobs
+The default `unit-tests` matrix runs on `windows-latest` and `ubuntu-latest`.
+It restores and builds the solution, fetches only the document fixtures from
+Git LFS, and runs xUnit categories `Unit` and `Component`.
+Publish validation runs after the matrix and smoke-tests the published
+application with synthetic cached role keys and an offline search endpoint.
+The format and dependency-audit jobs run independently after the build.
 
-| Job | Depends on | Windows runner | Description |
-|---|---|---|---|
-| `build` | — | yes | Restore NuGet packages, build in Release configuration |
-| `format` | `build` | yes | `dotnet format --verify-no-changes` |
-| `unit-tests` | `build` | yes | Run `Lantern.Embedding.Tests` and `Lantern.Core.Tests` (no external dependencies) |
-| `integration-tests` | `build` | yes | Start Meilisearch, run `Lantern.IntegrationTests` |
-| `dependency-audit` | `build` | yes | `dotnet list package --vulnerable --include-transitive` |
-| `publish-validation` | `unit-tests` + `integration-tests` | yes | `dotnet publish --runtime win-x64 --self-contained`, startup smoke test |
-
-`publish-validation` only runs when both test jobs pass.
-
-## Trigger Policy
-
-```
-ci.yml triggers on:
-  push → main
-  pull_request → main
-  workflow_dispatch
-
-native-embedding.yml triggers on:
-  workflow_dispatch only
-```
-
-Superseded pull-request runs are cancelled automatically. Pushes to `main` are never cancelled.
-
-## Windows Runners
-
-All jobs use `windows-latest` (currently Windows Server 2022, x64).
-
-Native validation requirements:
-- LlamaPure DLL loading
-- Windows filesystem behavior (path normalization, UNC paths, reparse points)
-- Native Meilisearch process execution
-- Self-contained win-x64 publishing
-
-Linux runners are not used. A passing Linux build does not validate the Windows distribution.
-
-## .NET SDK
-
-The SDK version is pinned via `global.json` to .NET 10 with `rollForward: latestFeature`.
-
-This allows any 10.x feature-band SDK while preventing accidental upgrades to .NET 11+.
-
-```json
-{ "sdk": { "version": "10.0.0", "rollForward": "latestFeature" } }
-```
-
-The `actions/setup-dotnet` action installs the SDK matching `global.json`.
+The .NET SDK in `global.json` specifies `10.0.100` with
+`rollForward: latestFeature`. See [Testing](testing.md) for local commands
+and category prerequisites.
 
 ## Meilisearch Setup
 
@@ -91,9 +52,8 @@ Meilisearch stdout and stderr are captured to `$RUNNER_TEMP/meili-out.log` and `
 
 ### Failure Policy
 
-If Meilisearch fails to start, the `integration-tests` job fails. Tests are not silently skipped.
-
-The `SkippableFact`/`Skip.If` pattern in tests checks for the `MEILI_MASTER_KEY` environment variable. Because CI sets this variable before running the tests, no Meilisearch-dependent test will be skipped. If Meilisearch is not actually reachable, the tests will fail with a connection error.
+The dedicated job runs `--filter "Category=Integration"`. An unreachable
+instance, missing test key, or failed Meilisearch task fails verification.
 
 ## NuGet Caching
 
@@ -105,25 +65,22 @@ key: {runner.os}-nuget-{hash of all .csproj files and Directory.Build.props}
 
 Cache is shared across all jobs in the same workflow run that use the same OS.
 
-## GGUF Model (native-embedding.yml)
+## GGUF Model
 
-The IBM Granite Embedding 97M Multilingual R2 model (`granite-embedding-97M-multilingual-r2.gguf`) is not present on standard GitHub-hosted runners. The `native-embedding.yml` workflow:
-
-1. Resolves the model path (default: `resources/granite-embedding-97M-multilingual-r2.gguf`).
-2. **Fails** if the file is not found. Missing model resources are not silently skipped.
-3. Runs the full test suite with `Embedding__Enabled=true` and the model path configured.
-
-Options for making the model available:
-- **Self-hosted runner**: place the model in the repository's `resources/` directory.
-- **GitHub Actions cache**: seed the cache in a separate workflow and restore it here.
-- **Alternative path**: pass `model_path` when triggering via `workflow_dispatch`.
+The manually dispatched embedding workflow checks out the Git LFS assets,
+validates the model path from the `model_path` input or
+`resources/granite-embedding-97M-multilingual-r2.gguf`, and provisions an isolated
+Meilisearch process with loopback REST embedder access. It runs the
+`EmbeddingIntegration` and `EndToEnd` categories. The selected tests start
+Lantern's LlamaPure embedding host and fail if the model is unavailable.
 
 ## Artifact Collection
 
 | Artifact name | Contents | Retention |
 |---|---|---|
-| `unit-test-results` | TRX + coverage from `Lantern.Embedding.Tests` and `Lantern.Core.Tests` | 30 days |
-| `integration-test-results` | TRX + coverage from `Lantern.IntegrationTests` | 30 days |
+| `default-test-results-Windows` / `default-test-results-Linux` | TRX and coverage from all three test projects | 30 days |
+| `integration-test-results` | TRX and coverage from real Meilisearch tests | 30 days |
+| `embedding-test-results` | TRX and coverage from real embedding and end-to-end tests | 30 days |
 | `dependency-audit` | `nuget-audit.txt` | 30 days |
 | `publish-win-x64` | `Lantern.Web.exe` + `wwwroot/` | 7 days |
 | `meilisearch-logs` | stdout/stderr (only on failure) | 7 days |
@@ -135,7 +92,7 @@ Secrets and full document content are never written to logs or artifacts.
 
 - Workflows use `permissions: contents: read` (minimal).
 - The Meilisearch master key is ephemeral, generated per run, and is not a secret (it controls only the temporary CI test instance).
-- `MEILI_MASTER_KEY` is written to `GITHUB_OUTPUT` (not `GITHUB_ENV`) so it is masked in logs when referenced with `${{ steps.meili-key.outputs.key }}`.
+- CI masks the generated master key and passes it to the dedicated test process.
 - External binary checksums are verified before execution.
 - No production credentials are required for CI.
 

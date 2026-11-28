@@ -5,9 +5,7 @@ namespace Lantern.IntegrationTests;
 
 /// <summary>
 /// Test-only <see cref="IMeilisearchClientFactory"/> that returns a single
-/// pre-constructed <see cref="MeilisearchClient"/> for every role. Used by the
-/// Meilisearch integration tests which pre-date the role-aware factory and
-/// still construct the raw client directly.
+/// pre-constructed <see cref="MeilisearchClient"/> for every role.
 /// </summary>
 internal sealed class TestMeilisearchClientFactory : IMeilisearchClientFactory
 {
@@ -22,4 +20,11 @@ internal sealed class TestMeilisearchClientFactory : IMeilisearchClientFactory
     public MeilisearchClient GetIndexingClient() => _client;
 
     public MeilisearchClient GetAdminClient() => _client;
+}
+
+internal sealed class ReadyMeilisearchCredentials(string apiKey) : IMeilisearchCredentialManager
+{
+    public bool IsReady => true;
+    public Task EnsureCredentialsAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public MeilisearchCredential GetCredential(MeilisearchCredentialRole role) => new(role, apiKey, null, null);
 }

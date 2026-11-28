@@ -1,22 +1,19 @@
 using Lantern.Infrastructure.Persistence;
 using Lantern.Web.Administration;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Component")]
 public sealed class AdministrationProvisioningTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "lantern-prov-test-" + Guid.NewGuid().ToString("N"));
-    private ProvisioningFactory _factory = null!;
+    private OfflineLanternHost _factory = null!;
 
     public async Task InitializeAsync()
     {
-        _factory = new ProvisioningFactory(_directory);
+        _factory = new OfflineLanternHost(_directory);
         // Force the application to initialize (runs migrations, provisioning)
         _ = _factory.Services;
         await Task.CompletedTask;
@@ -25,7 +22,7 @@ public sealed class AdministrationProvisioningTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await _factory.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        OfflineLanternHost.ClearDatabasePool(_directory);
         Directory.Delete(_directory, true);
     }
 
@@ -219,24 +216,5 @@ public sealed class AdministrationProvisioningTests : IAsyncLifetime
         await Auth.ProvisionAsync("admin", "first-setup-crawler-data");
         await Auth.ProvisionAsync("admin", "second-call-should-no-op");
         Assert.NotNull(await Auth.ValidateAsync("admin", "first-setup-crawler-data"));
-    }
-
-    private sealed class ProvisioningFactory(string directory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Development");
-            builder.ConfigureLogging(logging => logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Warning));
-            builder.UseSetting("Storage:DatabasePath", Path.Combine(directory, "database", "lantern.db"));
-            builder.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(directory, "keys"));
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> {
-                ["Meilisearch:Url"] = "http://127.0.0.1:1",
-                ["Meilisearch:IndexName"] = "prov-test-index",
-                ["MeilisearchProcess:Managed"] = "false",
-                // Override any DevAdmin User Secrets so tests start with an unpopulated database.
-                ["DevAdmin:Username"] = "",
-                ["DevAdmin:Password"] = ""
-            }));
-        }
     }
 }

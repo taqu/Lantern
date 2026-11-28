@@ -32,6 +32,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch test fixtures
+        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
+
       - name: Read version
         id: version
         run: |
@@ -55,10 +58,9 @@ jobs:
       - name: Format check
         run: dotnet format --verify-no-changes
 
-      - name: Unit tests
+      - name: Unit and component tests
         run: >
           dotnet test --configuration Release --no-build
-          --filter "Category!=Integration"
           --logger "trx;LogFileName=unit-tests.trx"
 
       - name: Upload unit test results
@@ -114,28 +116,32 @@ jobs:
       - name: Start Meilisearch
         run: |
           $key = -join ((1..48) | ForEach-Object { [char](Get-Random -Min 65 -Max 90) })
-          $env:MEILI_MASTER_KEY_CI = $key
+          Write-Output "::add-mask::$key"
+          $db = Join-Path $env:RUNNER_TEMP "lantern-meili-db"
           echo "MEILI_MASTER_KEY=$key" >> $env:GITHUB_ENV
           $proc = Start-Process 'C:\meilisearch\meilisearch.exe' `
-            -ArgumentList '--http-addr','127.0.0.1:17700','--no-analytics','--db-path','C:\meili-data' `
+            -ArgumentList "--http-addr 127.0.0.1:17700 --env production --no-analytics --db-path `"$db`"" `
             -Environment @{ MEILI_MASTER_KEY = $key } `
-            -PassThru
+            -WindowStyle Hidden -PassThru
           echo "MEILI_PID=$($proc.Id)" >> $env:GITHUB_ENV
           $deadline = (Get-Date).AddSeconds(30)
-          while ((Get-Date) -lt $deadline) {
+          $ready = $false
+          while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
             try {
-              $r = Invoke-WebRequest 'http://127.0.0.1:17700/health' -UseBasicParsing -TimeoutSec 2 -EA SilentlyContinue
-              if ($r.StatusCode -eq 200) { Write-Host "Meilisearch ready"; break }
+              $ready = (Invoke-RestMethod 'http://127.0.0.1:17700/health' -TimeoutSec 2).status -eq 'available'
             } catch {}
+            if ($ready) { break }
             Start-Sleep 2
           }
+          if (-not $ready) { throw 'Meilisearch did not become ready.' }
 
       - name: Run integration tests
         env:
           MEILI_HOST: 'http://127.0.0.1:17700'
         run: >
           dotnet test tests/Lantern.IntegrationTests
-          --configuration Release --no-build
+          --configuration Release --no-restore
+          --filter "Category=Integration"
           --logger "trx;LogFileName=integration-tests.trx"
 
       - name: Stop Meilisearch

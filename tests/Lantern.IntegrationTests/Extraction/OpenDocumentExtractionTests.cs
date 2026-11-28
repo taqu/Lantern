@@ -13,6 +13,7 @@ namespace Lantern.IntegrationTests.Extraction;
 /// <c>content.xml</c>. This exercises the real <see cref="OdfPackageReader"/>
 /// and the XML parsing paths of each extractor without pulling in LibreOffice.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class OpenDocumentExtractionTests : IDisposable
 {
     private readonly string _tempDir =

@@ -2,20 +2,45 @@ using Lantern.Core.Search;
 
 namespace Lantern.Core.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class DocumentNormalizationTests
 {
+    public static IEnumerable<object[]> EquivalentFilePaths()
+    {
+        if(OperatingSystem.IsWindows()) {
+            yield return [@"C:\Docs\a.txt", "c:/docs/./a.txt"];
+            yield return [@"\\server\share\a.txt", "//SERVER/share/folder/../a.txt"];
+        } else {
+            yield return ["/docs/a.txt", "/docs/./a.txt"];
+            yield return ["/docs/a.txt", "/docs/folder/../a.txt"];
+        }
+    }
+
     [Theory]
-    [InlineData(@"C:\Docs\a.txt", "c:/docs/./a.txt")]
-    [InlineData(@"\\server\share\a.txt", "//SERVER/share/folder/../a.txt")]
-    public void FileIdentityIgnoresWindowsCaseAndSeparators(string a, string b) =>
+    [MemberData(nameof(EquivalentFilePaths))]
+    public void FileIdentityNormalizesEquivalentPaths(string a, string b) =>
         Assert.Equal(DocumentIdentity.Generate("file", "source", a), DocumentIdentity.Generate("file", "source", b));
+
+    [Fact]
+    public void FileIdentityUsesPlatformCaseRules()
+    {
+        string upper = OperatingSystem.IsWindows() ? @"C:\DOCS\A.TXT" : "/DOCS/A.TXT";
+        string lower = OperatingSystem.IsWindows() ? @"c:\docs\a.txt" : "/docs/a.txt";
+        string first = DocumentIdentity.Generate("file", "source", upper);
+        string second = DocumentIdentity.Generate("file", "source", lower);
+        if(OperatingSystem.IsWindows())
+            Assert.Equal(first, second);
+        else
+            Assert.NotEqual(first, second);
+    }
 
     [Fact]
     public void IdentitySeparatesSourcesAndUnambiguousComponents()
     {
+        string path = OperatingSystem.IsWindows() ? @"C:\a.txt" : "/a.txt";
         Assert.NotEqual(DocumentIdentity.Generate("web", "ab", "https://example.com/c"), DocumentIdentity.Generate("web", "a", "https://example.com/bc"));
-        Assert.NotEqual(DocumentIdentity.Generate("file", "a", @"C:\a.txt"), DocumentIdentity.Generate("file", "b", @"C:\a.txt"));
-        Assert.Matches("^[0-9a-f]{64}$", DocumentIdentity.Generate("file", "a", @"C:\a.txt"));
+        Assert.NotEqual(DocumentIdentity.Generate("file", "a", path), DocumentIdentity.Generate("file", "b", path));
+        Assert.Matches("^[0-9a-f]{64}$", DocumentIdentity.Generate("file", "a", path));
     }
 
     [Fact]
@@ -31,10 +56,11 @@ public sealed class DocumentNormalizationTests
     [Fact]
     public void NormalizePreservesTextAndDisplayPathAndConvertsMetadata()
     {
+        string path = OperatingSystem.IsWindows() ? @"C:\Docs\日本語.TXT" : "/docs/日本語.TXT";
         SearchDocument doc = DocumentNormalizer.Normalize(new SearchDocument {
             SourceId = "files",
             SourceType = "file",
-            Path = @"C:\Docs\日本語.TXT",
+            Path = path,
             Title = "  日本語 Title\0  ",
             Content = "日本語 English\r\n  punctuation！\t\0next\rline",
             MimeType = " TEXT/PLAIN ",
@@ -43,7 +69,7 @@ public sealed class DocumentNormalizationTests
         });
         Assert.Equal("日本語 Title", doc.Title);
         Assert.Equal("日本語 English\n  punctuation！\tnext\nline", doc.Content);
-        Assert.Equal(@"C:\Docs\日本語.TXT", doc.Path);
+        Assert.Equal(path, doc.Path);
         Assert.Equal(".txt", doc.Extension);
         Assert.Equal("text/plain", doc.MimeType);
         Assert.Equal(TimeSpan.Zero, doc.ModifiedAt!.Value.Offset);

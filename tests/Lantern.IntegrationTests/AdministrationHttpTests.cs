@@ -3,23 +3,21 @@ using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Lantern.Core.Administration;
 using Lantern.Web.Administration;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Component")]
 public sealed class AdministrationHttpTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "lantern-http-test-" + Guid.NewGuid().ToString("N"));
-    private AdministrationFactory _factory = null!;
+    private OfflineLanternHost _factory = null!;
     private HttpClient _client = null!;
 
     public async Task InitializeAsync()
     {
-        _factory = new AdministrationFactory(_directory);
+        _factory = new OfflineLanternHost(_directory);
         _client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         await _factory.Services.GetRequiredService<AdministratorAuthentication>().ProvisionAsync("admin", "http-test-long-password");
     }
@@ -28,7 +26,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
     {
         _client.Dispose();
         await _factory.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        OfflineLanternHost.ClearDatabasePool(_directory);
         Directory.Delete(_directory, true);
     }
 
@@ -73,7 +71,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         await PostAsync("/admin/actions/settings", await TokenAsync("/admin/settings"), ("displayName", "Persistent Portal"));
         _client.Dispose();
         await _factory.DisposeAsync();
-        _factory = new AdministrationFactory(_directory);
+        _factory = new OfflineLanternHost(_directory);
         _client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         _client.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync("/admin/settings")).StatusCode);
@@ -120,8 +118,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         string settingsHtml = await _client.GetStringAsync("/admin/settings");
         Assert.DoesNotContain("PasswordHash", settingsHtml);
         Assert.DoesNotContain("http-test-long-password", settingsHtml);
-        string? key = System.Environment.GetEnvironmentVariable("MEILI_API_KEY");
-        Assert.False(!string.IsNullOrEmpty(key) && settingsHtml.Contains(key, StringComparison.Ordinal));
+        Assert.DoesNotContain(OfflineLanternHost.ApiKey, settingsHtml, StringComparison.Ordinal);
         HttpResponseMessage noCsrf = await _client.PostAsync("/admin/actions/settings", new FormUrlEncodedContent(new Dictionary<string, string> { ["displayName"] = "CSRF" }));
         Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
         Assert.Equal("/admin/settings?saved=true", (await PostAsync("/admin/actions/settings", await TokenAsync("/admin/settings"), ("displayName", "社内 Portal"))).Headers.Location!.ToString());
@@ -172,25 +169,6 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
             HttpResponseMessage response = await _client.GetAsync(path);
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             Assert.StartsWith("https://localhost/account/login", response.Headers.Location!.ToString());
-        }
-    }
-
-    private sealed class AdministrationFactory(string directory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Development");
-            builder.ConfigureLogging(logging => logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Warning));
-            builder.UseSetting("Storage:DatabasePath", Path.Combine(directory, "database", "lantern.db"));
-            builder.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(directory, "keys"));
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> {
-                ["Meilisearch:Url"] = "http://127.0.0.1:1",
-                ["Meilisearch:IndexName"] = "http-test-index",
-                ["MeilisearchProcess:Managed"] = "false",
-                // Override any DevAdmin User Secrets so tests start with an unpopulated database.
-                ["DevAdmin:Username"] = "",
-                ["DevAdmin:Password"] = ""
-            }));
         }
     }
 }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Lantern.IntegrationTests.Web;
 
+[Trait("Category", "Component")]
 public class RobotsPolicyTests
 {
     private static HttpClient MakeClient(string url, string content, System.Net.HttpStatusCode statusCode = System.Net.HttpStatusCode.OK)

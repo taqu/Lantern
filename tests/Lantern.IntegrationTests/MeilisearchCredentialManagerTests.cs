@@ -12,6 +12,7 @@ namespace Lantern.IntegrationTests;
 /// cache (the layout operators seed when pointing Lantern at an externally
 /// managed Meilisearch instance).
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class MeilisearchCredentialManagerTests : IDisposable
 {
     private readonly string _dir =

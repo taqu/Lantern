@@ -113,16 +113,15 @@ corpus completely, explicitly rebuild it from the desired normalized collection.
 
 ## Verification
 
-Use a native Meilisearch executable (`scripts/download-meilisearch.ps1` and
-`scripts/start-meilisearch.ps1`) and set `MEILI_MASTER_KEY`, optionally `MEILI_HOST`.
-Keep that instance separate from production. New Phase 2 tests create unique
-`lantern-phase2-test-<guid>` indexes and remove them afterwards; older integration tests
-use their existing dedicated `integration-test` and `searchservice-test` names.
-Integration tests skip when `MEILI_MASTER_KEY` is absent.
+The default test command verifies indexing logic with controlled dependencies.
+For real Meilisearch verification, provision an isolated instance, set
+`MEILI_MASTER_KEY` and optionally `MEILI_HOST`, then select `Category=Integration`.
+The real-service tests create and remove uniquely named indexes. See [Testing](testing.md).
 
 ```powershell
 dotnet build Lantern.slnx --artifacts-path artifacts\phase2
 dotnet test Lantern.slnx --artifacts-path artifacts\phase2 --no-build
+dotnet test tests/Lantern.IntegrationTests --artifacts-path artifacts\phase2 --no-build --filter 'Category=Integration'
 ```
 
 Core tests cover identity and normalization. The integration test project contains batch

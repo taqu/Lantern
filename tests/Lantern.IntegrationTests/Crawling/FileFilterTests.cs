@@ -3,15 +3,20 @@ using Lantern.Crawling.Files;
 
 namespace Lantern.IntegrationTests.Crawling;
 
-public sealed class FileFilterTests
+[Trait("Category", "Component")]
+public sealed class FileFilterTests : IDisposable
 {
-    private static FileCrawlerConfiguration Config(
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("lantern-filter-");
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private FileCrawlerConfiguration Config(
         IReadOnlyList<string>? extensions = null,
         IReadOnlyList<string>? excludedDirs = null,
         int maxFileSizeMB = 100) =>
         new() {
             CrawlerId = Guid.NewGuid(),
-            RootPath = @"C:\test",
+            RootPath = _directory.FullName,
             IncludedExtensions = extensions ?? [".pdf", ".txt"],
             ExcludedDirectories = excludedDirs ?? ["node_modules", ".git"],
             MaxFileSizeMB = maxFileSizeMB
@@ -81,23 +86,13 @@ public sealed class FileFilterTests
         Assert.True(filter.ShouldIncludeFile(file));
     }
 
-    private static FileInfo CreateFile(string name, long length)
+    private FileInfo CreateFile(string name, long length)
     {
-        // FileInfo with a fake path; we only need Name, Extension, Length for filtering logic
-        // Use a temp path format so FileInfo doesn't try to stat a real file
-        string dir = Path.GetTempPath();
-        FileInfo info = new FileInfo(Path.Combine(dir, name));
-        // We can't set Length on FileInfo directly — instead test using actual temp files
-        using FileStream tmp = File.Create(info.FullName);
-        tmp.SetLength(length);
-        tmp.Flush();
-        return new FileInfo(info.FullName);
+        string path = Path.Combine(_directory.FullName, name);
+        using FileStream file = File.Create(path);
+        file.SetLength(length);
+        return new FileInfo(path);
     }
 
-    private static DirectoryInfo CreateDir(string name)
-    {
-        string path = Path.Combine(Path.GetTempPath(), name);
-        Directory.CreateDirectory(path);
-        return new DirectoryInfo(path);
-    }
+    private DirectoryInfo CreateDir(string name) => _directory.CreateSubdirectory(name);
 }

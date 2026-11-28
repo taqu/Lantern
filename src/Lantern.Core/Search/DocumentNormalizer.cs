@@ -9,6 +9,12 @@ public static class DocumentIdentity
     public static string FilePath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if(!OperatingSystem.IsWindows()) {
+            if(!Path.IsPathFullyQualified(path))
+                throw new ArgumentException("An absolute file path is required.", nameof(path));
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+
         path = path.Replace('/', '\\');
         if(!(path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\') &&
             !path.StartsWith(@"\\", StringComparison.Ordinal))
@@ -33,7 +39,7 @@ public static class DocumentIdentity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceId);
         string canonical = sourceType switch {
-            "file" => FilePath(location).ToUpperInvariant(),
+            "file" => OperatingSystem.IsWindows() ? FilePath(location).ToUpperInvariant() : FilePath(location),
             "web" => WebUri(location),
             _ => throw new ArgumentException("Source type must be file or web.", nameof(sourceType))
         };

@@ -2,6 +2,7 @@ using Lantern.Core.Extraction;
 
 namespace Lantern.IntegrationTests.Extraction;
 
+[Trait("Category", "Unit")]
 public sealed class ExtractionModelTests
 {
     [Fact]

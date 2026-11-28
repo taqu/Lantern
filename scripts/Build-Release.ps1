@@ -80,11 +80,11 @@ $LLAMA_VERSION = '1.0.4'
 # ── Optional tests ────────────────────────────────────────────────────────────
 
 if (-not $SkipTests) {
-    Write-Step "Running unit tests..."
-    & dotnet test $RepoRoot --configuration Release --filter 'Category!=Integration' --no-build 2>&1 |
+    Write-Step "Running unit and component tests..."
+    & dotnet test (Join-Path $RepoRoot "Lantern.slnx") --configuration Release 2>&1 |
         Select-String -Pattern 'Passed|Failed|Error|Skipped' | Select-Object -Last 5
-    if ($LASTEXITCODE -ne 0) { Write-Fail "Unit tests failed" }
-    Write-OK "Unit tests passed"
+    if ($LASTEXITCODE -ne 0) { Write-Fail "Unit or component tests failed" }
+    Write-OK "Unit and component tests passed"
 }
 
 # ── Publish ───────────────────────────────────────────────────────────────────

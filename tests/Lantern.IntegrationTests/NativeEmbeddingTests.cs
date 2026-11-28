@@ -23,33 +23,20 @@ using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests;
 
+[Collection(nameof(RealEmbeddingTests))]
 public sealed class NativeEmbeddingTests(ITestOutputHelper output)
 {
-    [SkippableFact]
-    [Trait("Category", "NativeEmbedding")]
+    [Fact]
+    [Trait("Category", "EndToEnd")]
     public async Task GraniteProducesStoredVectorsAndSemanticHits()
     {
-        string? path = Environment.GetEnvironmentVariable("MODEL_PATH");
-        Skip.If(path == null, "Set MODEL_PATH and MEILI_HOST to run native vector indexing.");
-        Assert.True(File.Exists(path), $"Missing GGUF: {path}");
-        string hostUrl = Environment.GetEnvironmentVariable("MEILI_HOST") ?? throw new InvalidOperationException("Missing MEILI_HOST");
-        var builder = Host.CreateApplicationBuilder();
-        builder.Logging.ClearProviders().AddSimpleConsole(o => o.TimestampFormat = "HH:mm:ss.fff ").AddFilter("Lantern.Embedding.EmbeddingServer", LogLevel.Debug);
-        builder.Services.AddLanternEmbedding(builder.Configuration);
-        builder.Services.Configure<EmbeddingOptions>(o => {
-            o.ModelPath = path!;
-            o.Port = 17703;
-        });
-        using var host = builder.Build();
+        string hostUrl = MeilisearchTestSettings.Host;
+        string key = MeilisearchTestSettings.RequireMasterKey();
+        using var host = EmbeddingTestHost.Create();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
-        await host.StartAsync(deadline.Token);
         try {
-            var state = host.Services.GetRequiredService<EmbeddingServiceStatus>();
-            while(state.Status is ModelStatus.Loading or ModelStatus.NotLoaded)
-                await Task.Delay(100, deadline.Token);
-            Assert.True(state.IsReady, state.Message);
-            await state.Listening.WaitAsync(deadline.Token);
-            const string endpoint = "http://127.0.0.1:17703/embed";
+            EmbeddingServiceStatus state = await EmbeddingTestHost.StartAsync(host, deadline.Token);
+            string endpoint = EmbeddingTestHost.Endpoint.AbsoluteUri;
             using var http = new HttpClient();
             var referenceVectors = new Dictionary<string, float[]>();
             foreach(string text in new[] { "Hello world.", "パフォーマンス計測", "GPU rendering performance analysis.", "リアルタイムレンダリングにおける\nシェーダーの最適化について説明する。" }) {
@@ -66,7 +53,6 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             }
 
             string uid = $"native-granite-{Guid.NewGuid():N}";
-            string? key = Environment.GetEnvironmentVariable("MEILI_MASTER_KEY");
             var client = new MeilisearchClient(hostUrl, key);
             async Task Wait(TaskInfo task) {
                 var result = await client.WaitForTaskAsync(task.TaskUid, timeoutMs: 60000, cancellationToken: deadline.Token);
@@ -147,7 +133,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 await IndexGroup(0);
                 await Task.WhenAll(IndexGroup(1), IndexGroup(2));
             } finally {
-                await client.DeleteIndexAsync(uid);
+                await client.DeleteTestIndexAsync(uid);
             }
         } finally {
             await host.StopAsync();
@@ -163,6 +149,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             foreach(string file in new[] { "rendering.pdf", "テスト.pptx" })
                 File.Copy(Path.Combine(AppContext.BaseDirectory, "data", file), Path.Combine(files, file));
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+                ["Meilisearch:Url"] = MeilisearchTestSettings.Host,
                 ["Meilisearch:IndexName"] = parentIndex,
                 ["HybridSearch:ChunkIndexName"] = uid,
                 ["HybridSearch:EmbedderName"] = name,
@@ -198,12 +185,14 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 web.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(root.FullName, "keys"));
                 web.UseSetting("MeilisearchProcess:Managed", "false");
                 web.UseSetting("Embedding:Enabled", "false");
+                web.UseSetting("LANTERN_ADMIN_USERNAME", "");
+                web.UseSetting("LANTERN_ADMIN_PASSWORD", "");
                 web.ConfigureLogging(logging => logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Warning));
                 web.ConfigureAppConfiguration((_, configuration) => configuration.AddConfiguration(config));
                 web.ConfigureServices(registrations => {
                     registrations.AddDataProtection().UseEphemeralDataProtectionProvider();
                     registrations.AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(client));
-                    registrations.AddSingleton<IMeilisearchCredentialManager>(new ReadyCredentials());
+                    registrations.AddSingleton<IMeilisearchCredentialManager>(new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()));
                 });
             })) {
                 using var anonymous = web.CreateClient(new WebApplicationFactoryClientOptions {
@@ -224,7 +213,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             };
             await repository.SaveAsync(failed, ct);
             using var reconciliation = new MeilisearchTaskReconciliationService(repository,
-                new TestMeilisearchClientFactory(client), new ReadyCredentials(), Options.Create(new MeilisearchOptions()),
+                new TestMeilisearchClientFactory(client), new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()), Options.Create(new MeilisearchOptions()),
                 NullLogger<MeilisearchTaskReconciliationService>.Instance);
             await reconciliation.StartAsync(ct);
             while((await repository.FindPendingIndexingAsync(5, ct)).Count != 0)
@@ -238,19 +227,15 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             Assert.Contains(invalid.TaskUid.ToString(), persisted.LastError);
             Assert.Contains(terminal.Error["code"], persisted.LastError);
         } finally {
-            await client.DeleteIndexAsync(parentIndex);
-            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder {
-                DataSource = Path.Combine(root.FullName, "public.db"), ForeignKeys = true
-            }.ToString());
-            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
-            root.Delete(true);
+            try {
+                await client.DeleteTestIndexAsync(parentIndex);
+            } finally {
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder {
+                    DataSource = Path.Combine(root.FullName, "public.db"), ForeignKeys = true
+                }.ToString());
+                Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+                root.Delete(true);
+            }
         }
-    }
-
-    private sealed class ReadyCredentials : IMeilisearchCredentialManager
-    {
-        public bool IsReady => true;
-        public Task EnsureCredentialsAsync(CancellationToken ct) => Task.CompletedTask;
-        public MeilisearchCredential GetCredential(MeilisearchCredentialRole role) => throw new NotSupportedException();
     }
 }

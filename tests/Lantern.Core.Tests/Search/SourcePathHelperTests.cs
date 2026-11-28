@@ -2,6 +2,7 @@ using Lantern.Core.Search;
 
 namespace Lantern.Core.Tests.Search;
 
+[Trait("Category", "Unit")]
 public sealed class SourcePathHelperTests
 {
     // -----------------------------------------------------------------------

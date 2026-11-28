@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../../samples/documents/sample.*" Link="samples/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="data\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

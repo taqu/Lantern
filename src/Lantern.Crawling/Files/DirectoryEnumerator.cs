@@ -88,7 +88,10 @@ public sealed class DirectoryEnumerator(ILogger<DirectoryEnumerator> logger)
         state.Completed = true;
     }
 
-    private static bool IsDescendantOf(string root, string path) =>
-        path.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
-        (path.Length == root.Length || path[root.Length] == Path.DirectorySeparatorChar);
+    private static bool IsDescendantOf(string root, string path)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, comparison);
+    }
 }

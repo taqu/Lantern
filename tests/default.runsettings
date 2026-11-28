@@ -1,0 +1,5 @@
+<RunSettings>
+  <RunConfiguration>
+    <TestCaseFilter>Category=Unit|Category=Component</TestCaseFilter>
+  </RunConfiguration>
+</RunSettings>

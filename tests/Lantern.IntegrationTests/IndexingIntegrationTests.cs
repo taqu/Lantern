@@ -5,28 +5,25 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Integration")]
 public sealed class IndexingIntegrationTests : IAsyncLifetime
 {
     private readonly string _name = $"lantern-phase2-test-{Guid.NewGuid():N}";
-    private readonly string? _key = Environment.GetEnvironmentVariable("MEILI_MASTER_KEY");
-    private MeilisearchCredentialManager _meilisearchCredentialManager = null!;
+    private readonly string _key = MeilisearchTestSettings.RequireMasterKey();
     private MeilisearchClient _client = null!;
     private MeilisearchIndexingService _service = null!;
 
     public Task InitializeAsync()
     {
-        _client = new(Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://localhost:7700", _key ?? "");
+        _client = new(MeilisearchTestSettings.Host, _key);
         _service = new(new TestMeilisearchClientFactory(_client), new MeilisearchOptions { IndexName = _name, MaxDocumentsPerBatch = 2 }, NullLogger<MeilisearchIndexingService>.Instance);
         return Task.CompletedTask;
     }
 
     public async Task DisposeAsync()
     {
-        if(_key == null) return;
-        try {
-            await _client.GetIndexAsync(_name);
-            await _service.WaitAsync((await _client.DeleteIndexAsync(_name)).TaskUid, "test cleanup");
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") { }
+        if(_client != null)
+            await _client.DeleteTestIndexAsync(_name);
     }
 
     private static SearchDocument Doc(int i, string content = "日本語 lantern foundation") => new() {
@@ -39,10 +36,9 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Size = 100
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task ConfigureUpsertSearchUpdateDeleteAndRebuild()
     {
-        Skip.If(_key == null, "Set MEILI_MASTER_KEY to run against a real Meilisearch instance.");
         await _service.EnsureIndexAsync();
         await _service.EnsureIndexAsync();
         Meilisearch.Index index = await _client.GetIndexAsync(_name);
@@ -68,7 +64,7 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Assert.Equal("https://example.com/0", hit.Uri);
         Assert.Equal("web", hit.SourceType);
         Assert.Equal("text/html", hit.MimeType);
-        MeilisearchOptions searchOpts = new MeilisearchOptions { Url = Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://localhost:7700", IndexName = _name };
+        MeilisearchOptions searchOpts = new MeilisearchOptions { Url = MeilisearchTestSettings.Host, IndexName = _name };
         MeilisearchSearchService search = new MeilisearchSearchService(new TestMeilisearchClientFactory(_client), searchOpts,
             NullLogger<MeilisearchSearchService>.Instance, _service);
         SearchPageResponse page = await search.SearchPageAsync("replacement", 1);
@@ -91,10 +87,9 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain(indexes.Results, i => i.Uid.StartsWith(_name + "-rebuild-", StringComparison.Ordinal));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FailedTaskIsReportedWithTaskIdentity()
     {
-        Skip.If(_key == null, "Set MEILI_MASTER_KEY to run against a real Meilisearch instance.");
         await _service.EnsureIndexAsync();
         TaskInfo task = await _client.Index(_name).AddDocumentsAsync(new[] { new { id = "invalid id with spaces" } });
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.WaitAsync(task.TaskUid, "invalid document"));
@@ -102,19 +97,17 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Assert.Contains("invalid_document_id", error.Message);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CancellationDoesNotReportSuccess()
     {
-        Skip.If(_key == null, "Set MEILI_MASTER_KEY to run against a real Meilisearch instance.");
         using CancellationTokenSource cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.UpsertAsync(Doc(0), cts.Token));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EnsureIndexAsync_ExistingEmptyIndexWithNoPrimaryKey_AssignsPrimaryKeyAndSucceeds()
     {
-        Skip.If(_key == null, "Set MEILI_MASTER_KEY to run against a real Meilisearch instance.");
         // Pre-create the index without a primary key (simulating a legacy or manually-created index)
         TaskInfo create = await _client.CreateIndexAsync(_name);
         await _service.WaitAsync(create.TaskUid, "create keyless index");
@@ -127,10 +120,9 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Assert.Equal("id", after.PrimaryKey);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EnsureIndexAsync_ExistingIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError()
     {
-        Skip.If(_key == null, "Set MEILI_MASTER_KEY to run against a real Meilisearch instance.");
         TaskInfo create = await _client.CreateIndexAsync(_name, "url");
         await _service.WaitAsync(create.TaskUid, "create incompatible index");
 

@@ -2,6 +2,7 @@ using Lantern.Infrastructure.Search;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Unit")]
 public sealed class DocumentBatcherTests
 {
     [Fact]

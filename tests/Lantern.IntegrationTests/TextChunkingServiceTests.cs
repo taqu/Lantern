@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Unit")]
 public sealed class TextChunkingServiceTests
 {
     private static TextChunkingService CreateService(int targetTokens = 512, int maxTokens = 768)

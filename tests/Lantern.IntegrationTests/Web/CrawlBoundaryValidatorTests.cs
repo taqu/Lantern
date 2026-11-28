@@ -3,6 +3,7 @@ using Lantern.Crawling.Web;
 
 namespace Lantern.IntegrationTests.Web;
 
+[Trait("Category", "Unit")]
 public class CrawlBoundaryValidatorTests
 {
     private static WebCrawlerConfiguration MakeConfig(
@@ -165,8 +166,7 @@ public class CrawlBoundaryValidatorTests
     public async Task ValidateHostAsync_LoopbackHost_ReturnsFalseWithLoopbackReason()
     {
         CrawlBoundaryValidator validator = new CrawlBoundaryValidator();
-        // localhost resolves to 127.0.0.1 which is loopback — always blocked
-        var (allowed, reason) = await validator.ValidateHostAsync("localhost", ["localhost"]);
+        var (allowed, reason) = await validator.ValidateHostAsync("127.0.0.1", ["127.0.0.1"]);
         Assert.False(allowed);
         Assert.NotNull(reason);
         Assert.Contains("loopback", reason, StringComparison.OrdinalIgnoreCase);

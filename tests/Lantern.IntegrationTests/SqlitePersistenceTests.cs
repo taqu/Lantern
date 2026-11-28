@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Component")]
 public sealed class SqlitePersistenceTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "lantern-sqlite-test-" + Guid.NewGuid().ToString("N"));
@@ -37,7 +38,9 @@ public sealed class SqlitePersistenceTests : IAsyncLifetime
         await service.SaveAsync(new ApplicationSetting { DisplayName = "First" });
         await service.SaveAsync(new ApplicationSetting { DisplayName = "社内 Lantern" });
         await using(LanternDbContext db = await Factory.CreateDbContextAsync()) {
-            Assert.Equal(8, (await db.Database.GetAppliedMigrationsAsync()).Count());
+            string[] applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+            Assert.Contains("20261127000000_AddPendingMeilisearchTask", applied);
+            Assert.Equal(db.Database.GetMigrations(), applied);
             Assert.False(db.Database.HasPendingModelChanges());
             await db.Database.MigrateAsync();
         }

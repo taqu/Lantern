@@ -11,6 +11,7 @@ namespace Lantern.IntegrationTests.Jobs;
 /// Verifies that the SemaphoreSlim-based dispatcher does not generate
 /// OperationCanceledException during normal polling intervals.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class JobDispatcherServiceTests
 {
     private static IOptions<JobOptions> FastOptions() =>

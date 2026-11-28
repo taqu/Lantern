@@ -2,6 +2,7 @@ using Lantern.Crawling.Web;
 
 namespace Lantern.IntegrationTests.Web;
 
+[Trait("Category", "Unit")]
 public class UrlNormalizerTests
 {
     // --- TryNormalize ---

@@ -3,6 +3,7 @@ using Lantern.Core.Administration;
 
 namespace Lantern.Core.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class AdministrationModelTests
 {
     [Theory]
