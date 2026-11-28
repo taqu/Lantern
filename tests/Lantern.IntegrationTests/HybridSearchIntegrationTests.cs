@@ -1,6 +1,7 @@
 using Lantern.Core.Search;
 using Lantern.Infrastructure.Search;
 using Meilisearch;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -9,22 +10,14 @@ namespace Lantern.IntegrationTests;
 /// <summary>
 /// Integration tests for hybrid (semantic + keyword) search via MeilisearchSearchService.
 ///
-/// Required environment variables:
-///   MEILI_MASTER_KEY   — Meilisearch master key; tests are skipped when absent.
-///   MEILI_HOST         — Meilisearch base URL (default: http://localhost:7700).
-///
-/// Optional:
-///   MEILI_EMBED_URL    — REST embedder URL (e.g. http://127.0.0.1:7703/embed).
-///                        When set, tests that require a live embedder are executed.
-///                        When absent those tests are skipped.
+/// Uses an isolated Meilisearch instance and, for embedding cases, a real REST embedder.
 /// </summary>
+[Collection(nameof(RealEmbeddingTests))]
 public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 {
-    private const double TimeoutMs = 30_000;
-
-    private readonly string? _masterKey;
+    private readonly string _masterKey;
     private readonly string _host;
-    private readonly string? _embedUrl;
+    private IHost? _embeddingHost;
 
     private readonly string _docIndex;
     private readonly string _chunkIndex;
@@ -36,9 +29,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     public HybridSearchIntegrationTests()
     {
-        _masterKey = Environment.GetEnvironmentVariable("MEILI_MASTER_KEY");
-        _host = Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://localhost:7700";
-        _embedUrl = Environment.GetEnvironmentVariable("MEILI_EMBED_URL");
+        _masterKey = MeilisearchTestSettings.RequireMasterKey();
+        _host = MeilisearchTestSettings.Host;
 
         string suffix = $"{Guid.NewGuid():N}";
         _docIndex = $"hybrid-test-docs-{suffix}";
@@ -47,7 +39,6 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     public Task InitializeAsync()
     {
-        if(_masterKey == null) return Task.CompletedTask;
 
         _rawClient = new MeilisearchClient(_host, _masterKey);
         _hybridOptions = new HybridSearchOptions {
@@ -71,37 +62,37 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_rawClient == null) return;
-        foreach(string uid in new[] { _docIndex, _chunkIndex }) {
+        try {
+            if(_rawClient == null) return;
             try {
-                TaskInfo del = await _rawClient.DeleteIndexAsync(uid);
-                await _rawClient.WaitForTaskAsync(del.TaskUid, timeoutMs: TimeoutMs);
-            } catch { }
+                await _rawClient.DeleteTestIndexAsync(_chunkIndex);
+            } finally {
+                await _rawClient.DeleteTestIndexAsync(_docIndex);
+            }
+        } finally {
+            if(_embeddingHost != null) {
+                using(_embeddingHost)
+                    await _embeddingHost.StopAsync();
+            }
         }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private async Task EnsureChunkIndexWithDocumentsAsync(IEnumerable<SearchChunk> chunks)
+    private async Task EnsureChunkIndexWithDocumentsAsync(IReadOnlyList<SearchChunk> chunks)
     {
-        // Drop any leftover index.
-        try {
-            TaskInfo del = await _rawClient!.DeleteIndexAsync(_chunkIndex);
-            await _rawClient.WaitForTaskAsync(del.TaskUid, timeoutMs: TimeoutMs);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") { }
-
         TaskInfo create = await _rawClient!.CreateIndexAsync(_chunkIndex, "id");
-        await _rawClient.WaitForTaskAsync(create.TaskUid, timeoutMs: TimeoutMs);
+        await _rawClient!.WaitForSuccessAsync(create);
 
         Meilisearch.Index index = _rawClient.Index(_chunkIndex);
         TaskInfo settings = await index.UpdateSettingsAsync(new Settings {
             SearchableAttributes = ["title", "sectionTitle", "content"],
             FilterableAttributes = ["documentId", "sourceId", "sourceType", "extension", "categoryIds"],
         });
-        await _rawClient.WaitForTaskAsync(settings.TaskUid, timeoutMs: TimeoutMs);
+        await _rawClient!.WaitForSuccessAsync(settings);
 
-        TaskInfo add = await index.AddDocumentsAsync(chunks.ToList(), primaryKey: "id");
-        await _rawClient.WaitForTaskAsync(add.TaskUid, timeoutMs: TimeoutMs);
+        if(chunks.Count > 0)
+            await _rawClient.WaitForSuccessAsync(await index.AddDocumentsAsync(chunks, primaryKey: "id"));
     }
 
     private async Task ConfigureEmbedderAsync()
@@ -109,7 +100,13 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(_rawClient!),
             Options.Create(_hybridOptions), Options.Create(_meiliOptions), NullLogger<EmbedderConfigurationService>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await config.ConfigureEmbedderAsync(_embedUrl!, timeout.Token);
+        string? endpoint = Environment.GetEnvironmentVariable("MEILI_EMBED_URL");
+        if(string.IsNullOrWhiteSpace(endpoint)) {
+            _embeddingHost = EmbeddingTestHost.Create();
+            await EmbeddingTestHost.StartAsync(_embeddingHost, timeout.Token);
+            endpoint = EmbeddingTestHost.Endpoint.AbsoluteUri;
+        }
+        await config.ConfigureEmbedderAsync(endpoint, timeout.Token);
         await config.VerifyConnectionAsync(timeout.Token);
     }
 
@@ -128,10 +125,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Chunk index identity ──────────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_UsesChunkIndex_NotDocumentIndex()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = "id-index-identity";
         await EnsureChunkIndexWithDocumentsAsync(new[] { MakeChunk(docId, 0, "Index identity", "unique token xyzzy123") });
@@ -147,10 +144,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Keyword search on chunk index ─────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_KeywordMode_ReturnsPopulatedHits()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = "id-keyword-chunk";
         await EnsureChunkIndexWithDocumentsAsync(new[] {
@@ -166,10 +163,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.Contains(response.Items, i => i.Id == ChunkIdentity.Generate(docId, 0));
     }
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_EmptyQuery_ReturnsEmptyResponse()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         await EnsureChunkIndexWithDocumentsAsync(new[] { MakeChunk("id-empty", 0, "Title", "content") });
 
@@ -181,10 +178,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Chunk-to-SearchPageItem mapping ──────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_FileChunk_MapsPathNotUrl()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = "id-file-mapping";
         await EnsureChunkIndexWithDocumentsAsync(new[] {
@@ -199,10 +196,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.NotNull(item.Path);
     }
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_WebChunk_MapsUrlNotPath()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = "id-web-mapping";
         await EnsureChunkIndexWithDocumentsAsync(new[] {
@@ -219,10 +216,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Hybrid search error handling ─────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task SearchChunksPageAsync_HybridMode_EmbedderNotConfigured_ThrowsSearchException()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         await EnsureChunkIndexWithDocumentsAsync(new[] { MakeChunk("id-no-emb", 0, "Title", "content") });
         // No embedder configured on the index.
@@ -237,11 +234,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Japanese query (requires live embedder) ───────────────────────────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_JapaneseQuery_ReturnsResults()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
-        Skip.If(_embedUrl == null, "MEILI_EMBED_URL not set; skipping embedder-dependent test.");
 
         string docId = "id-ja-hybrid";
         await EnsureChunkIndexWithDocumentsAsync(new[] {
@@ -260,11 +256,10 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     // ── Hybrid search with working embedder (requires live embedder) ──────────
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_WithEmbedder_ReturnsPopulatedHits()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
-        Skip.If(_embedUrl == null, "MEILI_EMBED_URL not set; skipping embedder-dependent test.");
 
         string docId = "id-hybrid-hits";
         await EnsureChunkIndexWithDocumentsAsync(new[] {
@@ -281,19 +276,14 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.All(response.Items, item => Assert.NotNull(item.Id));
     }
 
-    [SkippableFact]
+    [Fact]
+    [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_EmptyResults_HitsIsEmptyNotNull()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set; skipping integration test.");
-        Skip.If(_embedUrl == null, "MEILI_EMBED_URL not set; skipping embedder-dependent test.");
 
-        string docId = "id-hybrid-empty";
-        await EnsureChunkIndexWithDocumentsAsync(new[] {
-            MakeChunk(docId, 0, "Some document", "some content that won't match")
-        });
+        await EnsureChunkIndexWithDocumentsAsync([]);
         await ConfigureEmbedderAsync();
 
-        // Query designed not to match anything.
         SearchPageResponse response = await _service.SearchChunksPageAsync("zzzxxx_nomatch_token_9q8r7", 1, SearchMode.Hybrid);
 
         Assert.Equal(0, response.TotalHits);

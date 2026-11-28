@@ -2,6 +2,7 @@ using Lantern.Core.Search;
 
 namespace Lantern.Core.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class SearchPageItemTests
 {
     [Fact]

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Lantern.Embedding.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class InferenceTests
 {
     [Theory]
@@ -54,8 +55,9 @@ public sealed class InferenceTests
     [Fact]
     public async Task MissingModelFailsQueuedWorkAndWorkerStops()
     {
-        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
-        builder.Logging.ClearProviders().AddConsole();
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(
+            new Microsoft.Extensions.Hosting.HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Logging.AddConsole();
         builder.Services.Configure<EmbeddingOptions>(o => o.ModelPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.gguf"));
         builder.Services.AddSingleton(new InferenceQueue(1));
         builder.Services.AddSingleton<EmbeddingServiceStatus>();

@@ -18,6 +18,7 @@ namespace Lantern.IntegrationTests.Extraction;
 /// into OpenMcdf-created CFBF containers — the resulting bytes match the
 /// structure a saved Office 2003 document would produce.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class LegacyOfficeExtractionTests : IDisposable
 {
     private readonly string _tempDir =

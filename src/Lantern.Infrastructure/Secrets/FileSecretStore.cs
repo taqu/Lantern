@@ -53,7 +53,7 @@ public sealed class FileSecretStore : ISecretStore
 
     private string PathFor(string name)
     {
-        if(string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if(string.IsNullOrEmpty(name) || name.Contains('\\') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new ArgumentException("Secret name must be a non-empty filesystem-safe identifier.", nameof(name));
         return Path.Combine(_directory, name + ".txt");
     }

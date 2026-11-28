@@ -11,6 +11,7 @@ namespace Lantern.IntegrationTests.Extraction;
 /// Microsoft Office and exercise the parsers against the full range of records
 /// a real document actually writes.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class LegacyOfficeRealFileTests
 {
     private static readonly string DataDir =

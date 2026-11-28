@@ -77,8 +77,8 @@ public static class AdministrationSetup
             await db.Database.MigrateAsync();
             // Env vars take precedence; in Development, also accept credentials from User Secrets
             // (key DevAdmin:Username / DevAdmin:Password — set by setup-dev.ps1).
-            string? adminUser = Environment.GetEnvironmentVariable("LANTERN_ADMIN_USERNAME");
-            string? adminPass = Environment.GetEnvironmentVariable("LANTERN_ADMIN_PASSWORD");
+            string? adminUser = app.Configuration["LANTERN_ADMIN_USERNAME"];
+            string? adminPass = app.Configuration["LANTERN_ADMIN_PASSWORD"];
             if(app.Environment.IsDevelopment()) {
                 adminUser ??= app.Configuration["DevAdmin:Username"];
                 adminPass ??= app.Configuration["DevAdmin:Password"];

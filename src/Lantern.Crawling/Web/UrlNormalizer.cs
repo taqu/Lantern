@@ -22,12 +22,10 @@ public static class UrlNormalizer
         }
 
         Uri? uri;
-        if(Uri.TryCreate(raw, UriKind.Absolute, out uri)) {
-            // Already absolute — check scheme
-        } else if(baseUrl != null && Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? b2)) {
-            // Relative URL — resolve against base
-            if(!Uri.TryCreate(b2, raw, out uri)) return null;
-        } else return null;
+        bool parsed = Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? baseUri)
+            ? Uri.TryCreate(baseUri, raw, out uri)
+            : Uri.TryCreate(raw, UriKind.Absolute, out uri);
+        if(!parsed || uri == null) return null;
 
         if(uri.Scheme != "http" && uri.Scheme != "https") return null;
         if(!string.IsNullOrEmpty(uri.UserInfo)) return null;

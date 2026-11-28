@@ -72,7 +72,7 @@ Key redistribution obligations under SSPL v1:
 | License | Apache 2.0 |
 | Redistribution | Permitted |
 | .NET 10 compatibility | Compatible (targets netstandard2.0 / netstandard2.1) |
-| Lantern usage | Modern Office (XLSX via `XlsxExtractor`); legacy formats (.doc / .xls / .ppt) are no longer routed through Toxy |
+| Lantern usage | CSV and modern PowerPoint (.pptx) |
 
 Toxy bundles PdfPig and DocumentFormat.OpenXml as dependencies.
 
@@ -111,27 +111,22 @@ specific deployment scenario.
 
 ---
 
-## NPOI (direct, for legacy .xls)
+## NPOI (direct, for .xls and .xlsx)
 
 | Property | Value |
 |----------|-------|
 | NuGet ID | `NPOI` |
-| Version used | 2.7.5 |
+| Version used | 2.8.1 |
 | NuGet URL | https://www.nuget.org/packages/NPOI |
 | Source | https://github.com/nissl-lab/npoi |
-| License | Apache 2.0 |
-| Redistribution | Permitted — see license notice requirement below |
-| Lantern usage | `XlsExtractor` uses `HSSFWorkbook` to parse BIFF8 (.xls) workbooks with resource bounds (max 256 sheets, 50 000 rows/sheet, 1 024 cells/row) |
+| Package license metadata | `OSMFEULA.txt` |
+| Lantern usage | `XlsExtractor` uses `HSSFWorkbook` for BIFF8. `XlsxExtractor` uses `XSSFWorkbook` for XLSX. |
 
-NPOI is a pure-managed .NET port of Apache POI. HSSF (Excel binary) is used; HWPF
-(legacy Word) and HSLF (legacy PowerPoint) are **not shipped in the current NPOI
-package** — that is why Lantern implements .doc and .ppt parsing directly against
-the MS-DOC and MS-PPT specifications instead of relying on NPOI.
-
-**Redistribution note:** The NPOI NuGet package is Apache 2.0, consistent with the
-Apache POI upstream. The license requires preserving the Apache 2.0 NOTICE file
-when redistributing the library. Lantern's release packaging includes the NPOI
-license text alongside other third-party notices.
+NPOI is a .NET port of Apache POI. Lantern uses HSSF for XLS and XSSF for XLSX.
+The direct SkiaSharp references provide the formatter runtime omitted by the NPOI
+package dependencies. Lantern implements legacy Word and PowerPoint parsing using
+the MS-DOC and MS-PPT specifications. The NPOI 2.8.1 package contains both a
+`LICENSE` file and the `OSMFEULA.txt` file declared in its NuGet metadata.
 
 ---
 

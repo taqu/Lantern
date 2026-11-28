@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Lantern.IntegrationTests.Jobs;
 
+[Trait("Category", "Component")]
 public sealed class CrawlerScheduleRepositoryTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "lantern-schedule-test-" + Guid.NewGuid().ToString("N"));

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Lantern.IntegrationTests.Crawling;
 
+[Trait("Category", "Component")]
 public sealed class CrawlStateRepositoryTests : IAsyncLifetime
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "lantern-state-test-" + Guid.NewGuid().ToString("N"));

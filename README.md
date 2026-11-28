@@ -68,8 +68,8 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Windows Service setup and advanced 
 | Component | Version | License |
 |-----------|---------|---------|
 | .NET | 10 (self-contained) | MIT |
-| Meilisearch | 1.55.0 | SSPL v1 |
-| LlamaPure | 1.0.4 | MIT |
+| Meilisearch | 1.57.0 | SSPL v1 |
+| LlamaPure | 1.0.7 | MIT |
 | IBM Granite Embedding 97M | R2 | Apache 2.0 |
 
 See [dependencies.md](release/docs/dependencies.md) for full component versions and license information.

@@ -4,6 +4,7 @@ using Meilisearch;
 
 namespace Lantern.IntegrationTests;
 
+[Trait("Category", "Component")]
 public sealed class SearchEngineHealthTests
 {
     [Fact]

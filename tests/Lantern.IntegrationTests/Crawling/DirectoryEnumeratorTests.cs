@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Lantern.IntegrationTests.Crawling;
 
+[Trait("Category", "Component")]
 public sealed class DirectoryEnumeratorTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lantern-enum-test-" + Guid.NewGuid().ToString("N"));

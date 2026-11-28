@@ -10,16 +10,17 @@ namespace Lantern.IntegrationTests;
 /// Integration tests for chunk indexing. Requires a running Meilisearch instance.
 /// Tests are skipped when MEILI_MASTER_KEY is not set.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
 {
     private readonly string _chunkIndex = $"lantern-chunks-test-{Guid.NewGuid():N}";
-    private readonly string? _key = Environment.GetEnvironmentVariable("MEILI_MASTER_KEY");
+    private readonly string _key = MeilisearchTestSettings.RequireMasterKey();
     private MeilisearchClient _client = null!;
     private MeilisearchChunkIndexingService _service = null!;
 
     public Task InitializeAsync()
     {
-        _client = new(Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://localhost:7700", _key ?? "");
+        _client = new(MeilisearchTestSettings.Host, _key);
         _service = new(
             new TestMeilisearchClientFactory(_client),
             Options.Create(new MeilisearchOptions { IndexName = "lantern-test", MaxDocumentsPerBatch = 10, TaskTimeoutSeconds = 60 }),
@@ -30,18 +31,13 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_key == null) return;
-        try {
-            await _client.GetIndexAsync(_chunkIndex);
-            TaskInfo task = await _client.DeleteIndexAsync(_chunkIndex);
-            await _client.WaitForTaskAsync(task.TaskUid);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") { }
+        if(_client != null)
+            await _client.DeleteTestIndexAsync(_chunkIndex);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EnsureIndexAsync_CreatesIndex()
     {
-        Skip.If(_key == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         await _service.EnsureIndexAsync();
 
@@ -49,10 +45,9 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
         Assert.Equal(_chunkIndex, index.Uid);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UpsertAndDeleteChunks_WorksEndToEnd()
     {
-        Skip.If(_key == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = ChunkIdentity.Generate("test-doc", 0)[..16];
         SearchChunk[] chunks = new[]
@@ -86,12 +81,11 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
         Assert.True(true);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EnsureIndexAsync_ExistingEmptyChunkIndexWithNoPrimaryKey_AssignsPrimaryKeyAndSucceeds()
     {
-        Skip.If(_key == null, "MEILI_MASTER_KEY not set; skipping integration test.");
         TaskInfo create = await _client.CreateIndexAsync(_chunkIndex);
-        await _client.WaitForTaskAsync(create.TaskUid);
+        await _client!.WaitForSuccessAsync(create);
         Meilisearch.Index before = await _client.GetIndexAsync(_chunkIndex);
         Assert.True(string.IsNullOrEmpty(before.PrimaryKey), "Precondition: chunk index should have no primary key.");
 
@@ -101,12 +95,11 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
         Assert.Equal("id", after.PrimaryKey);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EnsureIndexAsync_ExistingChunkIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError()
     {
-        Skip.If(_key == null, "MEILI_MASTER_KEY not set; skipping integration test.");
         TaskInfo create = await _client.CreateIndexAsync(_chunkIndex, "chunkId");
-        await _client.WaitForTaskAsync(create.TaskUid);
+        await _client!.WaitForSuccessAsync(create);
 
         InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => _service.EnsureIndexAsync());
@@ -114,10 +107,9 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
         Assert.Contains("chunkId", ex.Message);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ReplaceDocumentChunks_ReplacesExistingChunks()
     {
-        Skip.If(_key == null, "MEILI_MASTER_KEY not set; skipping integration test.");
 
         string docId = ChunkIdentity.Generate("replace-doc", 0)[..16];
         SearchChunk[] oldChunks = new[]

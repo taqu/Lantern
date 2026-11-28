@@ -3,6 +3,7 @@ using Lantern.Infrastructure.Extraction;
 
 namespace Lantern.IntegrationTests.Extraction;
 
+[Trait("Category", "Unit")]
 public sealed class DocumentFormatDetectorTests
 {
     private readonly DocumentFormatDetector _detector = new();

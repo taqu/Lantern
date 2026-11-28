@@ -9,73 +9,56 @@ namespace Lantern.IntegrationTests;
 /// Integration tests for MeilisearchSearchService.
 ///
 /// Requires a running Meilisearch instance.
-/// Set MEILI_MASTER_KEY to enable; tests are skipped when the variable is absent.
+/// Requires MEILI_MASTER_KEY for an isolated test instance.
 /// Optionally set MEILI_HOST (default: http://localhost:7700).
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class SearchServiceIntegrationTest : IAsyncLifetime
 {
-    private const string IndexName = "searchservice-test";
-    private const double TimeoutMs = 30_000;
-
-    private readonly string? _masterKey;
+    private readonly string IndexName = $"searchservice-test-{Guid.NewGuid():N}";
+    private readonly string _masterKey;
     private readonly string _host;
     private MeilisearchClient? _rawClient;
 
     public SearchServiceIntegrationTest()
     {
-        _masterKey = Environment.GetEnvironmentVariable("MEILI_MASTER_KEY");
-        _host = Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://localhost:7700";
+        _masterKey = MeilisearchTestSettings.RequireMasterKey();
+        _host = MeilisearchTestSettings.Host;
     }
 
     public Task InitializeAsync()
     {
-        if(_masterKey != null)
-            _rawClient = new MeilisearchClient(_host, _masterKey);
+        _rawClient = new MeilisearchClient(_host, _masterKey);
         return Task.CompletedTask;
     }
 
     public async Task DisposeAsync()
     {
-        if(_rawClient == null) return;
-        try {
-            TaskInfo task = await _rawClient.DeleteIndexAsync(IndexName);
-            await _rawClient.WaitForTaskAsync(task.TaskUid, timeoutMs: TimeoutMs);
-        } catch {
-            // Best-effort cleanup.
-        }
+        if(_rawClient != null)
+            await _rawClient.DeleteTestIndexAsync(IndexName);
     }
 
     private MeilisearchSearchService CreateService()
     {
         MeilisearchOptions options = new MeilisearchOptions { Url = _host, IndexName = IndexName };
-        MeilisearchClient client = new MeilisearchClient(_host, _masterKey ?? "");
+        MeilisearchClient client = new MeilisearchClient(_host, _masterKey);
         return new MeilisearchSearchService(new TestMeilisearchClientFactory(client), options, NullLogger<MeilisearchSearchService>.Instance);
     }
 
     private async Task EnsureIndexReadyAsync(IEnumerable<object> documents)
     {
         // Drop any leftover index
-        try {
-            ResourceResults<IEnumerable<Meilisearch.Index>> indexes = await _rawClient!.GetAllIndexesAsync();
-            if(indexes.Results.Any(i => i.Uid == IndexName)) {
-                TaskInfo del = await _rawClient.DeleteIndexAsync(IndexName);
-                await _rawClient.WaitForTaskAsync(del.TaskUid, timeoutMs: TimeoutMs);
-            }
-        } catch { }
-
-        // Create fresh
         TaskInfo create = await _rawClient!.CreateIndexAsync(IndexName, "id");
-        await _rawClient.WaitForTaskAsync(create.TaskUid, timeoutMs: TimeoutMs);
+        await _rawClient!.WaitForSuccessAsync(create);
 
         Meilisearch.Index index = _rawClient.Index(IndexName);
         TaskInfo add = await index.AddDocumentsAsync(documents);
-        await _rawClient.WaitForTaskAsync(add.TaskUid, timeoutMs: TimeoutMs);
+        await _rawClient!.WaitForSuccessAsync(add);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SearchPageAsync_ValidQuery_ReturnsResults()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set — skipping integration test.");
 
         var docs = new[]
         {
@@ -94,10 +77,9 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
         Assert.Equal(1, response.Page);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SearchPageAsync_EmptyQuery_ReturnsEmptyResponse()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set — skipping integration test.");
 
         MeilisearchSearchService service = CreateService();
 
@@ -108,10 +90,9 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
         Assert.Equal(0, response.TotalHits);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SearchPageAsync_WhitespaceQuery_ReturnsEmptyResponse()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set — skipping integration test.");
 
         MeilisearchSearchService service = CreateService();
         SearchPageResponse response = await service.SearchPageAsync("   ", 1);
@@ -120,10 +101,9 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
         Assert.Empty(response.Items);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SearchPageAsync_Pagination_SecondPageExists()
     {
-        Skip.If(_masterKey == null, "MEILI_MASTER_KEY not set — skipping integration test.");
 
         // Insert 15 documents all containing "platform"
         var docs = Enumerable.Range(1, 15).Select(i => new {

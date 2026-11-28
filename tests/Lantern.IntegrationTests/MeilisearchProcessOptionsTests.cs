@@ -5,6 +5,7 @@ namespace Lantern.IntegrationTests;
 /// <summary>
 /// Tests for <see cref="MeilisearchProcessOptions"/> defaults and network policy configuration.
 /// </summary>
+[Trait("Category", "Unit")]
 public sealed class MeilisearchProcessOptionsTests
 {
     [Fact]

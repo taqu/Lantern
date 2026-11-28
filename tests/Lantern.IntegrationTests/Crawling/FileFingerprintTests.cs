@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Lantern.IntegrationTests.Crawling;
 
+[Trait("Category", "Component")]
 public sealed class FileFingerprintTests : IAsyncLifetime
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "lantern-fp-test-" + Guid.NewGuid().ToString("N"));

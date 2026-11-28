@@ -12,6 +12,7 @@ namespace Lantern.IntegrationTests.Extraction;
 /// source code preservation, and line number tracking.
 /// All tests run without Meilisearch or embedding server.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class GeneralTextExtractionTests
 {
     private readonly GeneralTextExtractor _extractor = new();
@@ -247,7 +248,7 @@ public sealed class GeneralTextExtractionTests
         const string code = "line1\nline2\n\n\nline5\nline6\n";
         ExtractedDocument extracted = await _extractor.ExtractAsync(StreamInput(code, ".py"));
 
-        if(!extracted.Blocks.Any(b => b.StartLine.HasValue)) return; // skip if no line info
+        Assert.Contains(extracted.Blocks, b => b.StartLine.HasValue);
 
         IOptions<ChunkingOptions> opts = Options.Create(new ChunkingOptions());
         TextChunkingService textChunker = new TextChunkingService(opts);

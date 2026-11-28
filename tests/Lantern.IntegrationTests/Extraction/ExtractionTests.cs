@@ -11,26 +11,14 @@ namespace Lantern.IntegrationTests.Extraction;
 /// Extraction tests using real fixture files from samples/documents/.
 /// These tests run without Meilisearch or embedding server.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class ExtractionTests
 {
-    private static string? FindSamplesDir()
+    private static string GetSamplePath(string filename)
     {
-        string? dir = Directory.GetCurrentDirectory();
-        for(int i = 0; i < 8; i++) {
-            if(dir == null) break;
-            string candidate = Path.Combine(dir, "samples", "documents");
-            if(Directory.Exists(candidate)) return candidate;
-            dir = Path.GetDirectoryName(dir);
-        }
-        return null;
-    }
-
-    private static string? GetSamplePath(string filename)
-    {
-        string? dir = FindSamplesDir();
-        if(dir == null) return null;
-        string path = Path.Combine(dir, filename);
-        return File.Exists(path) ? path : null;
+        string path = Path.Combine(AppContext.BaseDirectory, "samples", filename);
+        Assert.True(File.Exists(path), $"Missing extraction fixture: {path}");
+        return path;
     }
 
     private static StructureAwareChunker CreateChunker()
@@ -43,8 +31,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task PlainText_ExtractsContent()
     {
-        string? path = GetSamplePath("sample.txt");
-        if(path == null) return; // Skip if no fixture
+        string path = GetSamplePath("sample.txt");
 
         PlainTextExtractor extractor = new PlainTextExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -58,8 +45,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task PlainText_HasTitle()
     {
-        string? path = GetSamplePath("sample.txt");
-        if(path == null) return;
+        string path = GetSamplePath("sample.txt");
 
         PlainTextExtractor extractor = new PlainTextExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -72,8 +58,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Html_ExtractsTextWithoutMarkup()
     {
-        string? path = GetSamplePath("sample.html");
-        if(path == null) return;
+        string path = GetSamplePath("sample.html");
 
         HtmlExtractor extractor = new HtmlExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -89,8 +74,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Docx_ExtractsContentWithBlocks()
     {
-        string? path = GetSamplePath("sample.docx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.docx");
 
         DocxExtractor extractor = new DocxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -104,8 +88,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Xlsx_ExtractsSheets()
     {
-        string? path = GetSamplePath("sample.xlsx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.xlsx");
 
         XlsxExtractor extractor = new XlsxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -121,8 +104,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Pptx_ExtractsSlides()
     {
-        string? path = GetSamplePath("sample.pptx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.pptx");
 
         PptxExtractor extractor = new PptxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -131,26 +113,22 @@ public sealed class ExtractionTests
         Assert.NotEmpty(result.Blocks);
         Assert.Equal(DocFormat.Pptx, result.Metadata.Format);
         List<ExtractedBlock> chunksWithSlide = result.Blocks.Where(b => b.SlideNumber.HasValue).ToList();
-        if(chunksWithSlide.Any())
-            Assert.All(chunksWithSlide, b => Assert.True(b.SlideNumber > 0));
+        Assert.NotEmpty(chunksWithSlide);
+        Assert.All(chunksWithSlide, b => Assert.True(b.SlideNumber > 0));
     }
 
     [Fact]
-    public async Task Pdf_Skipped_NoFixture()
+    public void Pdf_CanExtractOnlyPdf()
     {
-        // No sample.pdf exists - this verifies PDF extractor is registered
-        // but we skip the actual test since no fixture is available.
         PdfExtractor extractor = new PdfExtractor();
         Assert.True(extractor.CanExtract(DocFormat.Pdf));
         Assert.False(extractor.CanExtract(DocFormat.Docx));
-        await Task.CompletedTask;
     }
 
     [Fact]
     public async Task StructureAwareChunker_ProducesChunksFromTxt()
     {
-        string? path = GetSamplePath("sample.txt");
-        if(path == null) return;
+        string path = GetSamplePath("sample.txt");
 
         PlainTextExtractor extractor = new PlainTextExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -173,8 +151,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task StructureAwareChunker_ProducesChunksFromDocx()
     {
-        string? path = GetSamplePath("sample.docx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.docx");
 
         DocxExtractor extractor = new DocxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -196,8 +173,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Pptx_ChunksPreserveSlideNumbers()
     {
-        string? path = GetSamplePath("sample.pptx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.pptx");
 
         PptxExtractor extractor = new PptxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -207,15 +183,14 @@ public sealed class ExtractionTests
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Presentation", "file:///test.pptx", ".pptx", "src", "file", extracted.Blocks);
 
         List<SearchChunk> chunksWithSlide = chunks.Where(c => c.SlideNumber.HasValue).ToList();
-        if(chunksWithSlide.Any())
-            Assert.All(chunksWithSlide, c => Assert.True(c.SlideNumber > 0));
+        Assert.NotEmpty(chunksWithSlide);
+        Assert.All(chunksWithSlide, c => Assert.True(c.SlideNumber > 0));
     }
 
     [Fact]
     public async Task Xlsx_ChunksPreserveSheetNames()
     {
-        string? path = GetSamplePath("sample.xlsx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.xlsx");
 
         XlsxExtractor extractor = new XlsxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -224,8 +199,8 @@ public sealed class ExtractionTests
         StructureAwareChunker chunker = CreateChunker();
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Spreadsheet", "file:///test.xlsx", ".xlsx", "src", "file", extracted.Blocks);
 
-        if(chunks.Any())
-            Assert.All(chunks, c => Assert.NotNull(c.SheetName));
+        Assert.NotEmpty(chunks);
+        Assert.All(chunks, c => Assert.NotNull(c.SheetName));
     }
 
     [Fact]
@@ -239,8 +214,7 @@ public sealed class ExtractionTests
         DocumentFormatDetector detector = new DocumentFormatDetector();
         DocumentExtractionDispatcher dispatcher = new DocumentExtractionDispatcher(extractors, detector, NullLogger<DocumentExtractionDispatcher>.Instance);
 
-        string? path = GetSamplePath("sample.txt");
-        if(path == null) return;
+        string path = GetSamplePath("sample.txt");
 
         DocumentInput input = DocumentInput.FromFile(path);
         ExtractedDocument result = await dispatcher.ExtractAsync(input);
@@ -289,8 +263,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Html_ExtractsHeadings()
     {
-        string? path = GetSamplePath("sample.html");
-        if(path == null) return;
+        string path = GetSamplePath("sample.html");
 
         HtmlExtractor extractor = new HtmlExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -303,8 +276,7 @@ public sealed class ExtractionTests
     [Fact]
     public async Task Docx_BlocksHaveNonEmptyText()
     {
-        string? path = GetSamplePath("sample.docx");
-        if(path == null) return;
+        string path = GetSamplePath("sample.docx");
 
         DocxExtractor extractor = new DocxExtractor();
         DocumentInput input = DocumentInput.FromFile(path);
@@ -358,7 +330,7 @@ public sealed class ExtractionTests
     }
 
     [Fact]
-    public async Task StructureAwareChunker_EmptyBlocksReturnsEmpty()
+    public void StructureAwareChunker_EmptyBlocksReturnsEmpty()
     {
         StructureAwareChunker chunker = CreateChunker();
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Title", "uri", ".txt", null, null, []);

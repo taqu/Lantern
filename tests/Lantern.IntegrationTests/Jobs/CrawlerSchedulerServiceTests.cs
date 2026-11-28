@@ -10,6 +10,7 @@ namespace Lantern.IntegrationTests.Jobs;
 /// Uses a fake ICrawlerScheduleRepository so no SQLite database is needed.
 /// CrawlerJobService and JobDispatcherService are never reached when GetDueSchedulesAsync returns empty or throws.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class CrawlerSchedulerServiceTests
 {
     // BackoffBaseSeconds = 0 → all backoff delays are 0ms, so retry tests complete instantly.

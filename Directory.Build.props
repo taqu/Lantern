@@ -9,5 +9,6 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <Version>1.0.0</Version>
     <InformationalVersion>1.0.0</InformationalVersion>
+    <RunSettingsFilePath Condition="'$(RunSettingsFilePath)' == '' And '$(VSTestTestCaseFilter)' == ''">$(MSBuildThisFileDirectory)tests/default.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 </Project>

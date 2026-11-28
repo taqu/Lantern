@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -19,7 +19,7 @@ env:
   DOTNET_NOLOGO: 1
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
-  # Meilisearch Community Edition v1.55.0 (Windows x64)
+  # Meilisearch Community Edition v1.57.0 (Windows x64)
   # SHA-256 verified against local binary. Update both when upgrading.
   MEILISEARCH_VERSION: '1.57.0'
   MEILISEARCH_SHA256: '032CD009E73A16FF77BBBF1FC911A03D6F8672F57E02D8A43310C63732BF6888'
@@ -84,15 +84,22 @@ jobs:
         run: dotnet format --verify-no-changes --verbosity diagnostic
 
   # ──────────────────────────────────────────────────────────────────────────
-  # 3. Unit Tests (Lantern.Core.Tests — no external dependencies)
+  # 3. Unit and Component Tests
   # ──────────────────────────────────────────────────────────────────────────
   unit-tests:
-    name: Unit Tests
-    runs-on: windows-latest
+    name: Unit and Component Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     needs: build
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Fetch test fixtures
+        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -107,38 +114,28 @@ jobs:
           restore-keys: ${{ runner.os }}-nuget-
 
       - name: Restore
-        run: dotnet restore
+        run: dotnet restore Lantern.slnx
 
-      - name: Run embedding unit tests
+      - name: Run unit and component tests
         run: >
-          dotnet test tests/Lantern.Embedding.Tests
+          dotnet test Lantern.slnx
           --configuration Release
           --no-restore
-          --logger "trx;LogFileName=embedding-unit-results.trx"
-          --results-directory artifacts/test-results/embedding-unit
+          --logger "trx;LogFileName=default.trx"
           --collect:"XPlat Code Coverage"
 
-      - name: Run unit tests
-        run: >
-          dotnet test tests/Lantern.Core.Tests/Lantern.Core.Tests.csproj
-          --configuration Release
-          --no-restore
-          --logger "trx;LogFileName=unit-results.trx"
-          --results-directory artifacts/test-results/unit
-          --collect:"XPlat Code Coverage"
-
-      - name: Upload unit test results
+      - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-results
+          name: default-test-results-${{ runner.os }}
           path: |
-            artifacts/test-results/embedding-unit/
-            artifacts/test-results/unit/
+            tests/**/TestResults/default.trx
+            tests/**/TestResults/**/coverage.cobertura.xml
           retention-days: 30
 
   # ──────────────────────────────────────────────────────────────────────────
-  # 4. Integration Tests (SQLite + Meilisearch + Crawler + Extraction + Security)
+  # 4. Meilisearch Integration Tests
   # ──────────────────────────────────────────────────────────────────────────
   integration-tests:
     name: Integration Tests
@@ -198,6 +195,7 @@ jobs:
         run: |
           # Not a secret — ephemeral key used only within this CI run.
           $key = -join ((65..90) + (97..122) + (48..57) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+          Write-Output "::add-mask::$key"
           echo "key=$key" >> $env:GITHUB_OUTPUT
 
       - name: Start Meilisearch
@@ -213,12 +211,12 @@ jobs:
           $proc = Start-Process `
             -FilePath "tools/meilisearch/meilisearch.exe" `
             -ArgumentList @(
-              "--master-key", $env:MEILI_MASTER_KEY,
-              "--db-path",    $dataDir,
+              "--db-path",    ("`"{0}`"" -f $dataDir),
               "--http-addr",  "127.0.0.1:${{ env.MEILISEARCH_PORT }}",
+              "--env",        "production",
               "--no-analytics"
             ) `
-            -PassThru `
+            -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "meili-out.log") `
             -RedirectStandardError  (Join-Path $env:RUNNER_TEMP "meili-err.log")
 
@@ -258,6 +256,7 @@ jobs:
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
           --no-restore
+          --filter "Category=Integration"
           --logger "trx;LogFileName=integration-results.trx"
           --results-directory artifacts/test-results/integration
           --collect:"XPlat Code Coverage"
@@ -373,7 +372,7 @@ jobs:
   publish-validation:
     name: Windows x64 Publish Validation
     runs-on: windows-latest
-    needs: [unit-tests, integration-tests]
+    needs: unit-tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -448,12 +447,18 @@ jobs:
           $env:ASPNETCORE_URLS                  = "http://127.0.0.1:$appPort"
           # Point at a non-existent Meilisearch; app must start gracefully without it.
           $env:Meilisearch__Url                 = "http://127.0.0.1:1"
-          $env:LANTERN_ADMIN_USERNAME           = "smoketest"
-          $env:LANTERN_ADMIN_PASSWORD           = "Sm0keTest!CI2024"
+          $env:MeilisearchProcess__Managed      = "false"
+          $env:Embedding__Enabled               = "false"
+          $env:SecretStore__Directory           = Join-Path $env:RUNNER_TEMP "lantern-smoke-secrets"
+          $env:MeilisearchProcess__MasterKeyFile = Join-Path $env:SecretStore__Directory "unused-master-key.txt"
+          New-Item -ItemType Directory -Force -Path $env:SecretStore__Directory | Out-Null
+          foreach ($role in @("search", "indexing", "admin")) {
+            Set-Content -LiteralPath (Join-Path $env:SecretStore__Directory "meili-$role-key.txt") -Value "smoke-test-$role-key"
+          }
 
           $proc = Start-Process -FilePath $exe `
             -WorkingDirectory $dir `
-            -PassThru `
+            -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput $outLog `
             -RedirectStandardError  $errLog
 
@@ -526,110 +531,12 @@ jobs:
           retention-days: 7
 
   # ──────────────────────────────────────────────────────────────────────────
-  # 7. Linux Unit Tests
-  # ──────────────────────────────────────────────────────────────────────────
-  linux-unit-tests:
-    name: Linux Unit Tests
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
-          restore-keys: ${{ runner.os }}-nuget-
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Build (Release)
-        run: dotnet build --configuration Release --no-restore
-
-      - name: Run embedding unit tests
-        run: >
-          dotnet test tests/Lantern.Embedding.Tests
-          --configuration Release
-          --no-restore
-          --logger "trx;LogFileName=linux-embedding-unit-results.trx"
-          --results-directory artifacts/test-results/linux-embedding-unit
-
-      - name: Run unit tests
-        run: >
-          dotnet test tests/Lantern.Core.Tests/Lantern.Core.Tests.csproj
-          --configuration Release
-          --no-restore
-          --logger "trx;LogFileName=linux-unit-results.trx"
-          --results-directory artifacts/test-results/linux-unit
-
-      - name: Upload Linux unit test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-unit-test-results
-          path: |
-            artifacts/test-results/linux-embedding-unit/
-            artifacts/test-results/linux-unit/
-          retention-days: 30
-
-  # ──────────────────────────────────────────────────────────────────────────
-  # 8. Linux Extraction Tests (no external dependencies)
-  # ──────────────────────────────────────────────────────────────────────────
-  linux-extraction-tests:
-    name: Linux Extraction Tests
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
-          restore-keys: ${{ runner.os }}-nuget-
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Run extraction tests
-        run: >
-          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
-          --configuration Release
-          --no-restore
-          --filter "FullyQualifiedName~Extraction"
-          --logger "trx;LogFileName=linux-extraction-results.trx"
-          --results-directory artifacts/test-results/linux-extraction
-
-      - name: Upload Linux extraction test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-extraction-test-results
-          path: artifacts/test-results/linux-extraction/
-          retention-days: 30
-
-  # ──────────────────────────────────────────────────────────────────────────
-  # 9. Linux x64 Publish Validation + Smoke Test
+  # 7. Linux x64 Publish Validation + Smoke Test
   # ──────────────────────────────────────────────────────────────────────────
   linux-publish-validation:
     name: Linux x64 Publish Validation
     runs-on: ubuntu-latest
-    needs: [linux-unit-tests, linux-extraction-tests]
+    needs: unit-tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -692,8 +599,14 @@ jobs:
           export ASPNETCORE_ENVIRONMENT=Development
           export ASPNETCORE_URLS="http://127.0.0.1:$APP_PORT"
           export Meilisearch__Url="http://127.0.0.1:1"
-          export LANTERN_ADMIN_USERNAME=smoketest
-          export LANTERN_ADMIN_PASSWORD=Sm0keTest\!CI2024
+          export MeilisearchProcess__Managed=false
+          export Embedding__Enabled=false
+          export SecretStore__Directory="$RUNNER_TEMP/lantern-smoke-secrets"
+          export MeilisearchProcess__MasterKeyFile="$SecretStore__Directory/unused-master-key.txt"
+          mkdir -p "$SecretStore__Directory"
+          for role in search indexing admin; do
+            printf 'smoke-test-%s-key\n' "$role" > "$SecretStore__Directory/meili-$role-key.txt"
+          done
 
           "$EXE" &
           SMOKE_PID=$!
@@ -707,7 +620,7 @@ jobs:
               exit 1
             fi
             HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "http://127.0.0.1:$APP_PORT/" 2>/dev/null || echo "000")
-            if [[ "$HTTP" != "000" ]]; then
+            if [[ "$HTTP" =~ ^[1-5][0-9][0-9]$ ]]; then
               STARTED=true
               break
             fi

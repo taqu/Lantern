@@ -9,6 +9,7 @@ namespace Lantern.IntegrationTests.Crawling;
 /// Security tests for DirectoryEnumerator: boundary enforcement, reparse point skipping,
 /// path traversal prevention, and cancellation safety.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class FilesystemSecurityTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lantern-sec-test-" + Guid.NewGuid().ToString("N"));
@@ -86,19 +87,17 @@ public sealed class FilesystemSecurityTests : IDisposable
     // Reparse point / junction / symlink skipping
     // -------------------------------------------------------------------
 
-    [Fact]
-    [Trait("Category", "Filesystem")]
+    [SkippableFact]
     public async Task Junction_DirectoryReparsePointIsSkipped()
     {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows directory junction test.");
+
         // Write a file outside the root that a junction could expose.
         File.WriteAllText(Path.Combine(_outside, "secret.txt"), "secret");
 
         string junctionPath = Path.Combine(_root, "junction");
         bool created = TryCreateDirectoryJunction(junctionPath, _outside);
-        if(!created) {
-            // Junction creation requires elevated privileges or Developer Mode.
-            return;
-        }
+        Skip.IfNot(created, "The runner could not create a Windows directory junction.");
 
         File.WriteAllText(Path.Combine(_root, "normal.txt"), "normal");
 
@@ -111,8 +110,7 @@ public sealed class FilesystemSecurityTests : IDisposable
         Assert.DoesNotContain(files, f => f.CanonicalPath.Contains("secret.txt", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    [Trait("Category", "Filesystem")]
+    [SkippableFact]
     public async Task Symlink_FileReparsePointIsSkipped()
     {
         string realFile = Path.Combine(_outside, "real.txt");
@@ -120,9 +118,7 @@ public sealed class FilesystemSecurityTests : IDisposable
 
         string linkPath = Path.Combine(_root, "link.txt");
         bool created = TryCreateFileSymlink(linkPath, realFile);
-        if(!created) {
-            return;
-        }
+        Skip.IfNot(created, "The runner could not create a symbolic link.");
 
         File.WriteAllText(Path.Combine(_root, "normal.txt"), "normal");
 

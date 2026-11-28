@@ -272,18 +272,15 @@ To enable it, add to `appsettings.Development.Local.json`:
 
 ## 15. Running Tests
 
-```powershell
-# All tests
-dotnet test
-
-# Unit tests only
-dotnet test tests\Lantern.Core.Tests
-
-# Integration tests (requires Meilisearch)
-dotnet test tests\Lantern.IntegrationTests
+```shell
+git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
+dotnet test Lantern.slnx --configuration Release
 ```
 
----
+This runs the unit and component tests on Windows or Linux. See
+[Testing](testing.md) or [テストの実行](testing.ja.md) for the real Meilisearch,
+embedding, and end-to-end commands.
+
 
 ## 16. Resetting the Development Administrator Password
 

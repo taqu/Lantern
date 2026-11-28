@@ -1,15 +1,7 @@
 name: Native Embedding Tests
 
-# This workflow validates LlamaPure and IBM Granite Embedding 97M inference.
-# It is REQUIRED for release qualification but is NOT run on every pull request
-# because the GGUF model (~370 MB) is not available on every GitHub-hosted runner.
-#
-# Run this workflow:
-#   - Manually via workflow_dispatch before tagging a release candidate.
-#   - Automatically when a release branch is created (optional, see trigger below).
-#
-# The workflow FAILS if the model file is absent. Missing model resources must
-# not silently skip real inference tests.
+# Run manually for release qualification. This workflow provisions Meilisearch
+# and loads the real Granite GGUF for LlamaPure inference and end-to-end search.
 
 on:
   workflow_dispatch:
@@ -104,6 +96,7 @@ jobs:
         shell: pwsh
         run: |
           $key = -join ((65..90) + (97..122) + (48..57) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+          Write-Output "::add-mask::$key"
           echo "key=$key" >> $env:GITHUB_OUTPUT
 
       - name: Start Meilisearch
@@ -119,12 +112,12 @@ jobs:
           $proc = Start-Process `
             -FilePath "tools/meilisearch/meilisearch.exe" `
             -ArgumentList @(
-              "--master-key", $env:MEILI_MASTER_KEY,
-              "--db-path",    $dataDir,
+              "--db-path",    ("`"{0}`"" -f $dataDir),
               "--http-addr",  "127.0.0.1:${{ env.MEILISEARCH_PORT }}",
+              "--env",        "production",
               "--no-analytics"
             ) `
-            -PassThru `
+            -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "meili-emb-out.log") `
             -RedirectStandardError  (Join-Path $env:RUNNER_TEMP "meili-emb-err.log")
 
@@ -160,6 +153,7 @@ jobs:
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
           --no-restore
+          --filter "Category=EmbeddingIntegration|Category=EndToEnd"
           --logger "trx;LogFileName=embedding-results.trx"
           --results-directory artifacts/test-results/embedding
           --collect:"XPlat Code Coverage"

@@ -7,6 +7,7 @@ namespace Lantern.IntegrationTests;
 /// Unit tests for <see cref="FileSecretStore"/>: round-trip semantics, missing
 /// entries, atomic replacement, invalid names, and Unix 0600 enforcement.
 /// </summary>
+[Trait("Category", "Component")]
 public sealed class SecretStoreTests : IDisposable
 {
     private readonly string _dir =

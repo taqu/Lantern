@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 
 namespace Lantern.Embedding.Tests;
 
+[Trait("Category", "Unit")]
 public sealed class EmbeddingOptionsTests
 {
     [Theory]

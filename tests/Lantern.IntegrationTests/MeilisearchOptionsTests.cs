@@ -7,6 +7,8 @@ namespace Lantern.IntegrationTests;
 /// from the configured file path and does not interpret other file types
 /// (such as ASP.NET Core Data Protection key-ring XML) as valid API keys.
 /// </summary>
+[Collection(nameof(EnvironmentVariableTests))]
+[Trait("Category", "Component")]
 public sealed class MeilisearchOptionsTests : IDisposable
 {
     private readonly string _dir =
@@ -20,10 +22,16 @@ public sealed class MeilisearchOptionsTests : IDisposable
     }
 
     [Fact]
-    public void ResolveApiKey_NoFileConfigured_ReturnsEmpty()
+    public void ResolveApiKey_NoFileConfigured_UsesEnvironmentFallback()
     {
         MeilisearchOptions opts = new MeilisearchOptions { ApiKeyFile = "" };
-        Assert.Equal("", opts.ResolveApiKey());
+        string? saved = Environment.GetEnvironmentVariable("MEILI_API_KEY");
+        try {
+            Environment.SetEnvironmentVariable("MEILI_API_KEY", "test-environment-key");
+            Assert.Equal("test-environment-key", opts.ResolveApiKey());
+        } finally {
+            Environment.SetEnvironmentVariable("MEILI_API_KEY", saved);
+        }
     }
 
     [Fact]
@@ -39,7 +47,6 @@ public sealed class MeilisearchOptionsTests : IDisposable
     public void ResolveApiKey_FileMissing_ReturnsEmpty()
     {
         MeilisearchOptions opts = new MeilisearchOptions { ApiKeyFile = Path.Combine(_dir, "nonexistent.txt") };
-        // Env var is not set in this process (guard: clear it)
         string? saved = Environment.GetEnvironmentVariable("MEILI_API_KEY");
         try {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", null);
@@ -101,3 +108,6 @@ public sealed class MeilisearchOptionsTests : IDisposable
             "Key-ring XML must not be mistaken for a valid Meilisearch API key.");
     }
 }
+
+[CollectionDefinition(nameof(EnvironmentVariableTests), DisableParallelization = true)]
+public sealed class EnvironmentVariableTests;

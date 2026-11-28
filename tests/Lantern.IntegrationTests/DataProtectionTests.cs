@@ -1,9 +1,8 @@
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Lantern.IntegrationTests;
 
@@ -12,15 +11,27 @@ namespace Lantern.IntegrationTests;
 /// keys are stored to the filesystem, persist across host restarts, and operate
 /// independently of Meilisearch credential files.
 /// </summary>
-public sealed class DataProtectionTests : IAsyncDisposable
+[Trait("Category", "Component")]
+public sealed class DataProtectionTests : IDisposable
 {
     private readonly string _dir =
         Path.Combine(Path.GetTempPath(), "lantern-dp-test-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void DataProtection_ConfiguresPlatformKeyEncryption()
+    {
+        using OfflineLanternHost factory = new(_dir, usePlatformKeyProtection: true);
+        IXmlEncryptor? encryptor = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value.XmlEncryptor;
+        if(OperatingSystem.IsWindows())
+            Assert.IsType<DpapiXmlEncryptor>(encryptor);
+        else
+            Assert.Null(encryptor);
+    }
+
+    [Fact]
     public void DataProtection_ProtectAndUnprotect_RoundTrip()
     {
-        using DpFactory factory = new DpFactory(_dir);
+        using OfflineLanternHost factory = new OfflineLanternHost(_dir);
         IDataProtector dp = factory.Services
             .GetRequiredService<IDataProtectionProvider>()
             .CreateProtector("Lantern.Test.Credential");
@@ -37,7 +48,7 @@ public sealed class DataProtectionTests : IAsyncDisposable
     {
         // Encrypt with the first host instance.
         string ciphertext;
-        using(DpFactory factory = new DpFactory(_dir)) {
+        using(OfflineLanternHost factory = new OfflineLanternHost(_dir)) {
             ciphertext = factory.Services
                 .GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Lantern.Test.Credential")
@@ -45,7 +56,7 @@ public sealed class DataProtectionTests : IAsyncDisposable
         }
 
         // Start a second host pointing at the same key directory — must decrypt.
-        using(DpFactory factory = new DpFactory(_dir)) {
+        using(OfflineLanternHost factory = new OfflineLanternHost(_dir)) {
             string recovered = factory.Services
                 .GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Lantern.Test.Credential")
@@ -57,7 +68,7 @@ public sealed class DataProtectionTests : IAsyncDisposable
     [Fact]
     public void DataProtection_PurposeIsolation_PreventsCrossRead()
     {
-        using DpFactory factory = new DpFactory(_dir);
+        using OfflineLanternHost factory = new OfflineLanternHost(_dir);
         IDataProtectionProvider provider = factory.Services
             .GetRequiredService<IDataProtectionProvider>();
 
@@ -69,7 +80,7 @@ public sealed class DataProtectionTests : IAsyncDisposable
     [Fact]
     public void DataProtection_KeyRingDirectory_ContainsXmlKeyFiles()
     {
-        using DpFactory factory = new DpFactory(_dir);
+        using OfflineLanternHost factory = new OfflineLanternHost(_dir);
         // Force key material to be written by using the protector.
         factory.Services
             .GetRequiredService<IDataProtectionProvider>()
@@ -84,11 +95,8 @@ public sealed class DataProtectionTests : IAsyncDisposable
     [Fact]
     public void DataProtection_KeyRingXmlContent_IsNotAMeilisearchApiKey()
     {
-        // This test documents the architecture invariant: key-ring XML files hold
-        // encrypted AES key material for Data Protection, not application credentials.
-        // Reading a key-ring file and passing its content to MeilisearchClient as a
-        // Bearer token will always fail authentication.
-        using DpFactory factory = new DpFactory(_dir);
+        // Persisted key-ring documents use the Data Protection XML format.
+        using OfflineLanternHost factory = new OfflineLanternHost(_dir);
         factory.Services
             .GetRequiredService<IDataProtectionProvider>()
             .CreateProtector("Lantern.Test.Init")
@@ -108,34 +116,10 @@ public sealed class DataProtectionTests : IAsyncDisposable
             "Data Protection key-ring XML must not resemble a valid Meilisearch API key token.");
     }
 
-    public async ValueTask DisposeAsync()
+    public void Dispose()
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        await Task.Yield();
+        OfflineLanternHost.ClearDatabasePool(_dir);
         if(Directory.Exists(_dir))
             Directory.Delete(_dir, true);
-    }
-
-    // ── Minimal factory ───────────────────────────────────────────────────────
-
-    private sealed class DpFactory(string directory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Development");
-            builder.ConfigureLogging(logging => logging.ClearProviders());
-            builder.UseSetting("Storage:DatabasePath",
-                Path.Combine(directory, "database", "lantern.db"));
-            builder.UseSetting("Storage:DataProtectionKeysPath",
-                Path.Combine(directory, "keys"));
-            builder.ConfigureAppConfiguration((_, cfg) =>
-                cfg.AddInMemoryCollection(new Dictionary<string, string?> {
-                    ["Meilisearch:Url"] = "http://127.0.0.1:1",
-                    ["Meilisearch:IndexName"] = "dp-test-index",
-                    ["MeilisearchProcess:Managed"] = "false",
-                    ["DevAdmin:Username"] = "",
-                    ["DevAdmin:Password"] = ""
-                }));
-        }
     }
 }
