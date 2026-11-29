@@ -174,6 +174,8 @@ C:\ProgramData\Lantern\config\appsettings.json
 
 This file is created from `config\appsettings.example.json` during first-run setup.
 Edit it to change the application URL, Meilisearch settings, and other options.
+You can also place a `config/appsettings.json` file in the installation root, alongside
+the `app` directory. Settings in that file override the corresponding production settings.
 
 Changes require a service restart:
 

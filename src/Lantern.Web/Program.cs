@@ -66,16 +66,29 @@ if(OperatingSystem.IsWindows())
 if(OperatingSystem.IsLinux())
     builder.Host.UseSystemd();
 
-// Configuration loading.
+// Keep integration test hosts isolated from installation settings.
+bool isTesting = builder.Environment.IsEnvironment("Testing");
 if(builder.Environment.IsDevelopment()) {
     // Machine-local development overrides (absolute paths written by setup-dev scripts).
     // This file is gitignored (matches appsettings.*.Local.json).
     string devLocalConfig = Path.Combine(builder.Environment.ContentRootPath, "appsettings.Development.Local.json");
     builder.Configuration.AddJsonFile(devLocalConfig, optional: true, reloadOnChange: false);
-} else {
+} else if(!isTesting) {
     // Persistent production configuration. Created by 'Lantern.Web setup' and survives upgrades.
     if(File.Exists(PlatformDirectories.ProductionConfigFile))
         builder.Configuration.AddJsonFile(PlatformDirectories.ProductionConfigFile, optional: true, reloadOnChange: false);
+}
+
+if(!isTesting) {
+    string localConfig = Path.Combine(builder.Environment.ContentRootPath, "config", "appsettings.json");
+    // Packaged installations keep config/ alongside app/.
+    string appDirectory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+    if(Path.GetFileName(appDirectory) == "app") {
+        string installConfig = Path.Combine(Path.GetDirectoryName(appDirectory)!, "config", "appsettings.json");
+        if(File.Exists(installConfig))
+            localConfig = installConfig;
+    }
+    builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
 }
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
