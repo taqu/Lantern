@@ -28,6 +28,17 @@ public sealed class ExtractionTests
         return new StructureAwareChunker(textChunker, options);
     }
 
+    [Theory]
+    [InlineData("sample.txt")]
+    [InlineData("sample.html")]
+    [InlineData("sample.docx")]
+    [InlineData("sample.xlsx")]
+    [InlineData("sample.pptx")]
+    public void SampleFixture_IsCopiedToOutput(string filename)
+    {
+        GetSamplePath(filename);
+    }
+
     [Fact]
     public async Task PlainText_ExtractsContent()
     {
@@ -97,6 +108,7 @@ public sealed class ExtractionTests
         Assert.NotEmpty(result.Blocks);
         Assert.NotNull(result.Metadata.WorksheetNames);
         Assert.NotEmpty(result.Metadata.WorksheetNames);
+        Assert.Equal(new[] { "TestData", "Summary" }, result.Metadata.WorksheetNames);
         Assert.All(result.Blocks, b => Assert.NotNull(b.SheetName));
         Assert.Equal(DocFormat.Xlsx, result.Metadata.Format);
     }
@@ -112,6 +124,7 @@ public sealed class ExtractionTests
 
         Assert.NotEmpty(result.Blocks);
         Assert.Equal(DocFormat.Pptx, result.Metadata.Format);
+        Assert.Equal(4, result.Metadata.SlideCount);
         List<ExtractedBlock> chunksWithSlide = result.Blocks.Where(b => b.SlideNumber.HasValue).ToList();
         Assert.NotEmpty(chunksWithSlide);
         Assert.All(chunksWithSlide, b => Assert.True(b.SlideNumber > 0));
@@ -184,9 +197,9 @@ public sealed class ExtractionTests
         StructureAwareChunker chunker = CreateChunker();
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Presentation", "file:///test.pptx", ".pptx", "src", "file", extracted.Blocks);
 
-        List<SearchChunk> chunksWithSlide = chunks.Where(c => c.SlideNumber.HasValue).ToList();
-        Assert.NotEmpty(chunksWithSlide);
-        Assert.All(chunksWithSlide, c => Assert.True(c.SlideNumber > 0));
+        Assert.Equal(new int?[] { 1, 2, 3, 4 }, chunks.Select(c => c.SlideNumber).Distinct());
+        Assert.Contains(chunks, c => c.SlideNumber == 1 && c.Content.Contains("Lantern Feasibility Test"));
+        Assert.Contains(chunks, c => c.SlideNumber == 4 && c.Content.Contains("Summary"));
     }
 
     [Fact]
@@ -201,8 +214,9 @@ public sealed class ExtractionTests
         StructureAwareChunker chunker = CreateChunker();
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Spreadsheet", "file:///test.xlsx", ".xlsx", "src", "file", extracted.Blocks);
 
-        Assert.NotEmpty(chunks);
-        Assert.All(chunks, c => Assert.NotNull(c.SheetName));
+        Assert.Equal(new[] { "TestData", "Summary" }, chunks.Select(c => c.SheetName).Distinct());
+        Assert.Contains(chunks, c => c.SheetName == "TestData" && c.Content.Contains("Lantern Introduction"));
+        Assert.Contains(chunks, c => c.SheetName == "Summary" && c.Content.Contains("Extraction overview"));
     }
 
     [Fact]

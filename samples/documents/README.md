@@ -1,14 +1,16 @@
 # Sample Documents
 
-This directory contains test fixtures for the Lantern document extraction feasibility evaluation.
+This directory contains fixtures for the Lantern document extraction tests.
 
-## Automatically Generated (by `dotnet run --project tools/Lantern.Feasibility -- --generate-samples`)
+## Office Fixtures
 
-| File | Format | Generator | Contains |
-|------|--------|-----------|---------|
-| sample.docx | DOCX | DocumentFormat.OpenXml | English/Japanese paragraphs, table |
-| sample.xlsx | XLSX | DocumentFormat.OpenXml | English/Japanese cells, header row |
-| sample.pptx | PPTX | DocumentFormat.OpenXml | 4 slides with English/Japanese text |
+The integration tests use the checked-in copies.
+
+| File | Format | Contains |
+|------|--------|---------|
+| sample.docx | DOCX | English/Japanese paragraphs, table |
+| sample.xlsx | XLSX | TestData and Summary worksheets with sample cells |
+| sample.pptx | PPTX | 4 slides with English/Japanese text |
 
 ## Manually Created (committed to repo)
 
@@ -42,5 +44,5 @@ The PDF should contain these known verification strings:
 
 ## Gitignore Note
 
-Binary samples generated at runtime (DOCX, XLSX, PPTX, PDF) are excluded from git
-via `.gitignore`. Regenerate them by running the feasibility tool.
+The three Office fixtures listed above are tracked. Other generated Office
+documents and PDFs in this directory are ignored.
