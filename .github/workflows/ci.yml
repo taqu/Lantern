@@ -19,11 +19,6 @@ env:
   DOTNET_NOLOGO: 1
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
-  # Meilisearch Community Edition v1.57.0 (Windows x64)
-  # SHA-256 verified against local binary. Update both when upgrading.
-  MEILISEARCH_VERSION: '1.57.0'
-  MEILISEARCH_SHA256: '032CD009E73A16FF77BBBF1FC911A03D6F8672F57E02D8A43310C63732BF6888'
-  MEILISEARCH_PORT: '17700'
 
 jobs:
   # ──────────────────────────────────────────────────────────────────────────
@@ -121,6 +116,7 @@ jobs:
           dotnet test Lantern.slnx
           --configuration Release
           --no-restore
+          --filter "Category=Unit|Category=Component"
           --logger "trx;LogFileName=default.trx"
           --collect:"XPlat Code Coverage"
 
@@ -139,173 +135,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   integration-tests:
     name: Integration Tests
-    runs-on: windows-latest
     needs: build
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
-          restore-keys: ${{ runner.os }}-nuget-
-
-      # Cache the Meilisearch binary; key includes the version so upgrades bypass the cache.
-      - name: Cache Meilisearch binary
-        id: cache-meilisearch
-        uses: actions/cache@v4
-        with:
-          path: tools/meilisearch/meilisearch.exe
-          key: meilisearch-windows-amd64-${{ env.MEILISEARCH_VERSION }}
-
-      - name: Download Meilisearch
-        if: steps.cache-meilisearch.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $dir = "tools/meilisearch"
-          $exe = "$dir/meilisearch.exe"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $url = "https://github.com/meilisearch/meilisearch/releases/download/v${{ env.MEILISEARCH_VERSION }}/meilisearch-windows-amd64.exe"
-          Write-Host "Downloading Meilisearch v${{ env.MEILISEARCH_VERSION }} ..."
-          Invoke-WebRequest -Uri $url -OutFile $exe
-          Write-Host "Download complete."
-
-      - name: Verify Meilisearch checksum
-        shell: pwsh
-        run: |
-          $exe     = "tools/meilisearch/meilisearch.exe"
-          $expected = "${{ env.MEILISEARCH_SHA256 }}".ToUpper()
-          $actual   = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToUpper()
-          if ($actual -ne $expected) {
-            Write-Error "Meilisearch SHA-256 mismatch.`n  Expected : $expected`n  Actual   : $actual"
-            exit 1
-          }
-          Write-Host "Meilisearch checksum OK: $actual"
-
-      - name: Generate ephemeral Meilisearch master key
-        id: meili-key
-        shell: pwsh
-        run: |
-          # Not a secret — ephemeral key used only within this CI run.
-          $key = -join ((65..90) + (97..122) + (48..57) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
-          Write-Output "::add-mask::$key"
-          echo "key=$key" >> $env:GITHUB_OUTPUT
-
-      - name: Start Meilisearch
-        id: start-meili
-        shell: pwsh
-        env:
-          MEILI_MASTER_KEY: ${{ steps.meili-key.outputs.key }}
-        run: |
-          $dataDir = Join-Path $env:RUNNER_TEMP ("meili-" + [Guid]::NewGuid().ToString("N"))
-          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-          echo "MEILI_DATA_DIR=$dataDir" >> $env:GITHUB_ENV
-
-          $proc = Start-Process `
-            -FilePath "tools/meilisearch/meilisearch.exe" `
-            -ArgumentList @(
-              "--db-path",    ("`"{0}`"" -f $dataDir),
-              "--http-addr",  "127.0.0.1:${{ env.MEILISEARCH_PORT }}",
-              "--env",        "production",
-              "--no-analytics"
-            ) `
-            -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "meili-out.log") `
-            -RedirectStandardError  (Join-Path $env:RUNNER_TEMP "meili-err.log")
-
-          echo "MEILI_PID=$($proc.Id)" >> $env:GITHUB_ENV
-
-          # Wait up to 60 s for /health to return 200.
-          $healthUrl = "http://127.0.0.1:${{ env.MEILISEARCH_PORT }}/health"
-          $deadline  = (Get-Date).AddSeconds(60)
-          $ready     = $false
-          while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 2
-            if ($proc.HasExited) {
-              Write-Error "Meilisearch process exited unexpectedly (exit code $($proc.ExitCode))."
-              Get-Content (Join-Path $env:RUNNER_TEMP "meili-err.log") -ErrorAction SilentlyContinue
-              exit 1
-            }
-            try {
-              $r = Invoke-WebRequest -Uri $healthUrl -TimeoutSec 3 -ErrorAction Stop
-              if ($r.StatusCode -eq 200) { $ready = $true; break }
-            } catch {}
-          }
-          if (-not $ready) {
-            Write-Error "Meilisearch did not become ready within 60 s."
-            Get-Content (Join-Path $env:RUNNER_TEMP "meili-err.log") -ErrorAction SilentlyContinue
-            exit 1
-          }
-          Write-Host "Meilisearch is ready on port ${{ env.MEILISEARCH_PORT }}."
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Run integration tests
-        env:
-          MEILI_MASTER_KEY: ${{ steps.meili-key.outputs.key }}
-          MEILI_HOST: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
-        run: >
-          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
-          --configuration Release
-          --no-restore
-          --filter "Category=Integration"
-          --logger "trx;LogFileName=integration-results.trx"
-          --results-directory artifacts/test-results/integration
-          --collect:"XPlat Code Coverage"
-
-      - name: Print Meilisearch logs on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          $outLog = Join-Path $env:RUNNER_TEMP "meili-out.log"
-          $errLog = Join-Path $env:RUNNER_TEMP "meili-err.log"
-          Write-Host "=== Meilisearch stdout ==="
-          Get-Content $outLog -ErrorAction SilentlyContinue
-          Write-Host "=== Meilisearch stderr ==="
-          Get-Content $errLog -ErrorAction SilentlyContinue
-
-      - name: Stop Meilisearch
-        if: always()
-        shell: pwsh
-        run: |
-          if ($env:MEILI_PID) {
-            $proc = Get-Process -Id $env:MEILI_PID -ErrorAction SilentlyContinue
-            if ($proc -and -not $proc.HasExited) {
-              $proc.CloseMainWindow() | Out-Null
-              if (-not $proc.WaitForExit(5000)) { $proc.Kill() }
-              Write-Host "Meilisearch stopped."
-            }
-          }
-          if ($env:MEILI_DATA_DIR -and (Test-Path $env:MEILI_DATA_DIR)) {
-            Remove-Item -Recurse -Force $env:MEILI_DATA_DIR -ErrorAction SilentlyContinue
-            Write-Host "Meilisearch data directory removed."
-          }
-
-      - name: Upload integration test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-test-results
-          path: artifacts/test-results/integration/
-          retention-days: 30
-
-      - name: Upload Meilisearch logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: meilisearch-logs
-          path: |
-            ${{ runner.temp }}/meili-out.log
-            ${{ runner.temp }}/meili-err.log
-          retention-days: 7
+    uses: ./.github/workflows/meilisearch-integration.yml
 
   # ──────────────────────────────────────────────────────────────────────────
   # 5. Dependency Vulnerability Audit
@@ -372,7 +203,7 @@ jobs:
   publish-validation:
     name: Windows x64 Publish Validation
     runs-on: windows-latest
-    needs: unit-tests
+    needs: [unit-tests, integration-tests]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -536,7 +367,7 @@ jobs:
   linux-publish-validation:
     name: Linux x64 Publish Validation
     runs-on: ubuntu-latest
-    needs: unit-tests
+    needs: [unit-tests, integration-tests]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

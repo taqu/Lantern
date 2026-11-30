@@ -1,296 +1,238 @@
-# Lantern — Fix Missing Extraction Test Fixtures in GitHub Actions
+# Lantern — Fix GitHub Actions Meilisearch Integration Test Failures
 
 ## Objective
 
-Fix GitHub Actions test failures caused by missing Office document fixtures in `Lantern.IntegrationTests`.
+Fix integration tests failing on GitHub Actions because no Meilisearch server is listening at `127.0.0.1:17700`.
 
-The affected tests must run successfully on clean Windows and Linux CI environments without relying on developer-local files or environment variables.
+Preserve meaningful Meilisearch integration coverage while ensuring that ordinary CI tests do not require external services.
 
-Do not delete or skip valid extraction tests merely because their fixture files are missing.
+## Confirmed Evidence
 
-## Reported Failures
+Affected tests include:
 
-```text
-Failed:
-Lantern.IntegrationTests.Extraction.ExtractionTests
-    .Xlsx_ChunksPreserveSheetNames
+- `IndexingIntegrationTests.EnsureIndexAsync_ExistingIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError`
+- `MeilisearchIntegrationTest.Meilisearch_IsHealthy`
+- `SearchServiceIntegrationTest.SearchPageAsync_ValidQuery_ReturnsResults`
 
-Missing extraction fixture:
-tests/Lantern.IntegrationTests/bin/Release/net10.0/
-samples/sample.xlsx
-```
+The connection error is:
 
 ```text
-Failed:
-Lantern.IntegrationTests.Extraction.ExtractionTests
-    .Pptx_ChunksPreserveSlideNumbers
-
-Missing extraction fixture:
-tests/Lantern.IntegrationTests/bin/Release/net10.0/
-samples/sample.pptx
+HttpRequestException:
+No connection could be made because the target machine
+actively refused it. (127.0.0.1:17700)
 ```
 
-The failures occur inside:
+A secondary exception occurs during cleanup:
 
 ```text
-ExtractionTests.GetSamplePath(String filename)
-ExtractionTests.cs:line 20
+SearchServiceIntegrationTest.DisposeAsync()
+  -> MeilisearchTestSettings.DeleteTestIndexAsync()
+  -> MeilisearchClient.GetIndexAsync()
+  -> CommunicationError
 ```
 
-The tests currently fail before exercising the actual extraction functionality.
+The primary failure is an unavailable Meilisearch endpoint.
 
-## 1. Inspect the Existing Test Project
+The individual incompatible-primary-key test must be re-evaluated after connectivity is restored.
+
+## Phase 1 — Audit Test Prerequisites
 
 Inspect:
 
-- `tests/Lantern.IntegrationTests/Extraction/ExtractionTests.cs`
-- `tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj`
-- Existing `samples` or `Samples` directories.
-- Existing extraction fixtures.
-- `.gitignore`
-- `.gitattributes`
-- GitHub Actions workflows.
+- `Lantern.IntegrationTests.csproj`
+- `MeilisearchTestSettings.cs`
+- `MeilisearchIntegrationTest.cs`
+- `IndexingIntegrationTests.cs`
+- `SearchServiceIntegrationTest.cs`
+- Existing test traits and fixtures
+- GitHub Actions workflows
 
-Determine how the tests locate fixture files and which fixtures they require.
+Determine why the tests use port `17700`.
 
-Do not assume only the two reported tests are affected.
+Identify whether the test suite assumes:
 
-Search for every use of `GetSamplePath()` and every referenced sample filename.
+- An existing local Meilisearch instance.
+- A CI-managed process.
+- An environment-variable-provided endpoint.
+- An automatically provisioned fixture.
 
-## 2. Verify Fixture Files Are Tracked by Git
+Do not assume a developer's local Meilisearch server exists in GitHub Actions.
 
-Verify whether `sample.xlsx` and `sample.pptx` are actually committed.
+## Phase 2 — Separate Default and External-Service Tests
 
-Useful commands:
+Classify all tests requiring real Meilisearch as `MeilisearchIntegration`, or use a consistent equivalent supported by the existing test framework.
 
-```bash
-git ls-files tests/Lantern.IntegrationTests
-git check-ignore -v tests/Lantern.IntegrationTests/samples/sample.xlsx
-git check-ignore -v tests/Lantern.IntegrationTests/samples/sample.pptx
+Exclude them from ordinary unit/component test jobs.
+
+Run them in a dedicated, required integration job that provisions Meilisearch.
+
+Do not silently skip the tests inside that dedicated job.
+
+Keep extraction tests that do not require external infrastructure in the normal CI suite.
+
+## Phase 3 — Provision Meilisearch in CI
+
+Prefer a Linux integration job using a GitHub Actions Meilisearch Service Container.
+
+Use a pinned, compatible Meilisearch image version.
+
+Expose the required container port to the job.
+
+Ensure that the port provided to tests matches the actual mapped host port.
+
+Use isolated test credentials.
+
+Do not use production secrets.
+
+Add a bounded readiness check before executing integration tests.
+
+A failed readiness check must fail the job with useful diagnostics.
+
+Do not run tests against an arbitrary Meilisearch instance already listening on the same port.
+
+## Phase 4 — Make Test Configuration Explicit
+
+Refactor `MeilisearchTestSettings` so integration tests can receive:
+
+- Meilisearch base URL.
+- Test API key.
+- Optional test index prefix.
+- Timeout settings.
+
+Read these from dedicated test configuration supplied by the integration job.
+
+Keep configuration names consistent between tests and CI.
+
+Do not require all Lantern application environment variables.
+
+Tests must not require administrator credentials for Lantern itself.
+
+Avoid hardcoding `127.0.0.1:17700` throughout individual test classes.
+
+## Phase 5 — Fix Cleanup Exceptions
+
+Review:
+
+```text
+MeilisearchTestSettings.DeleteTestIndexAsync()
+SearchServiceIntegrationTest.DisposeAsync()
 ```
 
-Distinguish between:
+Current cleanup can throw another connection exception after setup has already failed.
 
-- Files present only on a developer's machine.
-- Files ignored by Git.
-- Files tracked under different filenames.
-- Files located in a different directory.
-- Git LFS pointers or unavailable LFS objects.
-- Files genuinely absent from the repository.
+Track resources actually created and owned by the test.
 
-Do not modify global ignore rules unnecessarily.
+Cleanup must:
 
-If a narrow exception is needed for test fixtures, add only the appropriate exception.
+- Avoid deleting indexes that were not created by the test.
+- Avoid deleting shared or existing indexes.
+- Handle a known missing index as already cleaned up.
+- Preserve unexpected cleanup errors.
+- Avoid masking the original test failure.
+- Respect cancellation and bounded timeouts.
 
-## 3. Restore Missing Fixtures
+If setup failed before creating an index, do not attempt unnecessary remote cleanup.
 
-If the repository does not contain the required samples, add small, deterministic, non-sensitive Office documents.
+If cleanup fails after a successful test setup, report that failure instead of silently swallowing it.
 
-Use valid OOXML files, not empty placeholder files.
+## Phase 6 — Isolate Test Indexes
 
-### `sample.xlsx`
+Use unique test index UIDs for independent tests.
 
-Create a valid XLSX workbook containing multiple worksheets with clearly identifiable names and sample cell content.
+Requirements:
 
-Ensure the data satisfies the existing test's intended assertions.
+- No collisions between concurrent tests.
+- No collisions between CI jobs.
+- No production or development index names.
+- Correct primary keys.
+- Explicit asynchronous task completion checks.
+- Safe cleanup.
 
-The test must verify that extraction and chunking preserve worksheet names.
+If existing test behavior assumes shared indexes, use a serialized collection or another appropriate isolation mechanism.
 
-### `sample.pptx`
+Do not use global test-order dependencies.
 
-Create a valid PPTX presentation with multiple slides and distinguishable slide content.
+## Phase 7 — Verify Async Meilisearch Operations
 
-Ensure the test can verify the intended slide-number metadata.
+Ensure integration tests handle the asynchronous task model correctly.
 
-Do not weaken existing assertions simply to match new fixtures.
+For index creation, document upserts, settings changes, and deletion:
 
-### Security and repository hygiene
+1. Submit the operation.
+2. Capture the task UID.
+3. Wait for a terminal status within a bounded deadline.
+4. Check whether the task succeeded.
+5. Report actual task failure details.
 
-Fixtures must:
+Do not assume HTTP 202 means index creation or document ingestion has completed.
 
-- Contain no private documents or personal information.
-- Be reasonably small.
-- Use deterministic content.
-- Avoid external references and macros.
-- Be committed to the repository.
-- Work without Microsoft Office or LibreOffice installed.
+Avoid arbitrary sleep-based synchronization.
 
-Use existing fixtures where possible rather than generating duplicates.
+## Phase 8 — Verify Windows and Linux Support
 
-## 4. Fix MSBuild Fixture Copying
+Default unit/component/extraction tests must run on Windows and Linux without external services.
 
-Update `Lantern.IntegrationTests.csproj` so that required fixtures are copied to the test output directory.
+For real Meilisearch integration tests, use the dedicated Linux CI job.
 
-For example, when appropriate for the existing project configuration:
+If Windows-specific Meilisearch integration coverage is required, add a separate job that downloads and starts a pinned Windows-compatible Meilisearch executable, or use an appropriately provisioned Windows runner.
 
-```xml
-<ItemGroup>
-  <None Update="samples/**/*">
-    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-  </None>
-</ItemGroup>
-```
+Do not attempt to use Docker service containers directly in a Windows-hosted GitHub Actions job.
 
-If the files are not already included as MSBuild items, use an appropriate explicit `Include` declaration instead.
+## Phase 9 — Regression Verification
 
-Avoid duplicate item declarations and `NETSDK1022` errors.
+Run and report:
 
-Preserve relative fixture paths.
+- `Meilisearch_IsHealthy`
+- `EnsureIndexAsync_ExistingIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError`
+- `SearchPageAsync_ValidQuery_ReturnsResults`
+- All other tests classified as Meilisearch integration tests
 
-Verify both Debug and Release builds.
+Also verify:
 
-If the project uses a separate test publish or deployment process, add `CopyToPublishDirectory` only where needed.
-
-## 5. Correct Fixture Path Resolution
-
-Review `ExtractionTests.GetSamplePath()`.
-
-Prefer:
-
-```csharp
-Path.Combine(
-    AppContext.BaseDirectory,
-    "samples",
-    filename);
-```
-
-if the test project's output-copy contract places fixtures there.
-
-Do not rely on:
-
-- The current working directory.
-- Repository checkout location.
-- Absolute developer paths.
-- Windows drive letters.
-- Visual Studio-specific working directories.
-- Environment variables pointing to test samples.
-
-Use one well-defined fixture-location convention across the test project.
-
-Ensure directory names and filenames match exactly on Linux.
-
-Do not introduce a chain of filesystem fallbacks that hides missing fixture packaging.
-
-## 6. Verify Fixture Integrity
-
-Check that the committed files are valid Office documents.
-
-XLSX and PPTX are ZIP-based OOXML formats.
-
-Verify their package structure and that the existing extraction implementation can open them.
-
-For example, confirm that the files contain the expected OOXML entries rather than plain text renamed with an Office extension.
-
-The tests must evaluate actual extraction functionality, not merely file existence.
-
-## 7. Add Fixture Packaging Validation
-
-Add a small deterministic check to ensure all required fixtures are present in the test output directory.
-
-Validate the files using the existing fixture loading utilities.
-
-Preserve clear failure messages showing the expected path.
-
-Avoid making every extraction test depend on a separate external setup command.
-
-Do not create fixtures dynamically inside individual tests unless dynamic generation is required by their specific behavior.
-
-## 8. Verify on a Clean Checkout
-
-Reproduce GitHub Actions conditions using a clean repository checkout or equivalent isolated worktree.
-
-Run:
-
-```bash
-dotnet restore
-dotnet build tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
-  --configuration Release
-
-dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
-  --configuration Release \
-  --no-build
-```
-
-Confirm:
-
-- Fixtures exist under `bin/Release/net10.0/samples/`.
-- The XLSX test passes.
-- The PPTX test passes.
-- Other extraction tests still pass.
-- No local environment variables are needed.
-- No external Meilisearch or LlamaPure service is required for these extraction tests.
-
-Run the same verification on Windows and Linux where available.
-
-## 9. Review GitHub Actions
-
-Check the test workflow for:
-
-- Correct checkout behavior.
-- Git LFS configuration, if needed.
-- Working directory.
-- Release build configuration.
-- Test filters.
-- Build/test output paths.
-- Artifact cleanup operations that might remove fixtures.
-
-Do not add manual copying steps to GitHub Actions if MSBuild can manage fixture deployment correctly.
-
-Prefer a solution that also works with local `dotnet test`.
-
-## 10. Regression Coverage
-
-Ensure the following tests pass with real fixtures:
-
-- `Xlsx_ChunksPreserveSheetNames`
-- `Pptx_ChunksPreserveSlideNumbers`
-- Other tests using `GetSamplePath()`
-
-Verify that the assertions still meaningfully check extracted worksheet names, slide numbers, and chunk metadata.
-
-Do not replace these tests with fixture-existence-only assertions.
+- Clean CI startup.
+- Consistent endpoint configuration.
+- Service readiness failure diagnostics.
+- Failed test setup.
+- Safe teardown.
+- Parallel test isolation.
+- Repeated test execution.
+- No dependency on local developer services.
 
 ## Acceptance Criteria
 
-The fix is complete when:
-
-1. All required extraction fixtures are tracked by Git.
-2. Fixtures contain valid test documents.
-3. MSBuild copies them into the expected output directory.
-4. `GetSamplePath()` resolves them reliably.
-5. Linux filename casing is correct.
-6. The two reported tests pass in Release mode.
-7. Other extraction tests are not regressed.
-8. A clean checkout passes without developer-local configuration.
-9. The tests do not require Meilisearch, LlamaPure, or embedding model files.
-10. GitHub Actions passes the affected tests without skipping them.
+- Meilisearch is provisioned before integration tests start.
+- `127.0.0.1:17700` is reachable when configured.
+- Default CI does not require Meilisearch.
+- Integration tests run in a dedicated CI job.
+- No tests are removed merely to hide connectivity failures.
+- Cleanup does not mask setup errors.
+- Indexes are isolated.
+- Test results are deterministic and reproducible.
+- Windows and Linux default tests pass.
+- Real Meilisearch integration tests pass on the provisioned CI runner.
 
 ## Required Completion Report
 
 Report:
 
-- Root cause of missing fixtures.
-- Files added or updated.
-- Changes to `.csproj`.
-- Changes to fixture path resolution.
-- Changes to GitHub Actions, if any.
-- Test commands executed.
-- Windows test results.
-- Linux test results.
-- Any remaining missing fixtures.
-
-Distinguish actual passing results from tests that were not executed.
+1. Root cause of the missing Meilisearch service.
+2. Actual test endpoint configuration.
+3. GitHub Actions changes.
+4. Test classification changes.
+5. Test setup and cleanup corrections.
+6. Meilisearch version used.
+7. Test execution commands.
+8. Actual pass/fail/skip results.
+9. Remaining platform limitations.
 
 ## Final Instructions
 
-Repair fixture ownership and deployment rather than removing the extraction tests.
+Fix the CI environment and test harness rather than deleting the integration tests.
 
-The repository must contain every fixture required by the default CI test suite.
+Ensure the required Meilisearch process is running and healthy before executing integration tests.
 
-Use MSBuild to copy fixtures consistently.
+Correct test isolation, task waiting, and cleanup behavior.
 
-Do not rely on the developer's filesystem, manually configured environment variables, or a specific working directory.
+Preserve the behavioral assertions of the existing tests.
 
-Preserve meaningful XLSX and PPTX extraction coverage.
-
-**Success requires the reported tests to pass from a clean GitHub Actions checkout on Linux, while remaining compatible with local Windows development.**
+**Success means reliable integration testing against a real Meilisearch instance in CI, without requiring external services for ordinary unit and component tests.**

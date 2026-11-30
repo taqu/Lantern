@@ -61,6 +61,7 @@ jobs:
       - name: Unit and component tests
         run: >
           dotnet test --configuration Release --no-build
+          --filter "Category=Unit|Category=Component"
           --logger "trx;LogFileName=unit-tests.trx"
 
       - name: Upload unit test results
@@ -74,89 +75,8 @@ jobs:
 
   integration:
     name: Integration Tests
-    runs-on: windows-latest
     needs: qualify
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Cache Meilisearch binary
-        id: cache-meili
-        uses: actions/cache@v4
-        with:
-          path: C:\meilisearch\meilisearch.exe
-          key: meilisearch-windows-amd64-${{ env.MEILISEARCH_VERSION }}
-
-      - name: Download Meilisearch
-        if: steps.cache-meili.outputs.cache-hit != 'true'
-        run: |
-          $dir = 'C:\meilisearch'
-          New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          $url = "https://github.com/meilisearch/meilisearch/releases/download/v${{ env.MEILISEARCH_VERSION }}/meilisearch-windows-amd64.exe"
-          Invoke-WebRequest -Uri $url -OutFile "$dir\meilisearch.exe"
-
-      - name: Verify Meilisearch checksum
-        run: |
-          $hash = (Get-FileHash 'C:\meilisearch\meilisearch.exe' -Algorithm SHA256).Hash
-          if ($hash.ToUpper() -ne '${{ env.MEILISEARCH_SHA256 }}') {
-            Write-Error "SHA-256 mismatch: $hash"
-            exit 1
-          }
-          Write-Host "Checksum verified: $hash"
-
-      - name: Start Meilisearch
-        run: |
-          $key = -join ((1..48) | ForEach-Object { [char](Get-Random -Min 65 -Max 90) })
-          Write-Output "::add-mask::$key"
-          $db = Join-Path $env:RUNNER_TEMP "lantern-meili-db"
-          echo "MEILI_MASTER_KEY=$key" >> $env:GITHUB_ENV
-          $proc = Start-Process 'C:\meilisearch\meilisearch.exe' `
-            -ArgumentList "--http-addr 127.0.0.1:17700 --env production --no-analytics --db-path `"$db`"" `
-            -Environment @{ MEILI_MASTER_KEY = $key } `
-            -WindowStyle Hidden -PassThru
-          echo "MEILI_PID=$($proc.Id)" >> $env:GITHUB_ENV
-          $deadline = (Get-Date).AddSeconds(30)
-          $ready = $false
-          while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
-            try {
-              $ready = (Invoke-RestMethod 'http://127.0.0.1:17700/health' -TimeoutSec 2).status -eq 'available'
-            } catch {}
-            if ($ready) { break }
-            Start-Sleep 2
-          }
-          if (-not $ready) { throw 'Meilisearch did not become ready.' }
-
-      - name: Run integration tests
-        env:
-          MEILI_HOST: 'http://127.0.0.1:17700'
-        run: >
-          dotnet test tests/Lantern.IntegrationTests
-          --configuration Release --no-restore
-          --filter "Category=Integration"
-          --logger "trx;LogFileName=integration-tests.trx"
-
-      - name: Stop Meilisearch
-        if: always()
-        run: |
-          if ($env:MEILI_PID) {
-            Stop-Process -Id $env:MEILI_PID -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: Upload integration test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-test-results
-          path: '**/*.trx'
+    uses: ./.github/workflows/meilisearch-integration.yml
 
   # ── 3. Publish win-x64 ────────────────────────────────────────────────────
 

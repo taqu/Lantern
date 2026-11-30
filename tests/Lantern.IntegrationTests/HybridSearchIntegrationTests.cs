@@ -15,32 +15,18 @@ namespace Lantern.IntegrationTests;
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 {
-    private readonly string _masterKey;
-    private readonly string _host;
+    private readonly MeilisearchTestSession _session = new();
     private IHost? _embeddingHost;
 
-    private readonly string _docIndex;
-    private readonly string _chunkIndex;
-
-    private MeilisearchClient? _rawClient;
+    private string _chunkIndex = null!;
+    private MeilisearchClient Client => _session.Client;
     private HybridSearchOptions _hybridOptions = null!;
     private MeilisearchOptions _meiliOptions = null!;
     private MeilisearchSearchService _service = null!;
 
-    public HybridSearchIntegrationTests()
-    {
-        _masterKey = MeilisearchTestSettings.RequireMasterKey();
-        _host = MeilisearchTestSettings.Host;
-
-        string suffix = $"{Guid.NewGuid():N}";
-        _docIndex = $"hybrid-test-docs-{suffix}";
-        _chunkIndex = $"hybrid-test-chunks-{suffix}";
-    }
-
     public Task InitializeAsync()
     {
-
-        _rawClient = new MeilisearchClient(_host, _masterKey);
+        _chunkIndex = _session.NewIndexUid("hybrid-chunks");
         _hybridOptions = new HybridSearchOptions
         {
             Enabled = true,
@@ -50,12 +36,12 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         };
         _meiliOptions = new MeilisearchOptions
         {
-            Url = _host,
-            IndexName = _docIndex,
-            TaskTimeoutSeconds = 60
+            Url = _session.Settings.Endpoint.AbsoluteUri,
+            IndexName = _session.NewIndexUid("hybrid-documents"),
+            TaskTimeoutSeconds = _session.Settings.TimeoutSeconds
         };
         _service = new MeilisearchSearchService(
-            new TestMeilisearchClientFactory(_rawClient),
+            new TestMeilisearchClientFactory(Client),
             _meiliOptions,
             NullLogger<MeilisearchSearchService>.Instance,
             hybridOptions: _hybridOptions);
@@ -66,23 +52,15 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     {
         try
         {
-            if (_rawClient == null) return;
-            try
-            {
-                await _rawClient.DeleteTestIndexAsync(_chunkIndex);
-            }
-            finally
-            {
-                await _rawClient.DeleteTestIndexAsync(_docIndex);
-            }
-        }
-        finally
-        {
             if (_embeddingHost != null)
             {
                 using (_embeddingHost)
                     await _embeddingHost.StopAsync();
             }
+        }
+        finally
+        {
+            await _session.DisposeAsync();
         }
     }
 
@@ -90,26 +68,26 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     private async Task EnsureChunkIndexWithDocumentsAsync(IReadOnlyList<SearchChunk> chunks)
     {
-        TaskInfo create = await _rawClient!.CreateIndexAsync(_chunkIndex, "id");
-        await _rawClient!.WaitForSuccessAsync(create);
+        TaskInfo create = await Client.CreateIndexAsync(_chunkIndex, "id");
+        await _session.WaitForSuccessAsync(create);
 
-        Meilisearch.Index index = _rawClient.Index(_chunkIndex);
+        Meilisearch.Index index = Client.Index(_chunkIndex);
         TaskInfo settings = await index.UpdateSettingsAsync(new Settings
         {
             SearchableAttributes = ["title", "sectionTitle", "content"],
             FilterableAttributes = ["documentId", "sourceId", "sourceType", "extension", "categoryIds"],
         });
-        await _rawClient!.WaitForSuccessAsync(settings);
+        await _session.WaitForSuccessAsync(settings);
 
         if (chunks.Count > 0)
-            await _rawClient.WaitForSuccessAsync(await index.AddDocumentsAsync(chunks, primaryKey: "id"));
+            await _session.WaitForSuccessAsync(await index.AddDocumentsAsync(chunks, primaryKey: "id"));
     }
 
     private async Task ConfigureEmbedderAsync()
     {
-        var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(_rawClient!),
+        var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(Client),
             Options.Create(_hybridOptions), Options.Create(_meiliOptions), NullLogger<EmbedderConfigurationService>.Instance);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_session.Settings.TimeoutSeconds));
         string? endpoint = Environment.GetEnvironmentVariable("MEILI_EMBED_URL");
         if (string.IsNullOrWhiteSpace(endpoint))
         {
@@ -138,7 +116,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Chunk index identity ──────────────────────────────────────────────────
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_UsesChunkIndex_NotDocumentIndex()
     {
 
@@ -157,7 +135,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Keyword search on chunk index ─────────────────────────────────────────
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_KeywordMode_ReturnsPopulatedHits()
     {
 
@@ -176,7 +154,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_EmptyQuery_ReturnsEmptyResponse()
     {
 
@@ -191,7 +169,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Chunk-to-SearchPageItem mapping ──────────────────────────────────────
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_FileChunk_MapsPathNotUrl()
     {
 
@@ -209,7 +187,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_WebChunk_MapsUrlNotPath()
     {
 
@@ -229,7 +207,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Hybrid search error handling ─────────────────────────────────────────
 
     [Fact]
-    [Trait("Category", "Integration")]
+    [Trait("Category", "MeilisearchIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_EmbedderNotConfigured_ThrowsSearchException()
     {
 

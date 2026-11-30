@@ -147,8 +147,8 @@ jobs:
 
       - name: Run embedding and hybrid search tests
         env:
-          MEILI_MASTER_KEY: ${{ steps.meili-key.outputs.key }}
-          MEILI_HOST: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
+          LANTERN_TEST_MEILI_API_KEY: ${{ steps.meili-key.outputs.key }}
+          LANTERN_TEST_MEILI_URL: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
         run: >
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release

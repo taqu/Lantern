@@ -8,47 +8,45 @@ namespace Lantern.IntegrationTests;
 
 /// <summary>
 /// Integration tests for chunk indexing. Requires a running Meilisearch instance.
-/// Tests are skipped when MEILI_MASTER_KEY is not set.
 /// </summary>
-[Trait("Category", "Integration")]
+[Trait("Category", "MeilisearchIntegration")]
 public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
 {
-    private readonly string _chunkIndex = $"lantern-chunks-test-{Guid.NewGuid():N}";
-    private readonly string _key = MeilisearchTestSettings.RequireMasterKey();
-    private MeilisearchClient _client = null!;
+    private readonly MeilisearchTestSession _session = new();
+    private string _chunkIndex = null!;
+    private MeilisearchClient Client => _session.Client;
     private MeilisearchChunkIndexingService _service = null!;
 
     public Task InitializeAsync()
     {
-        _client = new(MeilisearchTestSettings.Host, _key);
+        _chunkIndex = _session.NewIndexUid("chunks");
         _service = new(
-            new TestMeilisearchClientFactory(_client),
-            Options.Create(new MeilisearchOptions { IndexName = "lantern-test", MaxDocumentsPerBatch = 10, TaskTimeoutSeconds = 60 }),
+            new TestMeilisearchClientFactory(Client),
+            Options.Create(new MeilisearchOptions
+            {
+                IndexName = _session.NewIndexUid("documents"),
+                MaxDocumentsPerBatch = 10,
+                TaskTimeoutSeconds = _session.Settings.TimeoutSeconds
+            }),
             Options.Create(new HybridSearchOptions { Enabled = true, ChunkIndexName = _chunkIndex, EmbedderName = "test-embedder" }),
             NullLogger<MeilisearchChunkIndexingService>.Instance);
         return Task.CompletedTask;
     }
 
-    public async Task DisposeAsync()
-    {
-        if (_client != null)
-            await _client.DeleteTestIndexAsync(_chunkIndex);
-    }
+    public Task DisposeAsync() => _session.DisposeAsync().AsTask();
 
     [Fact]
     public async Task EnsureIndexAsync_CreatesIndex()
     {
-
         await _service.EnsureIndexAsync();
 
-        Meilisearch.Index index = await _client.GetIndexAsync(_chunkIndex);
+        Meilisearch.Index index = await Client.GetIndexAsync(_chunkIndex);
         Assert.Equal(_chunkIndex, index.Uid);
     }
 
     [Fact]
     public async Task UpsertAndDeleteChunks_WorksEndToEnd()
     {
-
         string docId = ChunkIdentity.Generate("test-doc", 0)[..16];
         SearchChunk[] chunks = new[]
         {
@@ -84,22 +82,22 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task EnsureIndexAsync_ExistingEmptyChunkIndexWithNoPrimaryKey_AssignsPrimaryKeyAndSucceeds()
     {
-        TaskInfo create = await _client.CreateIndexAsync(_chunkIndex);
-        await _client!.WaitForSuccessAsync(create);
-        Meilisearch.Index before = await _client.GetIndexAsync(_chunkIndex);
+        TaskInfo create = await Client.CreateIndexAsync(_chunkIndex);
+        await _session.WaitForSuccessAsync(create);
+        Meilisearch.Index before = await Client.GetIndexAsync(_chunkIndex);
         Assert.True(string.IsNullOrEmpty(before.PrimaryKey), "Precondition: chunk index should have no primary key.");
 
         await _service.EnsureIndexAsync();
 
-        Meilisearch.Index after = await _client.GetIndexAsync(_chunkIndex);
+        Meilisearch.Index after = await Client.GetIndexAsync(_chunkIndex);
         Assert.Equal("id", after.PrimaryKey);
     }
 
     [Fact]
     public async Task EnsureIndexAsync_ExistingChunkIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError()
     {
-        TaskInfo create = await _client.CreateIndexAsync(_chunkIndex, "chunkId");
-        await _client!.WaitForSuccessAsync(create);
+        TaskInfo create = await Client.CreateIndexAsync(_chunkIndex, "chunkId");
+        await _session.WaitForSuccessAsync(create);
 
         InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => _service.EnsureIndexAsync());
@@ -110,7 +108,6 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ReplaceDocumentChunks_ReplacesExistingChunks()
     {
-
         string docId = ChunkIdentity.Generate("replace-doc", 0)[..16];
         SearchChunk[] oldChunks = new[]
         {

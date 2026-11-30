@@ -1,13 +1,25 @@
-using System.Text.Json;
-using Meilisearch;
-
 namespace Lantern.IntegrationTests;
 
-internal static class MeilisearchTestSettings
+internal sealed record MeilisearchTestSettings(Uri Endpoint, string ApiKey, string IndexPrefix, int TimeoutSeconds)
 {
-    public static string Host => Environment.GetEnvironmentVariable("MEILI_HOST") ?? "http://127.0.0.1:7700";
+    public static MeilisearchTestSettings Load()
+    {
+        string url = Require("LANTERN_TEST_MEILI_URL", "the isolated Meilisearch instance");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? endpoint) || endpoint.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException("LANTERN_TEST_MEILI_URL must be an absolute HTTP or HTTPS URL.");
 
-    public static string RequireMasterKey() => Require("MEILI_MASTER_KEY", "the isolated Meilisearch instance");
+        string apiKey = Require("LANTERN_TEST_MEILI_API_KEY", "the isolated Meilisearch instance");
+        string prefix = Environment.GetEnvironmentVariable("LANTERN_TEST_MEILI_INDEX_PREFIX") ?? "lantern-test";
+        if (prefix.Length == 0 || !prefix.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new InvalidOperationException("LANTERN_TEST_MEILI_INDEX_PREFIX must contain only ASCII letters, digits, hyphens, and underscores.");
+
+        string? timeout = Environment.GetEnvironmentVariable("LANTERN_TEST_MEILI_TIMEOUT_SECONDS");
+        int seconds = 60;
+        if (timeout != null && (!int.TryParse(timeout, out seconds) || seconds is < 1 or > 3600))
+            throw new InvalidOperationException("LANTERN_TEST_MEILI_TIMEOUT_SECONDS must be between 1 and 3600.");
+
+        return new(endpoint, apiKey, prefix, seconds);
+    }
 
     public static string Require(string variable, string prerequisite)
     {
@@ -15,25 +27,5 @@ internal static class MeilisearchTestSettings
         if (string.IsNullOrWhiteSpace(value))
             throw new InvalidOperationException($"Set {variable} for {prerequisite} before running this suite.");
         return value;
-    }
-
-    public static async Task WaitForSuccessAsync(this MeilisearchClient client, TaskInfo task)
-    {
-        TaskResource result = await client.WaitForTaskAsync(task.TaskUid, timeoutMs: 60_000);
-        Assert.True(result.Status == TaskInfoStatus.Succeeded,
-            $"Meilisearch task {task.TaskUid} ended in {result.Status}: {JsonSerializer.Serialize(result.Error)}");
-    }
-
-    public static async Task DeleteTestIndexAsync(this MeilisearchClient client, string uid)
-    {
-        try
-        {
-            await client.GetIndexAsync(uid);
-        }
-        catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
-        {
-            return;
-        }
-        await client.WaitForSuccessAsync(await client.DeleteIndexAsync(uid));
     }
 }

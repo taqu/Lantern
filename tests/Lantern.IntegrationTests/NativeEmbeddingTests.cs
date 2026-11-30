@@ -24,14 +24,20 @@ using Xunit.Abstractions;
 namespace Lantern.IntegrationTests;
 
 [Collection(nameof(RealEmbeddingTests))]
-public sealed class NativeEmbeddingTests(ITestOutputHelper output)
+public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifetime
 {
+    private readonly MeilisearchTestSession _session = new();
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public Task DisposeAsync() => _session.DisposeAsync().AsTask();
+
     [Fact]
     [Trait("Category", "EndToEnd")]
     public async Task GraniteProducesStoredVectorsAndSemanticHits()
     {
-        string hostUrl = MeilisearchTestSettings.Host;
-        string key = MeilisearchTestSettings.RequireMasterKey();
+        Uri endpointUrl = _session.Settings.Endpoint;
+        string key = _session.Settings.ApiKey;
         using var host = EmbeddingTestHost.Create();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         try
@@ -54,104 +60,97 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 output.WriteLine($"Inference {timer.ElapsedMilliseconds} ms");
             }
 
-            string uid = $"native-granite-{Guid.NewGuid():N}";
-            var client = new MeilisearchClient(hostUrl, key);
+            string uid = _session.NewIndexUid("native-granite");
+            MeilisearchClient client = _session.Client;
             async Task Wait(TaskInfo task)
             {
-                var result = await client.WaitForTaskAsync(task.TaskUid, timeoutMs: 60000, cancellationToken: deadline.Token);
+                var result = await client.WaitForTaskAsync(task.TaskUid, timeoutMs: _session.Settings.TimeoutSeconds * 1000d, cancellationToken: deadline.Token);
                 output.WriteLine($"Index {uid} task {task.TaskUid} {result.Status}, queue {result.StartedAt - result.EnqueuedAt}, processing {result.FinishedAt - result.StartedAt}");
                 Assert.True(result.Status == TaskInfoStatus.Succeeded, JsonSerializer.Serialize(result.Error));
             }
             await Wait(await client.CreateIndexAsync(uid, "id"));
+            const string name = "lantern-granite";
+            var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(client),
+                Options.Create(new HybridSearchOptions { ChunkIndexName = uid, EmbedderName = name }),
+                Options.Create(new MeilisearchOptions()), NullLogger<EmbedderConfigurationService>.Instance);
+            // Simulate persisted settings from a deployment with a different request schema.
+            var stale = new Embedder
+            {
+                Source = EmbedderSource.Rest,
+                Url = endpoint,
+                Dimensions = 384,
+                Request = new Dictionary<string, object> { ["input"] = "{{text}}" },
+                Response = new Dictionary<string, object> { ["embedding"] = "{{embedding}}" },
+                DocumentTemplate = "{{doc.title}}\n{{doc.sectionTitle}}\n{{doc.content}}",
+                DocumentTemplateMaxBytes = 8192
+            };
+            var index = client.Index(uid);
+            await Wait(await index.UpdateEmbeddersAsync(new Dictionary<string, Embedder> { [name] = stale }));
+            var sample = new[] { new { id = "gpu", title = "描画", sectionTitle = "GPU", content = "Shader optimization reduces rendering time." } };
+            var brokenTask = await index.AddDocumentsAsync(sample);
+            var failure = await client.WaitForTaskAsync(brokenTask.TaskUid, timeoutMs: _session.Settings.TimeoutSeconds * 1000d, cancellationToken: deadline.Token);
+            Assert.Equal(TaskInfoStatus.Failed, failure.Status);
+            Assert.Equal("vector_embedding_error", failure.Error["code"]);
+            output.WriteLine($"Controlled stale-template failure {brokenTask.TaskUid}: {failure.Error["message"]}");
+            await config.ConfigureEmbedderAsync(endpoint, deadline.Token);
+            await config.VerifyConnectionAsync(deadline.Token);
+            var effective = (await client.Index(uid).GetEmbeddersAsync())[name];
+            Assert.Equal(EmbedderSource.Rest, effective.Source);
+            Assert.Equal(endpoint, effective.Url);
+            Assert.Equal(8192, effective.DocumentTemplateMaxBytes);
+            Assert.Equal("{{text}}", JsonSerializer.SerializeToElement(effective.Request).GetProperty("text").GetString());
+            Assert.Equal("{{embedding}}", JsonSerializer.SerializeToElement(effective.Response).GetProperty("embedding").GetString());
+            state.SetFailed("controlled model unavailability");
             try
             {
-                const string name = "lantern-granite";
-                var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(client),
-                    Options.Create(new HybridSearchOptions { ChunkIndexName = uid, EmbedderName = name }),
-                    Options.Create(new MeilisearchOptions()), NullLogger<EmbedderConfigurationService>.Instance);
-                // Simulate persisted settings from a deployment with a different request schema.
-                var stale = new Embedder
-                {
-                    Source = EmbedderSource.Rest,
-                    Url = endpoint,
-                    Dimensions = 384,
-                    Request = new Dictionary<string, object> { ["input"] = "{{text}}" },
-                    Response = new Dictionary<string, object> { ["embedding"] = "{{embedding}}" },
-                    DocumentTemplate = "{{doc.title}}\n{{doc.sectionTitle}}\n{{doc.content}}",
-                    DocumentTemplateMaxBytes = 8192
-                };
-                var index = client.Index(uid);
-                await Wait(await index.UpdateEmbeddersAsync(new Dictionary<string, Embedder> { [name] = stale }));
-                var sample = new[] { new { id = "gpu", title = "描画", sectionTitle = "GPU", content = "Shader optimization reduces rendering time." } };
-                var brokenTask = await index.AddDocumentsAsync(sample);
-                var failure = await client.WaitForTaskAsync(brokenTask.TaskUid, timeoutMs: 60000, cancellationToken: deadline.Token);
-                Assert.Equal(TaskInfoStatus.Failed, failure.Status);
-                Assert.Equal("vector_embedding_error", failure.Error["code"]);
-                output.WriteLine($"Controlled stale-template failure {brokenTask.TaskUid}: {failure.Error["message"]}");
-                await config.ConfigureEmbedderAsync(endpoint, deadline.Token);
-                await config.VerifyConnectionAsync(deadline.Token);
-                var effective = (await client.Index(uid).GetEmbeddersAsync())[name];
-                Assert.Equal(EmbedderSource.Rest, effective.Source);
-                Assert.Equal(endpoint, effective.Url);
-                Assert.Equal(8192, effective.DocumentTemplateMaxBytes);
-                Assert.Equal("{{text}}", JsonSerializer.SerializeToElement(effective.Request).GetProperty("text").GetString());
-                Assert.Equal("{{embedding}}", JsonSerializer.SerializeToElement(effective.Response).GetProperty("embedding").GetString());
-                state.SetFailed("controlled model unavailability");
-                try
-                {
-                    var unavailable = await index.AddDocumentsAsync(sample);
-                    var failed = await client.WaitForTaskAsync(unavailable.TaskUid, timeoutMs: 540000, cancellationToken: deadline.Token);
-                    Assert.Equal(TaskInfoStatus.Failed, failed.Status);
-                    Assert.Equal("vector_embedding_error", failed.Error["code"]);
-                    output.WriteLine($"Controlled HTTP 503 failure {unavailable.TaskUid}: {failed.Error["message"]}");
-                }
-                finally
-                {
-                    state.SetReady();
-                }
-                await Wait(await index.AddDocumentsAsync(sample));
-                using var meili = new HttpClient { BaseAddress = new Uri(hostUrl) };
-                meili.DefaultRequestHeaders.Authorization = new("Bearer", key);
-                var doc = await meili.GetFromJsonAsync<JsonElement>($"/indexes/{uid}/documents/gpu?retrieveVectors=true", deadline.Token);
-                Assert.Equal(384, doc.GetProperty("_vectors").GetProperty(name).GetProperty("embeddings")[0].GetArrayLength());
-                using var search = await meili.PostAsJsonAsync($"/indexes/{uid}/search", new { q = "faster graphics", hybrid = new { embedder = name, semanticRatio = 1.0 } }, deadline.Token);
-                search.EnsureSuccessStatusCode();
-                var results = await search.Content.ReadFromJsonAsync<JsonElement>(deadline.Token);
-                Assert.Equal(1, results.GetProperty("semanticHitCount").GetInt32());
-                Assert.Equal("gpu", results.GetProperty("hits")[0].GetProperty("id").GetString());
-                async Task IndexGroup(int group)
-                {
-                    var chunks = Enumerable.Range(0, 4).Select(i => new
-                    {
-                        id = $"group-{group}-{i}",
-                        title = "計測",
-                        sectionTitle = $"試験 {i}",
-                        content = string.Concat(Enumerable.Repeat($"描画性能を計測する。{group} {i} ", 70))
-                    }).ToArray();
-                    await Wait(await client.Index(uid).AddDocumentsAsync(chunks));
-                }
-                await VerifyCrawlerAsync(client, uid, name, deadline.Token);
-                foreach (int count in new[] { 2, 4, 32 })
-                {
-                    var requests = Enumerable.Range(0, count).Select(async i =>
-                    {
-                        var reference = referenceVectors.ElementAt(i % referenceVectors.Count);
-                        using var response = await http.PostAsJsonAsync(endpoint, new { text = reference.Key }, deadline.Token);
-                        response.EnsureSuccessStatusCode();
-                        var body = await response.Content.ReadFromJsonAsync<JsonElement>(deadline.Token);
-                        Assert.Equal(reference.Value, body.GetProperty("embedding").Deserialize<float[]>());
-                    });
-                    await Task.WhenAll(requests);
-                }
-                using var oversized = await http.PostAsJsonAsync(endpoint, new { text = new string('x', 32769) }, deadline.Token);
-                Assert.Equal(System.Net.HttpStatusCode.BadRequest, oversized.StatusCode);
-                await IndexGroup(0);
-                await Task.WhenAll(IndexGroup(1), IndexGroup(2));
+                var unavailable = await index.AddDocumentsAsync(sample);
+                var failed = await client.WaitForTaskAsync(unavailable.TaskUid, timeoutMs: 540000, cancellationToken: deadline.Token);
+                Assert.Equal(TaskInfoStatus.Failed, failed.Status);
+                Assert.Equal("vector_embedding_error", failed.Error["code"]);
+                output.WriteLine($"Controlled HTTP 503 failure {unavailable.TaskUid}: {failed.Error["message"]}");
             }
             finally
             {
-                await client.DeleteTestIndexAsync(uid);
+                state.SetReady();
             }
+            await Wait(await index.AddDocumentsAsync(sample));
+            using var meili = new HttpClient { BaseAddress = endpointUrl, Timeout = TimeSpan.FromSeconds(_session.Settings.TimeoutSeconds) };
+            meili.DefaultRequestHeaders.Authorization = new("Bearer", key);
+            var doc = await meili.GetFromJsonAsync<JsonElement>($"/indexes/{uid}/documents/gpu?retrieveVectors=true", deadline.Token);
+            Assert.Equal(384, doc.GetProperty("_vectors").GetProperty(name).GetProperty("embeddings")[0].GetArrayLength());
+            using var search = await meili.PostAsJsonAsync($"/indexes/{uid}/search", new { q = "faster graphics", hybrid = new { embedder = name, semanticRatio = 1.0 } }, deadline.Token);
+            search.EnsureSuccessStatusCode();
+            var results = await search.Content.ReadFromJsonAsync<JsonElement>(deadline.Token);
+            Assert.Equal(1, results.GetProperty("semanticHitCount").GetInt32());
+            Assert.Equal("gpu", results.GetProperty("hits")[0].GetProperty("id").GetString());
+            async Task IndexGroup(int group)
+            {
+                var chunks = Enumerable.Range(0, 4).Select(i => new
+                {
+                    id = $"group-{group}-{i}",
+                    title = "計測",
+                    sectionTitle = $"試験 {i}",
+                    content = string.Concat(Enumerable.Repeat($"描画性能を計測する。{group} {i} ", 70))
+                }).ToArray();
+                await Wait(await client.Index(uid).AddDocumentsAsync(chunks));
+            }
+            await VerifyCrawlerAsync(uid, name, deadline.Token);
+            foreach (int count in new[] { 2, 4, 32 })
+            {
+                var requests = Enumerable.Range(0, count).Select(async i =>
+                {
+                    var reference = referenceVectors.ElementAt(i % referenceVectors.Count);
+                    using var response = await http.PostAsJsonAsync(endpoint, new { text = reference.Key }, deadline.Token);
+                    response.EnsureSuccessStatusCode();
+                    var body = await response.Content.ReadFromJsonAsync<JsonElement>(deadline.Token);
+                    Assert.Equal(reference.Value, body.GetProperty("embedding").Deserialize<float[]>());
+                });
+                await Task.WhenAll(requests);
+            }
+            using var oversized = await http.PostAsJsonAsync(endpoint, new { text = new string('x', 32769) }, deadline.Token);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, oversized.StatusCode);
+            await IndexGroup(0);
+            await Task.WhenAll(IndexGroup(1), IndexGroup(2));
         }
         finally
         {
@@ -159,8 +158,9 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
         }
     }
 
-    private static async Task VerifyCrawlerAsync(MeilisearchClient client, string uid, string name, CancellationToken ct)
+    private async Task VerifyCrawlerAsync(string uid, string name, CancellationToken ct)
     {
+        MeilisearchClient client = _session.Client;
         var root = Directory.CreateTempSubdirectory("lantern-native-");
         string parentIndex = uid + "-documents";
         try
@@ -170,7 +170,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 File.Copy(Path.Combine(AppContext.BaseDirectory, "data", file), Path.Combine(files, file));
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Meilisearch:Url"] = MeilisearchTestSettings.Host,
+                ["Meilisearch:Url"] = _session.Settings.Endpoint.AbsoluteUri,
                 ["Meilisearch:IndexName"] = parentIndex,
                 ["HybridSearch:ChunkIndexName"] = uid,
                 ["HybridSearch:EmbedderName"] = name,
@@ -198,7 +198,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             Assert.Equal(2, pending.Count);
             foreach (var file in pending)
             {
-                var result = await client.WaitForTaskAsync(file.PendingMeilisearchTaskUid!.Value, timeoutMs: 60000, cancellationToken: ct);
+                var result = await client.WaitForTaskAsync(file.PendingMeilisearchTaskUid!.Value, timeoutMs: _session.Settings.TimeoutSeconds * 1000d, cancellationToken: ct);
                 Assert.True(result.Status == TaskInfoStatus.Succeeded, JsonSerializer.Serialize(result.Error));
                 var search = services.GetRequiredService<ISearchService>();
                 var hits = await search.SearchChunksPageAsync("速さ", 1, SearchMode.Hybrid,
@@ -220,7 +220,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 {
                     registrations.AddDataProtection().UseEphemeralDataProtectionProvider();
                     registrations.AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(client));
-                    registrations.AddSingleton<IMeilisearchCredentialManager>(new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()));
+                    registrations.AddSingleton<IMeilisearchCredentialManager>(new ReadyMeilisearchCredentials(_session.Settings.ApiKey));
                 });
             }))
             {
@@ -237,7 +237,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 Assert.Contains("rendering.pdf", hybrid, StringComparison.OrdinalIgnoreCase);
             }
             var invalid = await client.Index(uid).AddDocumentsAsync(new[] { new { title = "missing document ID" } });
-            var terminal = await client.WaitForTaskAsync(invalid.TaskUid, timeoutMs: 60000, cancellationToken: ct);
+            var terminal = await client.WaitForTaskAsync(invalid.TaskUid, timeoutMs: _session.Settings.TimeoutSeconds * 1000d, cancellationToken: ct);
             Assert.Equal(TaskInfoStatus.Failed, terminal.Status);
             var failed = new FileState
             {
@@ -249,7 +249,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             };
             await repository.SaveAsync(failed, ct);
             using var reconciliation = new MeilisearchTaskReconciliationService(repository,
-                new TestMeilisearchClientFactory(client), new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()), Options.Create(new MeilisearchOptions()),
+                new TestMeilisearchClientFactory(client), new ReadyMeilisearchCredentials(_session.Settings.ApiKey), Options.Create(new MeilisearchOptions()),
                 NullLogger<MeilisearchTaskReconciliationService>.Instance);
             await reconciliation.StartAsync(ct);
             while ((await repository.FindPendingIndexingAsync(5, ct)).Count != 0)
@@ -265,20 +265,13 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
         }
         finally
         {
-            try
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
             {
-                await client.DeleteTestIndexAsync(parentIndex);
-            }
-            finally
-            {
-                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-                {
-                    DataSource = Path.Combine(root.FullName, "public.db"),
-                    ForeignKeys = true
-                }.ToString());
-                Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
-                root.Delete(true);
-            }
+                DataSource = Path.Combine(root.FullName, "public.db"),
+                ForeignKeys = true
+            }.ToString());
+            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+            root.Delete(true);
         }
     }
 }

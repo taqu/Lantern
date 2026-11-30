@@ -5,61 +5,42 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Lantern.IntegrationTests;
 
-/// <summary>
-/// Integration tests for MeilisearchSearchService.
-///
-/// Requires a running Meilisearch instance.
-/// Requires MEILI_MASTER_KEY for an isolated test instance.
-/// Optionally set MEILI_HOST (default: http://localhost:7700).
-/// </summary>
-[Trait("Category", "Integration")]
+[Trait("Category", "MeilisearchIntegration")]
 public sealed class SearchServiceIntegrationTest : IAsyncLifetime
 {
-    private readonly string IndexName = $"searchservice-test-{Guid.NewGuid():N}";
-    private readonly string _masterKey;
-    private readonly string _host;
-    private MeilisearchClient? _rawClient;
-
-    public SearchServiceIntegrationTest()
-    {
-        _masterKey = MeilisearchTestSettings.RequireMasterKey();
-        _host = MeilisearchTestSettings.Host;
-    }
+    private readonly MeilisearchTestSession _session = new();
+    private string _indexName = null!;
 
     public Task InitializeAsync()
     {
-        _rawClient = new MeilisearchClient(_host, _masterKey);
+        _indexName = _session.NewIndexUid("search");
         return Task.CompletedTask;
     }
 
-    public async Task DisposeAsync()
-    {
-        if (_rawClient != null)
-            await _rawClient.DeleteTestIndexAsync(IndexName);
-    }
+    public Task DisposeAsync() => _session.DisposeAsync().AsTask();
 
     private MeilisearchSearchService CreateService()
     {
-        MeilisearchOptions options = new MeilisearchOptions { Url = _host, IndexName = IndexName };
-        MeilisearchClient client = new MeilisearchClient(_host, _masterKey);
-        return new MeilisearchSearchService(new TestMeilisearchClientFactory(client), options, NullLogger<MeilisearchSearchService>.Instance);
+        MeilisearchOptions options = new()
+        {
+            Url = _session.Settings.Endpoint.AbsoluteUri,
+            IndexName = _indexName,
+            TaskTimeoutSeconds = _session.Settings.TimeoutSeconds
+        };
+        return new MeilisearchSearchService(new TestMeilisearchClientFactory(_session.Client), options,
+            NullLogger<MeilisearchSearchService>.Instance);
     }
 
     private async Task EnsureIndexReadyAsync(IEnumerable<object> documents)
     {
-        // Drop any leftover index
-        TaskInfo create = await _rawClient!.CreateIndexAsync(IndexName, "id");
-        await _rawClient!.WaitForSuccessAsync(create);
-
-        Meilisearch.Index index = _rawClient.Index(IndexName);
-        TaskInfo add = await index.AddDocumentsAsync(documents);
-        await _rawClient!.WaitForSuccessAsync(add);
+        MeilisearchClient client = _session.Client;
+        await _session.WaitForSuccessAsync(await client.CreateIndexAsync(_indexName, "id"));
+        await _session.WaitForSuccessAsync(await client.Index(_indexName).AddDocumentsAsync(documents));
     }
 
     [Fact]
     public async Task SearchPageAsync_ValidQuery_ReturnsResults()
     {
-
         var docs = new[]
         {
             new { id = "s-001", title = "Lightweight Search", content = "Lantern is a lightweight full-text search platform.", url = (string?)null, sourcePath = (string?)null, documentType = "HTML" },
@@ -80,7 +61,6 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
     [Fact]
     public async Task SearchPageAsync_EmptyQuery_ReturnsEmptyResponse()
     {
-
         MeilisearchSearchService service = CreateService();
 
         SearchPageResponse response = await service.SearchPageAsync("", 1);
@@ -93,7 +73,6 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
     [Fact]
     public async Task SearchPageAsync_WhitespaceQuery_ReturnsEmptyResponse()
     {
-
         MeilisearchSearchService service = CreateService();
         SearchPageResponse response = await service.SearchPageAsync("   ", 1);
 
@@ -104,7 +83,6 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
     [Fact]
     public async Task SearchPageAsync_Pagination_SecondPageExists()
     {
-
         // Insert 15 documents all containing "platform"
         var docs = Enumerable.Range(1, 15).Select(i => new
         {
