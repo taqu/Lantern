@@ -1,474 +1,296 @@
-# Lantern — Refactor Environment-Dependent Tests for Reliable CI
+# Lantern — Fix Missing Extraction Test Fixtures in GitHub Actions
 
 ## Objective
 
-Audit and refactor Lantern's automated test suite so that the default CI pipeline runs reliably without requiring developers' local environment variables, credentials, model files, or manually started external services.
+Fix GitHub Actions test failures caused by missing Office document fixtures in `Lantern.IntegrationTests`.
 
-Some existing tests cannot pass in CI because they assume that the complete Lantern runtime environment has already been configured.
+The affected tests must run successfully on clean Windows and Linux CI environments without relying on developer-local files or environment variables.
 
-Correct these tests, separate integration tests from ordinary unit tests, and remove obsolete or redundant tests where justified.
+Do not delete or skip valid extraction tests merely because their fixture files are missing.
 
-**The goal is not to reduce test coverage artificially. The goal is to make the test suite deterministic, portable, and meaningful.**
-
-## 1. Audit Existing Tests
-
-Inspect all test projects and GitHub Actions workflows.
-
-Identify tests that depend on:
-
-- Meilisearch installation or availability.
-- LlamaPure installation or availability.
-- Embedding model files.
-- `MEILI_HOST`.
-- `MEILI_MASTER_KEY`.
-- Other Meilisearch API keys.
-- Embedding endpoint configuration.
-- Application administrator credentials.
-- SQLite database files.
-- Windows DPAPI.
-- Windows-specific paths.
-- Local filesystem directories.
-- Network connectivity.
-- Existing Meilisearch indexes.
-- Specific environment variables.
-- External processes or services.
-- Developer-specific configuration files.
-
-Record which tests currently fail when running in a clean CI environment.
-
-Do not assume that every failing test is environment-dependent.
-
-Distinguish real regressions from missing prerequisites.
-
-## 2. Classify Tests
-
-Classify tests into the following categories.
-
-### Unit
-
-Tests of isolated application behavior.
-
-Requirements:
-
-- No external processes.
-- No real network connections.
-- No developer-specific environment variables.
-- No external credentials.
-- No real embedding model downloads.
-- Deterministic inputs and outputs.
-
-These tests must run in the default CI pipeline.
-
-### Component
-
-Tests involving several application components with controlled dependencies.
-
-Use:
-
-- Dependency injection.
-- Fake HTTP handlers.
-- Temporary directories.
-- In-memory databases where appropriate.
-- Test configuration objects.
-
-These tests should normally run in the default CI pipeline.
-
-### Integration
-
-Tests that require real external components such as Meilisearch, SQLite persistence, or LlamaPure.
-
-They must declare their prerequisites explicitly.
-
-Run them in dedicated CI jobs where those prerequisites can be provisioned.
-
-### End-to-End
-
-Tests involving the complete Lantern application, crawling, indexing, embeddings, and search.
-
-Run them only in an explicitly provisioned environment.
-
-Do not mix them into ordinary unit-test projects.
-
-## 3. Remove Unnecessary Environment Dependencies
-
-Inspect tests that call:
-
-```csharp
-Environment.GetEnvironmentVariable(...)
-```
-
-or rely on application startup to load configuration from the host environment.
-
-Determine whether they are genuinely testing environment-variable behavior.
-
-If not, replace the dependency with explicit test configuration.
-
-For example:
-
-```csharp
-var settings = new MeilisearchSettings
-{
-    Host = "http://localhost:7700",
-    SearchApiKey = "test-search-key"
-};
-```
-
-Use the repository's actual settings types and property names.
-
-No real Meilisearch connection should occur in a unit test.
-
-Use dependency injection and fakes to isolate the behavior under test.
-
-Do not introduce hardcoded production credentials.
-
-## 4. Improve Configuration Testability
-
-Review configuration loading and validation.
-
-Prefer dependency injection using the existing .NET configuration abstractions:
-
-- `IConfiguration`
-- `IOptions<T>`
-- `IOptionsMonitor<T>`, where appropriate
-
-Unit tests should be able to supply values without modifying process-wide environment variables.
-
-Ensure configuration validation can be tested independently of process startup.
-
-Test both:
-
-- Valid configuration.
-- Missing or invalid configuration.
-
-Do not remove validation merely to make tests pass.
-
-If environment-variable loading is itself the subject of a test, isolate it and restore any modified process state after execution.
-
-Avoid parallel tests that mutate shared environment variables.
-
-## 5. Refactor HTTP-Based Tests
-
-Tests involving Meilisearch or LlamaPure HTTP requests should use mock HTTP handlers when verifying:
-
-- Request URL construction.
-- HTTP method.
-- Request serialization.
-- Response deserialization.
-- Error handling.
-- Cancellation.
-- Timeout behavior.
-- Authentication header generation.
-
-Use `HttpMessageHandler` test doubles or the repository's existing HTTP mocking framework.
-
-Do not require a real server for these behaviors.
-
-Keep separate integration tests for actual protocol compatibility.
-
-## 6. Refactor Filesystem Tests
-
-Remove dependencies on hardcoded local paths such as:
+## Reported Failures
 
 ```text
-D:\Projects\...
-D:\MyDocuments\...
-C:\ProgramData\Lantern\...
+Failed:
+Lantern.IntegrationTests.Extraction.ExtractionTests
+    .Xlsx_ChunksPreserveSheetNames
+
+Missing extraction fixture:
+tests/Lantern.IntegrationTests/bin/Release/net10.0/
+samples/sample.xlsx
 ```
-
-Use temporary test directories and controlled fixtures.
-
-Tests must clean up their own files.
-
-Use cross-platform path APIs.
-
-Ensure Windows and Linux test behavior is equivalent where appropriate.
-
-For tests specifically validating Windows paths, use synthetic path strings without requiring those paths to exist.
-
-Do not rely on files outside the repository unless the test explicitly declares them as optional integration fixtures.
-
-## 7. Refactor Database Tests
-
-Distinguish:
-
-- Pure repository logic tests.
-- SQLite integration tests.
-- Tests requiring a preexisting Lantern database.
-
-Use isolated temporary SQLite databases for integration tests.
-
-Apply required migrations or schema creation within the test setup.
-
-Do not depend on an existing developer database.
-
-Do not delete or modify production or development databases during testing.
-
-Use unique temporary database paths for concurrent tests.
-
-## 8. Separate Meilisearch Integration Tests
-
-Move tests requiring a real Meilisearch instance into a clearly identified integration category.
-
-Requirements:
-
-- Provision an isolated Meilisearch instance.
-- Use dedicated test API keys.
-- Use unique test index UIDs.
-- Do not assume indexes already exist.
-- Create required indexes during setup.
-- Wait for asynchronous tasks to complete.
-- Verify terminal task outcomes.
-- Clean up only resources owned by the tests.
-
-Prefer an automatically provisioned Meilisearch instance in a dedicated CI job.
-
-Do not depend on a developer's local Meilisearch process.
-
-Do not use production indexes.
-
-Tests that can run against mock HTTP responses should remain in the default CI suite.
-
-## 9. Separate LlamaPure and Embedding Integration Tests
-
-The actual embedding model is not required to test most application logic.
-
-Unit tests should cover:
-
-- Embedding configuration.
-- Endpoint construction.
-- JSON serialization.
-- Response validation.
-- Error handling.
-- Readiness state transitions.
-- Retry state management.
-- Indexing task reconciliation.
-
-Use deterministic fake embedding vectors where appropriate.
-
-Real inference tests should be separated into a dedicated integration category.
-
-These tests may require:
-
-- A LlamaPure executable or server.
-- The configured GGUF model.
-- Sufficient CPU or GPU resources.
-- An embedding endpoint.
-- A real Meilisearch instance.
-
-Do not download large models during every ordinary CI execution.
-
-Use a dedicated runner or explicitly configured integration job when feasible.
-
-Keep the actual embedding integration tests available because they are needed to catch Meilisearch-to-LlamaPure compatibility failures.
-
-## 10. Establish Explicit Test Categories
-
-Use the existing test framework's filtering capabilities.
-
-A recommended logical classification is:
 
 ```text
-Unit
-Component
-Integration
-EmbeddingIntegration
-EndToEnd
+Failed:
+Lantern.IntegrationTests.Extraction.ExtractionTests
+    .Pptx_ChunksPreserveSlideNumbers
+
+Missing extraction fixture:
+tests/Lantern.IntegrationTests/bin/Release/net10.0/
+samples/sample.pptx
 ```
 
-Use xUnit traits, NUnit categories, or MSTest categories according to the repository's actual framework.
+The failures occur inside:
 
-Do not mix multiple incompatible categorization mechanisms unnecessarily.
+```text
+ExtractionTests.GetSamplePath(String filename)
+ExtractionTests.cs:line 20
+```
 
-The default test command must exclude tests that require unavailable external services.
+The tests currently fail before exercising the actual extraction functionality.
 
-The classification must be visible and documented.
+## 1. Inspect the Existing Test Project
 
-## 11. Correct Test Skipping Behavior
+Inspect:
 
-Implement clear rules.
+- `tests/Lantern.IntegrationTests/Extraction/ExtractionTests.cs`
+- `tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj`
+- Existing `samples` or `Samples` directories.
+- Existing extraction fixtures.
+- `.gitignore`
+- `.gitattributes`
+- GitHub Actions workflows.
 
-### Unit or Component Tests
+Determine how the tests locate fixture files and which fixtures they require.
 
-Missing environment configuration is not a valid reason to skip.
+Do not assume only the two reported tests are affected.
 
-These tests must provide their own controlled dependencies.
+Search for every use of `GetSamplePath()` and every referenced sample filename.
 
-They should pass or fail based on application behavior.
+## 2. Verify Fixture Files Are Tracked by Git
 
-### Integration Tests
+Verify whether `sample.xlsx` and `sample.pptx` are actually committed.
 
-If required infrastructure is absent:
+Useful commands:
 
-- Exclude them from the default test run using explicit categories.
-- Run them in dedicated jobs with the required infrastructure.
-- If conditional skipping is used, provide a clear reason.
-- Do not silently report missing integration verification as success.
+```bash
+git ls-files tests/Lantern.IntegrationTests
+git check-ignore -v tests/Lantern.IntegrationTests/samples/sample.xlsx
+git check-ignore -v tests/Lantern.IntegrationTests/samples/sample.pptx
+```
 
-### Mandatory Integration CI Jobs
+Distinguish between:
 
-If a job is designated as a required integration test job, missing prerequisites must be treated as a CI configuration failure.
+- Files present only on a developer's machine.
+- Files ignored by Git.
+- Files tracked under different filenames.
+- Files located in a different directory.
+- Git LFS pointers or unavailable LFS objects.
+- Files genuinely absent from the repository.
 
-Do not skip all integration tests and report a green result.
+Do not modify global ignore rules unnecessarily.
 
-## 12. Review Tests for Removal
+If a narrow exception is needed for test fixtures, add only the appropriate exception.
 
-Remove a test only if it is:
+## 3. Restore Missing Fixtures
 
-- Obsolete.
-- Duplicated without meaningful additional coverage.
-- Testing removed application behavior.
-- Testing implementation details that are no longer part of the supported contract.
-- Permanently coupled to an unsupported environment.
-- Impossible to make meaningful without disproportionate maintenance cost.
+If the repository does not contain the required samples, add small, deterministic, non-sensitive Office documents.
 
-Before deleting a test:
+Use valid OOXML files, not empty placeholder files.
 
-1. Identify the behavior it protects.
-2. Determine whether another test covers that behavior.
-3. Decide whether it should be rewritten as a unit or integration test.
-4. Document the reason for removal.
+### `sample.xlsx`
 
-Do not remove tests solely because they expose real bugs.
+Create a valid XLSX workbook containing multiple worksheets with clearly identifiable names and sample cell content.
 
-## 13. Update GitHub Actions
+Ensure the data satisfies the existing test's intended assertions.
 
-Audit the existing GitHub Actions workflows.
+The test must verify that extraction and chunking preserve worksheet names.
 
-Separate the execution paths.
+### `sample.pptx`
 
-### Default CI
+Create a valid PPTX presentation with multiple slides and distinguishable slide content.
 
-Run on pull requests and normal pushes.
+Ensure the test can verify the intended slide-number metadata.
 
-Include:
+Do not weaken existing assertions simply to match new fixtures.
 
-- Restore.
-- Build.
-- Unit tests.
-- Component tests.
-- Cross-platform tests that require no external infrastructure.
+### Security and repository hygiene
 
-This pipeline must not require private environment variables or manually configured services.
+Fixtures must:
 
-### Integration CI
+- Contain no private documents or personal information.
+- Be reasonably small.
+- Use deterministic content.
+- Avoid external references and macros.
+- Be committed to the repository.
+- Work without Microsoft Office or LibreOffice installed.
 
-Run when the required services are available.
+Use existing fixtures where possible rather than generating duplicates.
 
-Provision Meilisearch automatically where practical.
+## 4. Fix MSBuild Fixture Copying
 
-Use isolated test settings and indexes.
+Update `Lantern.IntegrationTests.csproj` so that required fixtures are copied to the test output directory.
 
-Verify service readiness before running the tests.
+For example, when appropriate for the existing project configuration:
 
-### Embedding Integration
+```xml
+<ItemGroup>
+  <None Update="samples/**/*">
+    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+  </None>
+</ItemGroup>
+```
 
-Run only when the actual LlamaPure server and model are provisioned.
+If the files are not already included as MSBuild items, use an appropriate explicit `Include` declaration instead.
 
-Use an explicitly configured workflow, runner, or documented local command.
+Avoid duplicate item declarations and `NETSDK1022` errors.
 
-Avoid running expensive inference tests on every pull request unless the infrastructure is intentionally available.
+Preserve relative fixture paths.
 
-Do not weaken default CI to accommodate an optional integration environment.
+Verify both Debug and Release builds.
 
-## 14. Windows and Linux
+If the project uses a separate test publish or deployment process, add `CopyToPublishDirectory` only where needed.
 
-Verify the default test suite on both Windows and Linux.
+## 5. Correct Fixture Path Resolution
 
-Ensure tests do not assume:
+Review `ExtractionTests.GetSamplePath()`.
 
+Prefer:
+
+```csharp
+Path.Combine(
+    AppContext.BaseDirectory,
+    "samples",
+    filename);
+```
+
+if the test project's output-copy contract places fixtures there.
+
+Do not rely on:
+
+- The current working directory.
+- Repository checkout location.
+- Absolute developer paths.
 - Windows drive letters.
-- Windows-only environment variable semantics.
-- Case-insensitive filesystems.
-- Specific temporary directory locations.
-- Localized OS messages.
-- Machine-specific file permissions.
+- Visual Studio-specific working directories.
+- Environment variables pointing to test samples.
 
-Keep OS-specific tests separate where necessary.
+Use one well-defined fixture-location convention across the test project.
 
-Do not claim cross-platform verification from compilation alone.
+Ensure directory names and filenames match exactly on Linux.
 
-## 15. Add a CI Baseline
+Do not introduce a chain of filesystem fallbacks that hides missing fixture packaging.
 
-Run the default test suite in a clean environment.
+## 6. Verify Fixture Integrity
 
-Verify that it succeeds with:
+Check that the committed files are valid Office documents.
 
-- No Meilisearch server running.
-- No LlamaPure server running.
-- No embedding model installed.
-- No Lantern administrator configured.
-- No Meilisearch credentials supplied.
-- No developer-specific environment variables configured.
+XLSX and PPTX are ZIP-based OOXML formats.
 
-Do not require the absence of all environment variables, since standard .NET and CI runtime variables may be present.
+Verify their package structure and that the existing extraction implementation can open them.
 
-The important requirement is that Lantern-specific external-service configuration is not necessary.
+For example, confirm that the files contain the expected OOXML entries rather than plain text renamed with an Office extension.
 
-## 16. Documentation
+The tests must evaluate actual extraction functionality, not merely file existence.
 
-Update relevant English and Japanese developer documentation.
+## 7. Add Fixture Packaging Validation
 
-Document:
+Add a small deterministic check to ensure all required fixtures are present in the test output directory.
 
-- Test project structure.
-- Test categories.
-- Default test command.
-- Integration test prerequisites.
-- Embedding integration test prerequisites.
-- Optional environment variables.
-- CI workflow responsibilities.
-- How to run integration tests locally.
-- Why some tests are excluded from normal CI.
+Validate the files using the existing fixture loading utilities.
 
-Include copyable commands using the repository's actual test framework.
+Preserve clear failure messages showing the expected path.
+
+Avoid making every extraction test depend on a separate external setup command.
+
+Do not create fixtures dynamically inside individual tests unless dynamic generation is required by their specific behavior.
+
+## 8. Verify on a Clean Checkout
+
+Reproduce GitHub Actions conditions using a clean repository checkout or equivalent isolated worktree.
+
+Run:
+
+```bash
+dotnet restore
+dotnet build tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
+  --configuration Release
+
+dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
+  --configuration Release \
+  --no-build
+```
+
+Confirm:
+
+- Fixtures exist under `bin/Release/net10.0/samples/`.
+- The XLSX test passes.
+- The PPTX test passes.
+- Other extraction tests still pass.
+- No local environment variables are needed.
+- No external Meilisearch or LlamaPure service is required for these extraction tests.
+
+Run the same verification on Windows and Linux where available.
+
+## 9. Review GitHub Actions
+
+Check the test workflow for:
+
+- Correct checkout behavior.
+- Git LFS configuration, if needed.
+- Working directory.
+- Release build configuration.
+- Test filters.
+- Build/test output paths.
+- Artifact cleanup operations that might remove fixtures.
+
+Do not add manual copying steps to GitHub Actions if MSBuild can manage fixture deployment correctly.
+
+Prefer a solution that also works with local `dotnet test`.
+
+## 10. Regression Coverage
+
+Ensure the following tests pass with real fixtures:
+
+- `Xlsx_ChunksPreserveSheetNames`
+- `Pptx_ChunksPreserveSlideNumbers`
+- Other tests using `GetSamplePath()`
+
+Verify that the assertions still meaningfully check extracted worksheet names, slide numbers, and chunk metadata.
+
+Do not replace these tests with fixture-existence-only assertions.
 
 ## Acceptance Criteria
 
-The task is complete when:
+The fix is complete when:
 
-1. All existing tests have been reviewed.
-2. Environment-dependent tests are identified.
-3. Unit tests no longer require real credentials or external services.
-4. Component tests use controlled test dependencies.
-5. Integration tests are explicitly classified.
-6. Default CI excludes optional external-service tests.
-7. No meaningful test is deleted solely to make CI green.
-8. Real Meilisearch integration coverage is preserved.
-9. Real LlamaPure integration coverage is preserved.
-10. GitHub Actions workflows reflect the new classification.
-11. Default CI passes on a clean Windows environment.
-12. Default CI passes on a clean Linux environment.
-13. Test execution and prerequisites are documented.
-14. Skipped and unexecuted integration tests are reported accurately.
+1. All required extraction fixtures are tracked by Git.
+2. Fixtures contain valid test documents.
+3. MSBuild copies them into the expected output directory.
+4. `GetSamplePath()` resolves them reliably.
+5. Linux filename casing is correct.
+6. The two reported tests pass in Release mode.
+7. Other extraction tests are not regressed.
+8. A clean checkout passes without developer-local configuration.
+9. The tests do not require Meilisearch, LlamaPure, or embedding model files.
+10. GitHub Actions passes the affected tests without skipping them.
 
 ## Required Completion Report
 
-Provide:
+Report:
 
-- Test projects audited.
-- Tests requiring environment variables.
-- Tests refactored.
-- Tests moved to integration categories.
-- Tests removed and the reasons.
-- Test infrastructure introduced.
-- GitHub Actions changes.
-- Default test execution results.
-- Integration test execution results.
-- Windows and Linux results.
-- Remaining environment prerequisites.
+- Root cause of missing fixtures.
+- Files added or updated.
+- Changes to `.csproj`.
+- Changes to fixture path resolution.
+- Changes to GitHub Actions, if any.
+- Test commands executed.
+- Windows test results.
+- Linux test results.
+- Any remaining missing fixtures.
 
-Distinguish passed, failed, skipped, and unexecuted tests.
+Distinguish actual passing results from tests that were not executed.
 
 ## Final Instructions
 
-Refactor Lantern's automated tests so that the default CI pipeline is independent of local developer configuration.
+Repair fixture ownership and deployment rather than removing the extraction tests.
 
-Prefer test doubles, dependency injection, temporary resources, and explicit test settings over environment-variable dependencies.
+The repository must contain every fixture required by the default CI test suite.
 
-Separate real Meilisearch and LlamaPure tests into appropriately provisioned integration suites.
+Use MSBuild to copy fixtures consistently.
 
-Delete only obsolete or genuinely redundant tests.
+Do not rely on the developer's filesystem, manually configured environment variables, or a specific working directory.
 
-Do not hide production defects by weakening assertions or silently skipping critical tests.
+Preserve meaningful XLSX and PPTX extraction coverage.
 
-**Success means that ordinary CI reliably verifies Lantern without external prerequisites, while optional integration suites remain capable of validating the real Meilisearch and Embedding systems.**
+**Success requires the reported tests to pass from a clean GitHub Actions checkout on Linux, while remaining compatible with local Windows development.**
