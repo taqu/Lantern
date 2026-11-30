@@ -60,12 +60,18 @@ if [[ -n "$DATA_ROOT" ]]; then
     CONFIG_FILE="$DATA_ROOT/../config/appsettings.json"
 fi
 LANTERN_URL="http://127.0.0.1:5000"
-if [[ -f "$CONFIG_FILE" ]]; then
-    URL_VALUE=$(python3 -c "import json,sys; d=json.load(open('$CONFIG_FILE')); print(d.get('Urls','').split(';')[0].rstrip('/'))" 2>/dev/null || true)
+LOCAL_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
+if [[ ! -f "$LOCAL_CONFIG_FILE" ]]; then
+    LOCAL_CONFIG_FILE="$PWD/config/appsettings.json"
+fi
+for url_config_file in "$LOCAL_CONFIG_FILE" "$CONFIG_FILE"; do
+    [[ -f "$url_config_file" ]] || continue
+    URL_VALUE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("Urls","").split(";")[0].strip().rstrip("/"))' "$url_config_file" 2>/dev/null || true)
     if [[ -n "$URL_VALUE" ]]; then
         LANTERN_URL="$URL_VALUE"
+        break
     fi
-fi
+done
 
 # ── Launch Lantern ────────────────────────────────────────────────────────────
 echo "==> Starting Lantern..."

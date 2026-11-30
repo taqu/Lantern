@@ -65,10 +65,6 @@ if (-not (Test-Path $AppExe)) {
 if (-not (Test-Path $MeiliExe)) {
     Fail "Meilisearch executable not found: $MeiliExe"
 }
-if (-not (Test-Path $ConfigTemplate)) {
-    Fail "Configuration template not found: $ConfigTemplate"
-}
-
 if (-not (Test-Path $ModelFile)) {
     Write-Warn "Granite embedding model not found — hybrid search will be unavailable."
     Write-Warn "  Expected: $ModelFile"
@@ -85,6 +81,10 @@ $adminPassword   = $null
 if ($isFirstRun) {
     Write-Host ""
     Write-Step "First-run initialisation..."
+
+    if (-not (Test-Path $ConfigFile) -and -not (Test-Path $ConfigTemplate)) {
+        Fail "Configuration template not found: $ConfigTemplate"
+    }
 
     # Create persistent data directories.
     foreach ($dir in @(
@@ -194,14 +194,20 @@ if ($isFirstRun) {
 # ── Read the application URL from configuration ────────────────────────────────
 
 $lanternUrl = 'http://127.0.0.1:5000'
-if (Test-Path $ConfigFile) {
+$localConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
+if (-not (Test-Path -LiteralPath $localConfigFile -PathType Leaf)) {
+    $localConfigFile = Join-Path $AppDir 'config\appsettings.json'
+}
+foreach ($urlConfigFile in @($localConfigFile, $ConfigFile)) {
+    if (-not (Test-Path -LiteralPath $urlConfigFile -PathType Leaf)) { continue }
     try {
-        $cfgUrls = (Get-Content -Path $ConfigFile -Raw | ConvertFrom-Json).Urls
-        if ($cfgUrls) {
-            $lanternUrl = $cfgUrls.Split(';')[0].Trim().TrimEnd('/')
+        $cfgUrls = (Get-Content -LiteralPath $urlConfigFile -Raw | ConvertFrom-Json).PSObject.Properties['Urls']
+        if ($cfgUrls -and $cfgUrls.Value) {
+            $lanternUrl = $cfgUrls.Value.Split(';')[0].Trim().TrimEnd('/')
+            break
         }
     } catch {
-        Write-Warn "Could not read URL from configuration; using default: $lanternUrl"
+        Write-Warn "Could not read URL from $urlConfigFile"
     }
 }
 

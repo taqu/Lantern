@@ -76,6 +76,7 @@ samples/documents/*.doc
 *.local.json
 appsettings.Local.json
 appsettings.*.Local.json
+/config/appsettings.json
 
 # User-specific VS / Rider files
 *.user

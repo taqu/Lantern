@@ -13,8 +13,8 @@
     Override the version from the VERSION file.
 
 .PARAMETER MeilisearchExe
-    Path to the pinned meilisearch-windows-amd64.exe to bundle.
-    Required unless -SkipMeilisearch is set.
+    Optional path to the pinned meilisearch-windows-amd64.exe to bundle.
+    By default, reuse artifacts\meilisearch\meilisearch.exe or download it if missing.
 
 .PARAMETER ModelPath
     Path to the Granite GGUF model file to bundle.
@@ -140,21 +140,39 @@ Write-OK "app/ assembled"
 $meiliDir = Join-Path $stagingDir 'bin\meilisearch'
 New-Item -ItemType Directory -Path $meiliDir | Out-Null
 if (-not $SkipMeilisearch) {
-    if (-not $MeilisearchExe) {
-        # Check for pre-downloaded binary in artifacts/
-        $candidate = Join-Path $RepoRoot 'artifacts\meilisearch\meilisearch.exe'
-        if (Test-Path $candidate) { $MeilisearchExe = $candidate }
+    $downloadPath = $null
+    $source = $MeilisearchExe
+    try {
+        if (-not $source) {
+            $cacheDir = Join-Path $RepoRoot 'artifacts\meilisearch'
+            $MeilisearchExe = Join-Path $cacheDir 'meilisearch.exe'
+            $source = $MeilisearchExe
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+                $url = "https://github.com/meilisearch/meilisearch/releases/download/v$MEILI_VERSION/meilisearch-windows-amd64.exe"
+                Write-Step "Downloading Meilisearch $MEILI_VERSION..."
+                New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+                $downloadPath = Join-Path $cacheDir "meilisearch-$([Guid]::NewGuid()).tmp"
+                Invoke-WebRequest -Uri $url -OutFile $downloadPath -UseBasicParsing
+                $source = $downloadPath
+            }
+        } elseif (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            Write-Fail "Meilisearch executable not found at $source"
+        }
+
+        $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        if ($hash -ne $MEILI_SHA256) {
+            Write-Fail "Meilisearch SHA-256 mismatch.`n  Expected: $MEILI_SHA256`n  Got:      $hash"
+        }
+        if ($downloadPath) {
+            Move-Item -LiteralPath $downloadPath -Destination $MeilisearchExe -Force
+        }
+        Copy-Item -LiteralPath $MeilisearchExe -Destination (Join-Path $meiliDir 'meilisearch.exe')
+        Write-OK "meilisearch.exe (verified SHA-256)"
+    } finally {
+        if ($downloadPath -and (Test-Path -LiteralPath $downloadPath)) {
+            Remove-Item -LiteralPath $downloadPath -Force
+        }
     }
-    if (-not $MeilisearchExe -or -not (Test-Path $MeilisearchExe)) {
-        Write-Fail "Meilisearch executable not found. Provide -MeilisearchExe or place it at artifacts\meilisearch\meilisearch.exe"
-    }
-    # Verify checksum.
-    $hash = (Get-FileHash -Path $MeilisearchExe -Algorithm SHA256).Hash.ToUpperInvariant()
-    if ($hash -ne $MEILI_SHA256.ToUpperInvariant()) {
-        Write-Fail "Meilisearch SHA-256 mismatch.`n  Expected: $MEILI_SHA256`n  Got:      $hash"
-    }
-    Copy-Item $MeilisearchExe (Join-Path $meiliDir 'meilisearch.exe')
-    Write-OK "meilisearch.exe (verified SHA-256)"
 }
 
 # models/
@@ -177,11 +195,9 @@ if (-not $SkipModel) {
 # config/
 $cfgDir = Join-Path $stagingDir 'config'
 New-Item -ItemType Directory -Path $cfgDir | Out-Null
-$exampleSrc = Join-Path $RepoRoot 'release\config\appsettings.example.json'
-if (Test-Path $exampleSrc) {
-    Copy-Item $exampleSrc (Join-Path $cfgDir 'appsettings.example.json')
-    Write-OK "config/"
-}
+$exampleSrc = Join-Path $RepoRoot 'config\appsettings.example.json'
+Copy-Item -LiteralPath $exampleSrc -Destination $cfgDir
+Write-OK "config/appsettings.example.json"
 
 # start-lantern.ps1 (root-level entry point)
 $startScript = Join-Path $RepoRoot 'start-lantern.ps1'
