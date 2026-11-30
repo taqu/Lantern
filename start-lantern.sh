@@ -18,31 +18,30 @@ fi
 
 # Determine data root (can be overridden via --data-dir flag or environment variable).
 DATA_ROOT="${LANTERN_DATA_ROOT:-}"
-EXTRA_ARGS=()
-
-for arg in "$@"; do
-    case "$arg" in
-        --data-dir=*) DATA_ROOT="${arg#*=}" ;;
-        *) EXTRA_ARGS+=("$arg") ;;
+while (( $# > 0 )); do
+    case "$1" in
+        --data-dir)
+            if [[ -z ${2:-} || $2 == --* ]]; then
+                echo "ERROR: --data-dir requires a path." >&2
+                exit 2
+            fi
+            DATA_ROOT="$2"
+            shift 2
+            ;;
+        --data-dir=*)
+            DATA_ROOT="${1#*=}"
+            shift
+            ;;
+        *)
+            echo "ERROR: Unknown option: $1" >&2
+            exit 2
+            ;;
     esac
 done
-
-# If --data-dir was passed separately (not =), capture the next value.
-for i in "${!@}"; do
-    if [[ "${@:$i:1}" == "--data-dir" ]]; then
-        DATA_ROOT="${@:$((i+1)):1}"
-    fi
-done
-
-DATA_ROOT_DEFAULT="${DATA_ROOT:-/var/lib/lantern}"
 
 # ── First-run detection ───────────────────────────────────────────────────────
 # Setup is required if the master key file has not been created yet.
 MASTER_KEY_FILE="/etc/lantern/secrets/meili-master-key.txt"
-if [[ -n "$DATA_ROOT" ]]; then
-    # Rootless: secrets live alongside data
-    MASTER_KEY_FILE="$DATA_ROOT/secrets/meili-master-key.txt"
-fi
 
 if [[ ! -f "$MASTER_KEY_FILE" ]]; then
     echo "==> First-run setup..."
@@ -56,9 +55,6 @@ fi
 
 # ── Read application URL from config ─────────────────────────────────────────
 CONFIG_FILE="/etc/lantern/appsettings.json"
-if [[ -n "$DATA_ROOT" ]]; then
-    CONFIG_FILE="$DATA_ROOT/../config/appsettings.json"
-fi
 LANTERN_URL="http://127.0.0.1:5000"
 LOCAL_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
 if [[ ! -f "$LOCAL_CONFIG_FILE" ]]; then

@@ -1,6 +1,27 @@
 # Lantern Installation Guide
 
-## System Requirements
+## Linux x64
+
+Verify the checksum and extract the archive on Linux to preserve executable permissions.
+Keep the application, bundled Meilisearch, and startup script in the extracted tree.
+
+```bash
+version=0.1.0
+sha256sum --check "Lantern-${version}-linux-x64.tar.gz.sha256"
+mkdir -p lantern
+tar -xzf "Lantern-${version}-linux-x64.tar.gz" -C lantern
+cd lantern
+./start-lantern.sh
+```
+
+Set `version` to the release version. Before the first start, give the
+account that runs Lantern access to write its configuration under `/etc/lantern`
+and its application data under `/var/lib/lantern`. The first start creates the
+local Meilisearch credentials and prompts for the initial administrator.
+The package includes .NET 10 and Meilisearch. Install the optional Granite GGUF
+model separately to enable hybrid search.
+
+## Windows x64 System Requirements
 
 | Requirement | Minimum |
 |---|---|

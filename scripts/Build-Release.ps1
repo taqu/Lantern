@@ -31,6 +31,9 @@
 
 .PARAMETER OutputDir
     Destination directory for the release ZIP. Default: artifacts/release.
+
+.PARAMETER SourceRoot
+    Checkout containing the application source. Defaults to this repository.
 #>
 [CmdletBinding()]
 param(
@@ -40,13 +43,15 @@ param(
     [switch]$SkipMeilisearch,
     [switch]$SkipModel,
     [switch]$SkipTests,
-    [string]$OutputDir        = ''
+    [string]$OutputDir        = '',
+    [string]$SourceRoot       = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$RepoRoot = Split-Path $PSScriptRoot -Parent
+$ToolRoot = Split-Path $PSScriptRoot -Parent
+$RepoRoot = if ($SourceRoot) { (Resolve-Path -LiteralPath $SourceRoot).Path } else { $ToolRoot }
 if (-not $OutputDir) { $OutputDir = Join-Path $RepoRoot 'artifacts\release' }
 
 function Write-Step([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
@@ -60,7 +65,7 @@ if (-not $Version) {
     if (-not (Test-Path $versionFile)) { Write-Fail "VERSION file not found at $versionFile" }
     $Version = (Get-Content $versionFile -Raw).Trim()
 }
-if (-not $Version) { Write-Fail "Version is empty" }
+if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { Write-Fail "Expected version MAJOR.MINOR.PATCH, got '$Version'." }
 
 $Commit = (git -C $RepoRoot rev-parse --short HEAD 2>$null)
 if (-not $Commit) { $Commit = 'unknown' }
@@ -75,35 +80,42 @@ Write-Host ""
 
 $MEILI_VERSION = '1.57.0'
 $MEILI_SHA256  = '032CD009E73A16FF77BBBF1FC911A03D6F8672F57E02D8A43310C63732BF6888'
-$LLAMA_VERSION = '1.0.4'
+$embeddingProject = Join-Path $RepoRoot 'src\Lantern.Embedding\Lantern.Embedding.csproj'
+$LLAMA_VERSION = (Select-Xml -Path $embeddingProject -XPath "//PackageReference[@Include='LlamaPure']/@Version").Node.Value
 
 # ── Optional tests ────────────────────────────────────────────────────────────
 
-if (-not $SkipTests) {
-    Write-Step "Running unit and component tests..."
-    & dotnet test (Join-Path $RepoRoot "Lantern.slnx") --configuration Release 2>&1 |
-        Select-String -Pattern 'Passed|Failed|Error|Skipped' | Select-Object -Last 5
-    if ($LASTEXITCODE -ne 0) { Write-Fail "Unit or component tests failed" }
-    Write-OK "Unit and component tests passed"
+$workRoot = Join-Path $RepoRoot 'artifacts\staging'
+$workDir = Join-Path $workRoot "win-x64-$([Guid]::NewGuid().ToString('N'))"
+$publishDir = Join-Path $workDir 'publish'
+
+Push-Location -LiteralPath $RepoRoot
+try {
+    if (-not $SkipTests) {
+        Write-Step "Running unit and component tests..."
+        & dotnet test (Join-Path $RepoRoot "Lantern.slnx") --configuration Release 2>&1 |
+            Select-String -Pattern 'Passed|Failed|Error|Skipped' | Select-Object -Last 5
+        if ($LASTEXITCODE -ne 0) { Write-Fail "Unit or component tests failed" }
+        Write-OK "Unit and component tests passed"
+    }
+
+    Write-Step "Publishing win-x64 self-contained..."
+
+    & dotnet restore (Join-Path $RepoRoot 'src\Lantern.Web\Lantern.Web.csproj') --runtime win-x64
+    if ($LASTEXITCODE -ne 0) { Write-Fail "dotnet restore failed" }
+
+    & dotnet publish (Join-Path $RepoRoot 'src\Lantern.Web\Lantern.Web.csproj') `
+        --configuration Release `
+        --runtime win-x64 `
+        --self-contained true `
+        --no-restore `
+        --output $publishDir `
+        /p:Version=$Version `
+        /p:InformationalVersion="$Version+$Commit"
+    if ($LASTEXITCODE -ne 0) { Write-Fail "dotnet publish failed" }
+} finally {
+    Pop-Location
 }
-
-# ── Publish ───────────────────────────────────────────────────────────────────
-
-$publishDir = Join-Path $RepoRoot 'artifacts\publish\win-x64'
-Write-Step "Publishing win-x64 self-contained..."
-
-& dotnet restore (Join-Path $RepoRoot 'src\Lantern.Web\Lantern.Web.csproj') --runtime win-x64
-if ($LASTEXITCODE -ne 0) { Write-Fail "dotnet restore failed" }
-
-& dotnet publish (Join-Path $RepoRoot 'src\Lantern.Web\Lantern.Web.csproj') `
-    --configuration Release `
-    --runtime win-x64 `
-    --self-contained true `
-    --no-restore `
-    --output $publishDir `
-    /p:Version=$Version `
-    /p:InformationalVersion="$Version+$Commit"
-if ($LASTEXITCODE -ne 0) { Write-Fail "dotnet publish failed" }
 Write-OK "Published to $publishDir"
 
 # ── Validate publish outputs ──────────────────────────────────────────────────
@@ -118,7 +130,7 @@ $required = @(
 foreach ($f in $required) {
     $p = Join-Path $publishDir $f
     if (-not (Test-Path $p)) {
-        Write-Host "    [WARN] Expected file/dir not found: $f" -ForegroundColor Yellow
+        Write-Fail "Missing required publish output: $p"
     } else {
         Write-OK $f
     }
@@ -126,14 +138,17 @@ foreach ($f in $required) {
 
 # ── Stage release layout ──────────────────────────────────────────────────────
 
-$stagingDir = Join-Path $RepoRoot "artifacts\staging\Lantern-$Version-win-x64"
-if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
+$stagingDir = Join-Path $workDir 'package'
+New-Item -ItemType Directory -Path $stagingDir | Out-Null
 
 Write-Step "Assembling release layout..."
 
 # app/
 $appDir = Join-Path $stagingDir 'app'
 Copy-Item -Path $publishDir -Destination $appDir -Recurse
+Get-ChildItem -LiteralPath $appDir -File -Recurse -Force |
+    Where-Object { $_.Name -like 'appsettings*.Local.json' -or $_.Name -eq 'appsettings.Development.json' -or $_.Name -like '.env*' } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 Write-OK "app/ assembled"
 
 # bin/meilisearch/
@@ -167,6 +182,7 @@ if (-not $SkipMeilisearch) {
             Move-Item -LiteralPath $downloadPath -Destination $MeilisearchExe -Force
         }
         Copy-Item -LiteralPath $MeilisearchExe -Destination (Join-Path $meiliDir 'meilisearch.exe')
+        Copy-Item -LiteralPath (Join-Path $ToolRoot 'licenses\meilisearch-MIT.txt') -Destination (Join-Path $meiliDir 'LICENSE')
         Write-OK "meilisearch.exe (verified SHA-256)"
     } finally {
         if ($downloadPath -and (Test-Path -LiteralPath $downloadPath)) {
@@ -230,7 +246,7 @@ if (Test-Path $releaseScripts) {
 
 # docs/ — copy from repo docs/ (accessible on GitHub and in the release package)
 $docsDir   = Join-Path $stagingDir 'docs'
-$repoDocs  = Join-Path $RepoRoot 'docs'
+$repoDocs  = Join-Path $ToolRoot 'docs'
 $docFiles  = @('INSTALL.md', 'administration.md', 'operations.md', 'backup-recovery.md', 'security.md', 'dependencies.md')
 New-Item -ItemType Directory -Path $docsDir | Out-Null
 foreach ($f in $docFiles) {
@@ -243,8 +259,8 @@ foreach ($f in $docFiles) {
 }
 Write-OK "docs/"
 
-# VERSION
-Copy-Item (Join-Path $RepoRoot 'VERSION') (Join-Path $stagingDir 'VERSION')
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'LICENSE') -Destination $stagingDir
+$Version | Set-Content -LiteralPath (Join-Path $stagingDir 'VERSION') -Encoding ASCII
 
 # ── Generate manifest ─────────────────────────────────────────────────────────
 
@@ -278,26 +294,24 @@ if (-not (Test-Path $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir
 
 $archiveName = "Lantern-$Version-win-x64.zip"
 $archivePath = Join-Path $OutputDir $archiveName
+$stagedArchive = Join-Path $workDir $archiveName
 
-if (Test-Path $archivePath) { Remove-Item $archivePath -Force }
-Compress-Archive -Path "$stagingDir\*" -DestinationPath $archivePath -CompressionLevel Optimal
+Compress-Archive -Path "$stagingDir\*" -DestinationPath $stagedArchive -CompressionLevel Optimal
 
-$archiveSize = (Get-Item $archivePath).Length
+$archiveSize = (Get-Item $stagedArchive).Length
 $archiveSizeMB = [math]::Round($archiveSize / 1MB, 2)
-$archiveHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToUpperInvariant()
+$archiveHash = (Get-FileHash -LiteralPath $stagedArchive -Algorithm SHA256).Hash.ToUpperInvariant()
 
-"$archiveHash  $archiveName" | Set-Content -Path "$archivePath.sha256" -Encoding UTF8
+"$archiveHash  $archiveName" | Set-Content -LiteralPath "$stagedArchive.sha256" -Encoding ASCII
+Move-Item -LiteralPath $stagedArchive -Destination $archivePath -Force
+Move-Item -LiteralPath "$stagedArchive.sha256" -Destination "$archivePath.sha256" -Force
 
-# Patch manifest with archive hash.
-$mfPath = Join-Path $stagingDir 'manifest.json'
-$mf = Get-Content $mfPath | ConvertFrom-Json
-$mf.checksums | Add-Member -NotePropertyName 'archive' -NotePropertyValue $archiveHash -Force
-$mf | ConvertTo-Json -Depth 5 | Set-Content $mfPath -Encoding UTF8
-# Re-zip with updated manifest.
-Remove-Item $archivePath -Force
-Compress-Archive -Path "$stagingDir\*" -DestinationPath $archivePath -CompressionLevel Optimal
-$archiveHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToUpperInvariant()
-"$archiveHash  $archiveName" | Set-Content -Path "$archivePath.sha256" -Encoding UTF8
+$resolvedWork = (Resolve-Path -LiteralPath $workDir).Path
+$resolvedRoot = (Resolve-Path -LiteralPath $workRoot).Path
+if (-not $resolvedWork.StartsWith($resolvedRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    Write-Fail "Unexpected staging directory: $resolvedWork"
+}
+Remove-Item -LiteralPath $resolvedWork -Recurse -Force
 
 Write-OK "Archive: $archivePath ($archiveSizeMB MB)"
 Write-OK "SHA-256: $archiveHash"

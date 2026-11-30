@@ -24,27 +24,14 @@ Package records: [EF SQLite](https://www.nuget.org/packages/Microsoft.EntityFram
 | Property | Value |
 |----------|-------|
 | Project | https://github.com/meilisearch/meilisearch |
-| Releases | https://github.com/meilisearch/meilisearch/releases |
-| License | SSPL v1 (Server Side Public License, version 1) |
-| SPDX | SSPL-1.0 |
-| Windows x64 available | Yes — `meilisearch-windows-amd64.exe` |
+| Bundled version | [1.57.0](https://github.com/meilisearch/meilisearch/releases/tag/v1.57.0) |
+| License | [MIT](https://github.com/meilisearch/meilisearch/blob/v1.57.0/LICENSE-MIT) |
+| Windows x64 | Official `meilisearch-windows-amd64.exe` |
+| Linux x64 | Official executable extracted from `meilisearch.deb` |
 | Docker required | No |
 
-### SSPL v1 Redistribution Analysis
-
-SSPL v1 is a copyleft license written by MongoDB, Inc. It is **not OSI-approved** and is **not FSF-free**.
-
-Key redistribution obligations under SSPL v1:
-
-- You may run Meilisearch for any purpose, including commercially.
-- You may distribute the unmodified official binary.
-- If you **modify** the Meilisearch source and **provide it as a service to third parties**, you must release all software used to provide that service under SSPL v1.
-- Bundling the **unmodified official binary** with a separately-licensed application (such as Lantern) does **not** trigger the service-provider clause, because Lantern ships the official binary without modification.
-- You must include the SSPL license notice when distributing.
-
-**Conclusion for Lantern:** Bundling the unmodified official Meilisearch Windows binary alongside the MIT-licensed Lantern application is permitted under SSPL v1, provided the SSPL license text is included. Lantern does not modify Meilisearch source code.
-
-**Unresolved question:** Whether SSPL v1 is compatible with Lantern's intended MIT license for the application itself requires careful review. The Lantern application code is MIT; the Meilisearch binary is SSPL v1. These are separate works distributed together. Legal counsel is recommended before commercial redistribution.
+Both Lantern archives include the unmodified Community Edition binary with its
+copyright and permission notice at `bin/meilisearch/LICENSE`.
 
 ---
 
@@ -254,7 +241,7 @@ quantizations may have different provenance.
 
 | Component | Type | License | Ships with app |
 |-----------|------|---------|----------------|
-| Meilisearch CE binary | External process | SSPL v1 | Yes (bundled, unmodified) |
+| Meilisearch CE binary | External process | MIT | Yes (bundled, unmodified) |
 | Meilisearch .NET client | NuGet | MIT | Yes |
 | Toxy | NuGet | Apache 2.0 | Yes |
 | PdfPig (via Toxy) | NuGet transitive | Apache 2.0 | Yes |
@@ -268,12 +255,9 @@ quantizations may have different provenance.
 
 ## Open Questions
 
-1. **SSPL v1 + MIT combination**: Before public distribution, legal review of bundling
-   SSPL v1 Meilisearch with MIT Lantern code is recommended.
-
-2. **SixLabors.ImageSharp license split**: Versions >= 3.0 use the Six Labors Split License
+1. **SixLabors.ImageSharp license split**: Versions >= 3.0 use the Six Labors Split License
    (commercial use requires a paid license). Version 2.1.11 (used via Toxy) is Apache 2.0.
    If Toxy is updated to depend on ImageSharp 3.x, this must be re-evaluated.
 
-3. **Vulnerability tracking**: Several transitive packages have known CVEs.
+2. **Vulnerability tracking**: Several transitive packages have known CVEs.
    A dedicated security audit is recommended before v1.0 release.

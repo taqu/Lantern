@@ -1,6 +1,6 @@
 # Lantern
 
-Self-hosted full-text and hybrid search platform for Windows.
+Self-hosted full-text and hybrid search platform for Windows and Linux.
 
 Lantern crawls local files and web pages, extracts their content, and makes them
 searchable through a browser-based interface. It supports keyword search and optional
@@ -36,7 +36,7 @@ local AI-powered semantic search — entirely offline, with no cloud dependencie
 
 5. Open the URL displayed by Lantern in your browser.
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for Windows Service setup and advanced configuration.
+See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service setup, and advanced configuration.
 
 ---
 
@@ -51,12 +51,14 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Windows Service setup and advanced 
 | [backup-recovery.md](docs/backup-recovery.md) | Backup and restore |
 | [security.md](docs/security.md) | Security model |
 | [dependencies.md](docs/dependencies.md) | Third-party components and licenses |
+| [Release](docs/release.md) / [日本語](docs/release.ja.md) | Building and verifying release packages |
 
 ---
 
 ## System Requirements
 
 - Windows 10 x64 (build 1903+) or Windows 11 x64
+- Linux x64
 - 2 GB RAM minimum (4 GB recommended with embedding)
 - 2 GB disk (plus ~200 MB for the Granite model if using hybrid search)
 - No Docker, Java, Node.js, or separately installed .NET runtime required
@@ -68,7 +70,7 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Windows Service setup and advanced 
 | Component | Version | License |
 |-----------|---------|---------|
 | .NET | 10 (self-contained) | MIT |
-| Meilisearch | 1.57.0 | SSPL v1 |
+| Meilisearch Community Edition | 1.57.0 | MIT |
 | LlamaPure | 1.0.7 | MIT |
 | IBM Granite Embedding 97M | R2 | Apache 2.0 |
 

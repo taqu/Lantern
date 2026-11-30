@@ -5,6 +5,8 @@ This document defines the quality gate for Lantern release candidates.
 A release candidate may only proceed to packaging (Phase 12) after all required
 checks listed here have passed.
 
+See [Building a Lantern release](release.md) for the tagged workflow and package commands.
+
 ## Required Checks
 
 All of the following must pass before a build is declared release-ready.
@@ -111,7 +113,7 @@ and their assessment.
 The license inventory in `docs/dependencies.md` must be current and reviewed.
 
 Key items:
-- Meilisearch Community Edition — SSPL v1 (bundling policy documented)
+- Meilisearch Community Edition (MIT) and its bundled license notice
 - LlamaPure — verify current license
 - IBM Granite Embedding 97M — Apache 2.0 (model artifact license)
 - All NuGet packages — MIT or Apache 2.0

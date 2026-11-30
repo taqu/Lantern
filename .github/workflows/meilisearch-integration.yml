@@ -2,6 +2,10 @@ name: Meilisearch Integration Tests
 
 on:
   workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -46,6 +50,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
