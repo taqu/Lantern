@@ -21,7 +21,7 @@ public sealed class FileSynchronizationService(
 
     private async Task<string[]> GetCategoryIdsAsync(Guid crawlerId, CancellationToken cancellationToken)
     {
-        if(_categoryIds != null && _lastCrawlerIdForCategories == crawlerId)
+        if (_categoryIds != null && _lastCrawlerIdForCategories == crawlerId)
             return _categoryIds;
         _categoryIds = await categoryResolver.GetCategoryKeysAsync(crawlerId, cancellationToken);
         _lastCrawlerIdForCategories = crawlerId;
@@ -38,12 +38,14 @@ public sealed class FileSynchronizationService(
 
         // Unchanged check — skip files that are fully indexed, have a pending task, or are deferred
         // while the embedder is still not ready (recovery happens automatically when it becomes ready).
-        if(existing != null
+        if (existing != null
             && existing.FileSize == file.FileSize
-            && existing.LastWriteTimeUtc == file.LastWriteTimeUtc) {
+            && existing.LastWriteTimeUtc == file.LastWriteTimeUtc)
+        {
             bool skip = existing.SyncStatus is CrawlSyncStatus.Indexed or CrawlSyncStatus.IndexingPending
                 || (existing.SyncStatus == CrawlSyncStatus.WaitingForEmbeddingReadiness && readiness?.IsReady != true);
-            if(skip) {
+            if (skip)
+            {
                 existing.LastSeenScanId = scanId;
                 await stateRepository.SaveAsync(existing, cancellationToken);
                 return (FileSyncOutcome.Unchanged, null);
@@ -57,16 +59,20 @@ public sealed class FileSynchronizationService(
 
         DocumentInput input = DocumentInput.FromFile(file.CanonicalPath);
         DocumentProcessingResult result;
-        try {
+        try
+        {
             result = await processingService.ProcessAsync(
                 input, documentId, fileName, uri, crawlerId.ToString(), "file", cancellationToken);
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             logger.LogError(ex, "Extraction threw for {Path}", file.CanonicalPath);
             await PersistFailureAsync(existing, file, crawlerId, documentId, scanId, ex.Message, cancellationToken);
             return (FileSyncOutcome.Failed, ex.Message);
         }
 
-        if(!result.Success) {
+        if (!result.Success)
+        {
             await PersistFailureAsync(existing, file, crawlerId, documentId, scanId, result.FailureMessage, cancellationToken);
             return (FileSyncOutcome.Failed, result.FailureMessage);
         }
@@ -74,11 +80,14 @@ public sealed class FileSynchronizationService(
         // Snapshot metadata before and after to detect mid-processing changes
         long sizeAfter;
         DateTimeOffset lwAfter;
-        try {
+        try
+        {
             FileInfo info = new FileInfo(file.CanonicalPath);
             sizeAfter = info.Length;
             lwAfter = info.LastWriteTimeUtc;
-        } catch {
+        }
+        catch
+        {
             sizeAfter = file.FileSize;
             lwAfter = file.LastWriteTimeUtc;
         }
@@ -89,8 +98,10 @@ public sealed class FileSynchronizationService(
         string[] categoryIds = await GetCategoryIdsAsync(crawlerId, cancellationToken);
 
         SearchDocument doc;
-        try {
-            doc = DocumentNormalizer.Normalize(new SearchDocument {
+        try
+        {
+            doc = DocumentNormalizer.Normalize(new SearchDocument
+            {
                 SourceType = "file",
                 SourceId = crawlerId.ToString(),
                 Path = file.CanonicalPath,
@@ -102,14 +113,17 @@ public sealed class FileSynchronizationService(
                 IndexedAt = DateTimeOffset.UtcNow,
                 CategoryIds = categoryIds
             });
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             logger.LogError(ex, "Document normalization failed for {Path}", file.CanonicalPath);
             await PersistFailureAsync(existing, file, crawlerId, documentId, scanId, ex.Message, cancellationToken);
             return (FileSyncOutcome.Failed, ex.Message);
         }
 
         IReadOnlyList<SearchChunk> chunks = categoryIds.Length > 0
-            ? (result.Chunks ?? []).Select(c => new SearchChunk {
+            ? (result.Chunks ?? []).Select(c => new SearchChunk
+            {
                 Id = c.Id,
                 DocumentId = c.DocumentId,
                 SourceId = c.SourceId,
@@ -132,9 +146,12 @@ public sealed class FileSynchronizationService(
             : result.Chunks ?? [];
 
         int parentTaskUid;
-        try {
+        try
+        {
             parentTaskUid = await documentIndexing.SubmitUpsertAsync(doc, cancellationToken);
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             logger.LogError(ex, "Parent document indexing submission failed for {Path}", file.CanonicalPath);
             await PersistFailureAsync(existing, file, crawlerId, documentId, scanId, ex.Message, cancellationToken);
             return (FileSyncOutcome.Failed, ex.Message);
@@ -142,7 +159,8 @@ public sealed class FileSynchronizationService(
 
         // Defer chunk indexing if the REST embedder is not yet verified. The parent document
         // is already submitted so keyword search remains functional for this file.
-        if(readiness?.IsReady == false) {
+        if (readiness?.IsReady == false)
+        {
             FileState deferred = existing ?? new FileState { CrawlerId = crawlerId, CanonicalPath = file.CanonicalPath };
             deferred.DocumentId = documentId;
             deferred.FileSize = file.FileSize;
@@ -158,9 +176,12 @@ public sealed class FileSynchronizationService(
         }
 
         int? chunkTaskUid;
-        try {
+        try
+        {
             chunkTaskUid = await chunkIndexing.ReplaceDocumentChunksAsync(documentId, chunks, cancellationToken);
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             logger.LogError(ex, "Chunk indexing submission failed for {Path}", file.CanonicalPath);
             await PersistFailureAsync(existing, file, crawlerId, documentId, scanId, ex.Message, cancellationToken);
             return (FileSyncOutcome.Failed, ex.Message);
@@ -175,12 +196,15 @@ public sealed class FileSynchronizationService(
         state.LastIndexedAt = DateTimeOffset.UtcNow;
         state.LastError = null;
 
-        if(sizeAfter != file.FileSize || lwAfter != file.LastWriteTimeUtc) {
+        if (sizeAfter != file.FileSize || lwAfter != file.LastWriteTimeUtc)
+        {
             // File changed while we were processing it; mark for retry next scan
             state.SyncStatus = CrawlSyncStatus.PendingRetry;
             state.PendingMeilisearchTaskUid = null;
             logger.LogWarning("File changed during processing: {Path}", file.CanonicalPath);
-        } else {
+        }
+        else
+        {
             state.SyncStatus = CrawlSyncStatus.IndexingPending;
             // Prefer the chunk upsert task UID: that task calls the REST embedder and can fail
             // independently (e.g. Rejected URI). Fall back to parent task UID when hybrid search
@@ -202,7 +226,8 @@ public sealed class FileSynchronizationService(
         CancellationToken cancellationToken)
     {
         // Preserve existing indexed state – only update scan tracking and error fields
-        FileState state = existing ?? new FileState {
+        FileState state = existing ?? new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = documentId,
             CanonicalPath = file.CanonicalPath,
@@ -212,16 +237,17 @@ public sealed class FileSynchronizationService(
         state.LastSeenScanId = scanId;
         state.SyncStatus = CrawlSyncStatus.Failed;
         state.LastError = error;
-        try { await stateRepository.SaveAsync(state, cancellationToken); } catch(Exception ex) { logger.LogError(ex, "Could not persist failure state for {Path}", file.CanonicalPath); }
+        try { await stateRepository.SaveAsync(state, cancellationToken); } catch (Exception ex) { logger.LogError(ex, "Could not persist failure state for {Path}", file.CanonicalPath); }
     }
 
     private static string BuildContent(Core.Extraction.ExtractedDocument doc)
     {
-        if(doc.Blocks.Count == 0) return "";
+        if (doc.Blocks.Count == 0) return "";
         StringBuilder builder = new System.Text.StringBuilder();
-        foreach(ExtractedBlock block in doc.Blocks) {
+        foreach (ExtractedBlock block in doc.Blocks)
+        {
             builder.Append(block.Text);
-            if(builder.Length >= 4096) break;
+            if (builder.Length >= 4096) break;
             builder.Append(' ');
         }
         return builder.ToString().Trim();

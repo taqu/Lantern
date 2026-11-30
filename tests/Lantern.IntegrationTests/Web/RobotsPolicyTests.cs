@@ -113,14 +113,17 @@ public class RobotsPolicyTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string url = request.RequestUri?.AbsoluteUri ?? "";
-            if(_responses.TryGetValue(url, out var entry)) {
-                HttpResponseMessage response = new HttpResponseMessage(entry.Status) {
+            if (_responses.TryGetValue(url, out var entry))
+            {
+                HttpResponseMessage response = new HttpResponseMessage(entry.Status)
+                {
                     Content = new StringContent(entry.Content)
                 };
                 return Task.FromResult(response);
             }
 
-            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) {
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+            {
                 Content = new StringContent("")
             });
         }

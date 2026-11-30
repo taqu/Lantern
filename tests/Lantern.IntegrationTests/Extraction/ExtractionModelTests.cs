@@ -32,7 +32,8 @@ public sealed class ExtractionModelTests
     [Fact]
     public void DocumentProcessingResult_Failure_HasCategory()
     {
-        DocumentProcessingResult result = new DocumentProcessingResult {
+        DocumentProcessingResult result = new DocumentProcessingResult
+        {
             Success = false,
             FailureCategory = ExtractionFailureCategory.FileTooLarge,
             FailureMessage = "File too big"

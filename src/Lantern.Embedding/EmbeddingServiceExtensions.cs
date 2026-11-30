@@ -12,7 +12,8 @@ public static class EmbeddingServiceExtensions
             .Bind(configuration.GetSection(EmbeddingOptions.SectionName))
             .Validate(o => o.GetValidationError() == null, "Invalid embedding configuration");
         services.AddSingleton<EmbeddingServiceStatus>();
-        services.AddSingleton<InferenceQueue>(sp => {
+        services.AddSingleton<InferenceQueue>(sp =>
+        {
             EmbeddingOptions options = sp.GetRequiredService<IOptions<EmbeddingOptions>>().Value;
             return new InferenceQueue(options.QueueCapacity);
         });

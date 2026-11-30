@@ -35,7 +35,8 @@ public sealed class FilesystemSecurityTests : IDisposable
     private DirectoryEnumerator CreateEnumerator() => new(NullLogger<DirectoryEnumerator>.Instance);
 
     private FileFilter CreateFilter(bool recursive = true) =>
-        new(new FileCrawlerConfiguration {
+        new(new FileCrawlerConfiguration
+        {
             CrawlerId = Guid.NewGuid(),
             RootPath = _root,
             Recursive = recursive,
@@ -138,15 +139,16 @@ public sealed class FilesystemSecurityTests : IDisposable
     [Fact]
     public async Task Cancellation_ThrowsAndDoesNotSetCompleted()
     {
-        for(int i = 0; i < 10; i++)
+        for (int i = 0; i < 10; i++)
             File.WriteAllText(Path.Combine(_root, $"file{i}.txt"), "x");
 
         CancellationTokenSource cts = new CancellationTokenSource();
         cts.Cancel();
 
         EnumerationState state = new EnumerationState();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => {
-            await foreach(DiscoveredFile _ in CreateEnumerator().EnumerateAsync(_root, CreateFilter(), state, cts.Token))
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (DiscoveredFile _ in CreateEnumerator().EnumerateAsync(_root, CreateFilter(), state, cts.Token))
                 break;
         });
 
@@ -156,17 +158,19 @@ public sealed class FilesystemSecurityTests : IDisposable
     [Fact]
     public async Task Cancellation_MidEnumeration_StopsProcessing()
     {
-        for(int i = 0; i < 20; i++)
+        for (int i = 0; i < 20; i++)
             File.WriteAllText(Path.Combine(_root, $"f{i}.txt"), "x");
 
         CancellationTokenSource cts = new CancellationTokenSource();
         EnumerationState state = new EnumerationState();
         int count = 0;
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => {
-            await foreach(DiscoveredFile _ in CreateEnumerator().EnumerateAsync(_root, CreateFilter(), state, cts.Token)) {
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (DiscoveredFile _ in CreateEnumerator().EnumerateAsync(_root, CreateFilter(), state, cts.Token))
+            {
                 count++;
-                if(count == 1) cts.Cancel();
+                if (count == 1) cts.Cancel();
             }
         });
 
@@ -198,13 +202,18 @@ public sealed class FilesystemSecurityTests : IDisposable
 
     private static bool TryCreateDirectoryJunction(string link, string target)
     {
-        try {
+        try
+        {
             Directory.CreateSymbolicLink(link, target);
             return Directory.Exists(link);
-        } catch {
+        }
+        catch
+        {
             // Fall back to mklink /J which works without Developer Mode for directories.
-            try {
-                ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd", $"/c mklink /J \"{link}\" \"{target}\"") {
+            try
+            {
+                ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd", $"/c mklink /J \"{link}\" \"{target}\"")
+                {
                     CreateNoWindow = true,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -213,7 +222,9 @@ public sealed class FilesystemSecurityTests : IDisposable
                 using Process? p = System.Diagnostics.Process.Start(psi);
                 p?.WaitForExit(3000);
                 return Directory.Exists(link);
-            } catch {
+            }
+            catch
+            {
                 return false;
             }
         }
@@ -221,10 +232,13 @@ public sealed class FilesystemSecurityTests : IDisposable
 
     private static bool TryCreateFileSymlink(string link, string target)
     {
-        try {
+        try
+        {
             File.CreateSymbolicLink(link, target);
             return File.Exists(link);
-        } catch {
+        }
+        catch
+        {
             return false;
         }
     }

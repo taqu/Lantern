@@ -21,7 +21,8 @@ public sealed class FileFingerprintTests : IAsyncLifetime
         Directory.CreateDirectory(_dir);
         _services = new ServiceCollection()
             .AddDbContextFactory<LanternDbContext>(o =>
-                o.UseSqlite(new SqliteConnectionStringBuilder {
+                o.UseSqlite(new SqliteConnectionStringBuilder
+                {
                     DataSource = Path.Combine(_dir, "test.db"),
                     Pooling = false
                 }.ToString()))
@@ -56,7 +57,8 @@ public sealed class FileFingerprintTests : IAsyncLifetime
         DateTimeOffset lastWrite = DateTimeOffset.UtcNow.AddHours(-1);
         const long size = 2048;
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = path,
@@ -84,7 +86,8 @@ public sealed class FileFingerprintTests : IAsyncLifetime
         string path = @"C:\docs\changed.txt";
         DateTimeOffset lastWrite = DateTimeOffset.UtcNow.AddHours(-1);
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = path,
@@ -112,7 +115,8 @@ public sealed class FileFingerprintTests : IAsyncLifetime
         string path = @"C:\docs\modified.txt";
         const long size = 1000;
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = path,
@@ -141,7 +145,8 @@ public sealed class FileFingerprintTests : IAsyncLifetime
         const long size = 1000;
         DateTimeOffset lastWrite = DateTimeOffset.UtcNow.AddHours(-1);
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = path,

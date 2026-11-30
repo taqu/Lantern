@@ -32,7 +32,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         Directory.CreateDirectory(_filesDir);
 
         IConfigurationRoot config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> {
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
                 ["FileCrawling:QueueCapacity"] = "8"
             })
             .Build();
@@ -40,7 +41,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         _services = new ServiceCollection()
             .AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning))
             .AddDbContextFactory<LanternDbContext>(o =>
-                o.UseSqlite(new SqliteConnectionStringBuilder {
+                o.UseSqlite(new SqliteConnectionStringBuilder
+                {
                     DataSource = Path.Combine(_dbDir, "test.db"),
                     Pooling = false
                 }.ToString()))
@@ -67,7 +69,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         IReadOnlyList<string>? extensions = null,
         IReadOnlyList<string>? excluded = null,
         bool recursive = true) =>
-        new() {
+        new()
+        {
             CrawlerId = Guid.NewGuid(),
             Name = "Test Crawler",
             RootPath = _filesDir,
@@ -165,7 +168,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task InvalidRootPathReturnsFailed()
     {
-        FileCrawlerConfiguration config = new FileCrawlerConfiguration {
+        FileCrawlerConfiguration config = new FileCrawlerConfiguration
+        {
             CrawlerId = Guid.NewGuid(),
             RootPath = Path.Combine(_filesDir, "missing"),
             IncludedExtensions = [".txt"],
@@ -179,7 +183,7 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task CancellationReturnsCanceledStatus()
     {
-        for(int i = 0; i < 5; i++)
+        for (int i = 0; i < 5; i++)
             File.WriteAllText(Path.Combine(_filesDir, $"file{i}.txt"), "content " + i);
 
         FileCrawlerConfiguration config = MakeConfig();
@@ -219,7 +223,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         Assert.NotNull(pending.PendingMeilisearchTaskUid);
 
         const string testKey = "test-indexing-key";
-        using HttpClient http = new HttpClient(new IndexingTaskHandler(pending.PendingMeilisearchTaskUid.Value, taskStatus)) {
+        using HttpClient http = new HttpClient(new IndexingTaskHandler(pending.PendingMeilisearchTaskUid.Value, taskStatus))
+        {
             BaseAddress = new Uri("http://meilisearch.test")
         };
         using MeilisearchTaskReconciliationService reconciler = new(repository,
@@ -227,18 +232,21 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
             Options.Create(new MeilisearchOptions()), NullLogger<MeilisearchTaskReconciliationService>.Instance);
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
         await reconciler.StartAsync(deadline.Token);
-        try {
-            while((await repository.FindPendingIndexingAsync(cancellationToken: deadline.Token)).Count != 0)
+        try
+        {
+            while ((await repository.FindPendingIndexingAsync(cancellationToken: deadline.Token)).Count != 0)
                 await Task.Delay(20, deadline.Token);
             FileState? updated = await repository.FindAsync(config.CrawlerId, pending.CanonicalPath, deadline.Token);
             Assert.NotNull(updated);
             Assert.Equal(expected, updated.SyncStatus);
             Assert.Null(updated.PendingMeilisearchTaskUid);
-            if(expected == CrawlSyncStatus.Failed)
+            if (expected == CrawlSyncStatus.Failed)
                 Assert.Contains("test_indexing_error", updated.LastError);
             else
                 Assert.Null(updated.LastError);
-        } finally {
+        }
+        finally
+        {
             await reconciler.StopAsync(CancellationToken.None);
         }
     }
@@ -249,9 +257,13 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal($"/tasks/{uid}", request.RequestUri!.AbsolutePath);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
-                Content = JsonContent.Create(new {
-                    uid, status, type = "documentAdditionOrUpdate",
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    uid,
+                    status,
+                    type = "documentAdditionOrUpdate",
                     error = status == "failed" ? new { code = "test_indexing_error" } : null
                 })
             });

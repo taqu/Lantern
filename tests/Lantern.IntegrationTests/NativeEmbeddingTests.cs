@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Lantern.Core.Crawling;
 using Lantern.Core.Search;
 using Lantern.Crawling;
@@ -16,9 +19,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using System.Diagnostics;
-using System.Net.Http.Json;
-using System.Text.Json;
 using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests;
@@ -34,12 +34,14 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
         string key = MeilisearchTestSettings.RequireMasterKey();
         using var host = EmbeddingTestHost.Create();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
-        try {
+        try
+        {
             EmbeddingServiceStatus state = await EmbeddingTestHost.StartAsync(host, deadline.Token);
             string endpoint = EmbeddingTestHost.Endpoint.AbsoluteUri;
             using var http = new HttpClient();
             var referenceVectors = new Dictionary<string, float[]>();
-            foreach(string text in new[] { "Hello world.", "パフォーマンス計測", "GPU rendering performance analysis.", "リアルタイムレンダリングにおける\nシェーダーの最適化について説明する。" }) {
+            foreach (string text in new[] { "Hello world.", "パフォーマンス計測", "GPU rendering performance analysis.", "リアルタイムレンダリングにおける\nシェーダーの最適化について説明する。" })
+            {
                 var timer = Stopwatch.StartNew();
                 using var response = await http.PostAsJsonAsync(endpoint, new { text }, deadline.Token);
                 response.EnsureSuccessStatusCode();
@@ -54,20 +56,25 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
 
             string uid = $"native-granite-{Guid.NewGuid():N}";
             var client = new MeilisearchClient(hostUrl, key);
-            async Task Wait(TaskInfo task) {
+            async Task Wait(TaskInfo task)
+            {
                 var result = await client.WaitForTaskAsync(task.TaskUid, timeoutMs: 60000, cancellationToken: deadline.Token);
                 output.WriteLine($"Index {uid} task {task.TaskUid} {result.Status}, queue {result.StartedAt - result.EnqueuedAt}, processing {result.FinishedAt - result.StartedAt}");
                 Assert.True(result.Status == TaskInfoStatus.Succeeded, JsonSerializer.Serialize(result.Error));
             }
             await Wait(await client.CreateIndexAsync(uid, "id"));
-            try {
+            try
+            {
                 const string name = "lantern-granite";
                 var config = new EmbedderConfigurationService(new TestMeilisearchClientFactory(client),
                     Options.Create(new HybridSearchOptions { ChunkIndexName = uid, EmbedderName = name }),
                     Options.Create(new MeilisearchOptions()), NullLogger<EmbedderConfigurationService>.Instance);
                 // Simulate persisted settings from a deployment with a different request schema.
-                var stale = new Embedder {
-                    Source = EmbedderSource.Rest, Url = endpoint, Dimensions = 384,
+                var stale = new Embedder
+                {
+                    Source = EmbedderSource.Rest,
+                    Url = endpoint,
+                    Dimensions = 384,
                     Request = new Dictionary<string, object> { ["input"] = "{{text}}" },
                     Response = new Dictionary<string, object> { ["embedding"] = "{{embedding}}" },
                     DocumentTemplate = "{{doc.title}}\n{{doc.sectionTitle}}\n{{doc.content}}",
@@ -90,13 +97,16 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 Assert.Equal("{{text}}", JsonSerializer.SerializeToElement(effective.Request).GetProperty("text").GetString());
                 Assert.Equal("{{embedding}}", JsonSerializer.SerializeToElement(effective.Response).GetProperty("embedding").GetString());
                 state.SetFailed("controlled model unavailability");
-                try {
+                try
+                {
                     var unavailable = await index.AddDocumentsAsync(sample);
                     var failed = await client.WaitForTaskAsync(unavailable.TaskUid, timeoutMs: 540000, cancellationToken: deadline.Token);
                     Assert.Equal(TaskInfoStatus.Failed, failed.Status);
                     Assert.Equal("vector_embedding_error", failed.Error["code"]);
                     output.WriteLine($"Controlled HTTP 503 failure {unavailable.TaskUid}: {failed.Error["message"]}");
-                } finally {
+                }
+                finally
+                {
                     state.SetReady();
                 }
                 await Wait(await index.AddDocumentsAsync(sample));
@@ -111,15 +121,20 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 Assert.Equal("gpu", results.GetProperty("hits")[0].GetProperty("id").GetString());
                 async Task IndexGroup(int group)
                 {
-                    var chunks = Enumerable.Range(0, 4).Select(i => new {
-                        id = $"group-{group}-{i}", title = "計測", sectionTitle = $"試験 {i}",
+                    var chunks = Enumerable.Range(0, 4).Select(i => new
+                    {
+                        id = $"group-{group}-{i}",
+                        title = "計測",
+                        sectionTitle = $"試験 {i}",
                         content = string.Concat(Enumerable.Repeat($"描画性能を計測する。{group} {i} ", 70))
                     }).ToArray();
                     await Wait(await client.Index(uid).AddDocumentsAsync(chunks));
                 }
                 await VerifyCrawlerAsync(client, uid, name, deadline.Token);
-                foreach(int count in new[] { 2, 4, 32 }) {
-                    var requests = Enumerable.Range(0, count).Select(async i => {
+                foreach (int count in new[] { 2, 4, 32 })
+                {
+                    var requests = Enumerable.Range(0, count).Select(async i =>
+                    {
                         var reference = referenceVectors.ElementAt(i % referenceVectors.Count);
                         using var response = await http.PostAsJsonAsync(endpoint, new { text = reference.Key }, deadline.Token);
                         response.EnsureSuccessStatusCode();
@@ -132,10 +147,14 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 Assert.Equal(System.Net.HttpStatusCode.BadRequest, oversized.StatusCode);
                 await IndexGroup(0);
                 await Task.WhenAll(IndexGroup(1), IndexGroup(2));
-            } finally {
+            }
+            finally
+            {
                 await client.DeleteTestIndexAsync(uid);
             }
-        } finally {
+        }
+        finally
+        {
             await host.StopAsync();
         }
     }
@@ -144,11 +163,13 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
     {
         var root = Directory.CreateTempSubdirectory("lantern-native-");
         string parentIndex = uid + "-documents";
-        try {
+        try
+        {
             string files = Directory.CreateDirectory(Path.Combine(root.FullName, "files")).FullName;
-            foreach(string file in new[] { "rendering.pdf", "テスト.pptx" })
+            foreach (string file in new[] { "rendering.pdf", "テスト.pptx" })
                 File.Copy(Path.Combine(AppContext.BaseDirectory, "data", file), Path.Combine(files, file));
-            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
                 ["Meilisearch:Url"] = MeilisearchTestSettings.Host,
                 ["Meilisearch:IndexName"] = parentIndex,
                 ["HybridSearch:ChunkIndexName"] = uid,
@@ -163,15 +184,20 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 .BuildServiceProvider();
             await using var db = await services.GetRequiredService<IDbContextFactory<LanternDbContext>>().CreateDbContextAsync(ct);
             await db.Database.MigrateAsync(ct);
-            var crawl = await services.GetRequiredService<IFileCrawler>().CrawlAsync(new FileCrawlerConfiguration {
-                CrawlerId = Guid.NewGuid(), Name = "embedding test", RootPath = files,
-                IncludedExtensions = [".pdf", ".pptx"], MaxConcurrentFiles = 1
+            var crawl = await services.GetRequiredService<IFileCrawler>().CrawlAsync(new FileCrawlerConfiguration
+            {
+                CrawlerId = Guid.NewGuid(),
+                Name = "embedding test",
+                RootPath = files,
+                IncludedExtensions = [".pdf", ".pptx"],
+                MaxConcurrentFiles = 1
             }, ct);
             Assert.Equal(2, crawl.IndexedFiles);
             var repository = services.GetRequiredService<ICrawlStateRepository>();
             var pending = await repository.FindPendingIndexingAsync(5, ct);
             Assert.Equal(2, pending.Count);
-            foreach(var file in pending) {
+            foreach (var file in pending)
+            {
                 var result = await client.WaitForTaskAsync(file.PendingMeilisearchTaskUid!.Value, timeoutMs: 60000, cancellationToken: ct);
                 Assert.True(result.Status == TaskInfoStatus.Succeeded, JsonSerializer.Serialize(result.Error));
                 var search = services.GetRequiredService<ISearchService>();
@@ -179,7 +205,8 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                     new SearchFilters { Extension = Path.GetExtension(file.CanonicalPath) }, ct);
                 Assert.Contains(hits.Items, hit => string.Equals(hit.Path, file.CanonicalPath, StringComparison.OrdinalIgnoreCase));
             }
-            await using(var web = new WebApplicationFactory<Program>().WithWebHostBuilder(web => {
+            await using (var web = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
+            {
                 web.UseEnvironment("Testing");
                 web.UseSetting("Storage:DatabasePath", Path.Combine(root.FullName, "public.db"));
                 web.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(root.FullName, "keys"));
@@ -189,14 +216,19 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
                 web.UseSetting("LANTERN_ADMIN_PASSWORD", "");
                 web.ConfigureLogging(logging => logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Warning));
                 web.ConfigureAppConfiguration((_, configuration) => configuration.AddConfiguration(config));
-                web.ConfigureServices(registrations => {
+                web.ConfigureServices(registrations =>
+                {
                     registrations.AddDataProtection().UseEphemeralDataProtectionProvider();
                     registrations.AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(client));
                     registrations.AddSingleton<IMeilisearchCredentialManager>(new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()));
                 });
-            })) {
-                using var anonymous = web.CreateClient(new WebApplicationFactoryClientOptions {
-                    BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false
+            }))
+            {
+                using var anonymous = web.CreateClient(new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress = new Uri("https://localhost"),
+                    AllowAutoRedirect = false,
+                    HandleCookies = false
                 });
                 string keyword = await anonymous.GetStringAsync("/search?q=Rendering", ct);
                 Assert.Contains("rendering.pdf", keyword, StringComparison.OrdinalIgnoreCase);
@@ -207,31 +239,42 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output)
             var invalid = await client.Index(uid).AddDocumentsAsync(new[] { new { title = "missing document ID" } });
             var terminal = await client.WaitForTaskAsync(invalid.TaskUid, timeoutMs: 60000, cancellationToken: ct);
             Assert.Equal(TaskInfoStatus.Failed, terminal.Status);
-            var failed = new FileState {
-                CrawlerId = Guid.NewGuid(), CanonicalPath = "invalid.txt", DocumentId = "invalid-fixture",
-                SyncStatus = CrawlSyncStatus.IndexingPending, PendingMeilisearchTaskUid = invalid.TaskUid
+            var failed = new FileState
+            {
+                CrawlerId = Guid.NewGuid(),
+                CanonicalPath = "invalid.txt",
+                DocumentId = "invalid-fixture",
+                SyncStatus = CrawlSyncStatus.IndexingPending,
+                PendingMeilisearchTaskUid = invalid.TaskUid
             };
             await repository.SaveAsync(failed, ct);
             using var reconciliation = new MeilisearchTaskReconciliationService(repository,
                 new TestMeilisearchClientFactory(client), new ReadyMeilisearchCredentials(MeilisearchTestSettings.RequireMasterKey()), Options.Create(new MeilisearchOptions()),
                 NullLogger<MeilisearchTaskReconciliationService>.Instance);
             await reconciliation.StartAsync(ct);
-            while((await repository.FindPendingIndexingAsync(5, ct)).Count != 0)
+            while ((await repository.FindPendingIndexingAsync(5, ct)).Count != 0)
                 await Task.Delay(50, ct);
             await reconciliation.StopAsync(ct);
-            foreach(var file in pending)
+            foreach (var file in pending)
                 Assert.Equal(CrawlSyncStatus.Indexed, (await repository.FindAsync(file.CrawlerId, file.CanonicalPath, ct))!.SyncStatus);
             var persisted = await repository.FindAsync(failed.CrawlerId, failed.CanonicalPath, ct);
             Assert.Equal(CrawlSyncStatus.Failed, persisted!.SyncStatus);
             Assert.Equal(failed.DocumentId, persisted.DocumentId);
             Assert.Contains(invalid.TaskUid.ToString(), persisted.LastError);
             Assert.Contains(terminal.Error["code"], persisted.LastError);
-        } finally {
-            try {
+        }
+        finally
+        {
+            try
+            {
                 await client.DeleteTestIndexAsync(parentIndex);
-            } finally {
-                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder {
-                    DataSource = Path.Combine(root.FullName, "public.db"), ForeignKeys = true
+            }
+            finally
+            {
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(root.FullName, "public.db"),
+                    ForeignKeys = true
                 }.ToString());
                 Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
                 root.Delete(true);

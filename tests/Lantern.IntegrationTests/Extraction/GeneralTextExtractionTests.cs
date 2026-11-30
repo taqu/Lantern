@@ -138,8 +138,8 @@ public sealed class GeneralTextExtractionTests
     public void Classify_HighNonPrintable_IsBinary()
     {
         byte[] bytes = new byte[100];
-        for(int i = 0; i < 40; i++) bytes[i] = 0x01; // SOH control char
-        for(int i = 40; i < 100; i++) bytes[i] = 0x41; // 'A'
+        for (int i = 0; i < 40; i++) bytes[i] = 0x01; // SOH control char
+        for (int i = 40; i < 100; i++) bytes[i] = 0x41; // 'A'
         Assert.Equal(TextBinaryClassifier.Classification.Binary, TextBinaryClassifier.ClassifyBytes(bytes));
     }
 
@@ -234,7 +234,8 @@ public sealed class GeneralTextExtractionTests
         const string code = "line1\nline2\nline3\n\n\nline6\nline7\n";
         ExtractedDocument result = await _extractor.ExtractAsync(StreamInput(code, ".cs"));
 
-        Assert.All(result.Blocks, b => {
+        Assert.All(result.Blocks, b =>
+        {
             Assert.True(b.StartLine.HasValue, "StartLine should be set");
             Assert.True(b.EndLine.HasValue, "EndLine should be set");
             Assert.True(b.StartLine >= 1, "StartLine should be 1-based");

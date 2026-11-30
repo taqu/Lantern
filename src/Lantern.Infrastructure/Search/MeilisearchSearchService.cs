@@ -36,7 +36,8 @@ public sealed class MeilisearchSearchService : ISearchService
 
     private void EnsureClient()
     {
-        if(null == _client) {
+        if (null == _client)
+        {
             _client = _clientFactory.GetSearchClient();
         }
     }
@@ -50,7 +51,7 @@ public sealed class MeilisearchSearchService : ISearchService
         int page,
         CancellationToken cancellationToken = default)
     {
-        if(!SearchQueryValidator.IsValid(query))
+        if (!SearchQueryValidator.IsValid(query))
             return EmptyResponse(query, page);
 
         EnsureClient();
@@ -58,10 +59,12 @@ public sealed class MeilisearchSearchService : ISearchService
         page = SearchQueryValidator.NormalizePage(page);
         int offset = SearchQueryValidator.CalculateOffset(page, PageSize);
 
-        try {
+        try
+        {
             await _indexing.EnsureIndexAsync(cancellationToken);
             Meilisearch.Index index = _client.Index(_indexName);
-            SearchQuery searchQuery = new SearchQuery {
+            SearchQuery searchQuery = new SearchQuery
+            {
                 Limit = PageSize,
                 Offset = offset,
             };
@@ -88,13 +91,19 @@ public sealed class MeilisearchSearchService : ISearchService
                 Page: page,
                 PageSize: PageSize,
                 Query: query);
-        } catch(MeilisearchApiError ex) {
+        }
+        catch (MeilisearchApiError ex)
+        {
             _logger.LogError(ex, "Meilisearch API error during SearchPageAsync for query '{Query}'", query);
             throw new SearchException("Meilisearch returned an error during search.", ex);
-        } catch(HttpRequestException ex) {
+        }
+        catch (HttpRequestException ex)
+        {
             _logger.LogError(ex, "HTTP error contacting Meilisearch during SearchPageAsync for query '{Query}'", query);
             throw new SearchException("Could not reach the Meilisearch server.", ex);
-        } catch(Exception ex) when(ex is InvalidOperationException or TimeoutException) {
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+        {
             _logger.LogError(ex, "Meilisearch index initialization did not complete");
             throw new SearchException("The search index could not be initialized. Please try again later.", ex);
         }
@@ -118,7 +127,7 @@ public sealed class MeilisearchSearchService : ISearchService
         SearchFilters? filters,
         CancellationToken cancellationToken = default)
     {
-        if(!SearchQueryValidator.IsValid(query))
+        if (!SearchQueryValidator.IsValid(query))
             return EmptyResponse(query, page);
 
         EnsureClient();
@@ -126,26 +135,30 @@ public sealed class MeilisearchSearchService : ISearchService
         page = SearchQueryValidator.NormalizePage(page);
         int offset = SearchQueryValidator.CalculateOffset(page, PageSize);
 
-        try {
+        try
+        {
             Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
-            SearchQuery searchQuery = new SearchQuery {
+            SearchQuery searchQuery = new SearchQuery
+            {
                 Limit = PageSize,
                 Offset = offset,
             };
 
             // Build filter expression
             List<string> filterParts = new List<string>();
-            if(!string.IsNullOrEmpty(filters?.CategoryKey))
+            if (!string.IsNullOrEmpty(filters?.CategoryKey))
                 filterParts.Add($"categoryIds = '{EscapeFilterValue(filters.CategoryKey)}'");
-            if(!string.IsNullOrEmpty(filters?.SourceType))
+            if (!string.IsNullOrEmpty(filters?.SourceType))
                 filterParts.Add($"sourceType = '{EscapeFilterValue(filters.SourceType)}'");
-            if(!string.IsNullOrEmpty(filters?.Extension))
+            if (!string.IsNullOrEmpty(filters?.Extension))
                 filterParts.Add($"extension = '{EscapeFilterValue(filters.Extension)}'");
-            if(filterParts.Count > 0)
+            if (filterParts.Count > 0)
                 searchQuery.Filter = string.Join(" AND ", filterParts);
 
-            if(mode == SearchMode.Hybrid && _hybridOptions.Enabled) {
-                searchQuery.Hybrid = new HybridSearch {
+            if (mode == SearchMode.Hybrid && _hybridOptions.Enabled)
+            {
+                searchQuery.Hybrid = new HybridSearch
+                {
                     Embedder = _hybridOptions.EmbedderName,
                     SemanticRatio = _hybridOptions.SemanticRatio
                 };
@@ -154,7 +167,8 @@ public sealed class MeilisearchSearchService : ISearchService
             ISearchable<MeiliChunkDocument> searchable = await index.SearchAsync<MeiliChunkDocument>(query, searchQuery, cancellationToken);
             SearchResult<MeiliChunkDocument> results = (Meilisearch.SearchResult<MeiliChunkDocument>)searchable;
 
-            if(results.Hits == null) {
+            if (results.Hits == null)
+            {
                 _logger.LogError(
                     "Hybrid search on index '{IndexName}' returned a SearchResult with null Hits for query '{Query}'. " +
                     "The embedder '{EmbedderName}' may not be configured, embeddings may not have been generated, " +
@@ -185,10 +199,14 @@ public sealed class MeilisearchSearchService : ISearchService
                 Page: page,
                 PageSize: PageSize,
                 Query: query);
-        } catch(MeilisearchApiError ex) {
+        }
+        catch (MeilisearchApiError ex)
+        {
             _logger.LogError(ex, "Meilisearch API error during SearchChunksPageAsync for query '{Query}'", query);
             throw new SearchException("Meilisearch returned an error during chunk search.", ex);
-        } catch(HttpRequestException ex) {
+        }
+        catch (HttpRequestException ex)
+        {
             _logger.LogError(ex, "HTTP error contacting Meilisearch during SearchChunksPageAsync for query '{Query}'", query);
             throw new SearchException("Could not reach the Meilisearch server.", ex);
         }
@@ -206,18 +224,20 @@ public sealed class MeilisearchSearchService : ISearchService
         string query,
         CancellationToken cancellationToken = default)
     {
-        if(indexUid == _indexName) await _indexing.EnsureIndexAsync(cancellationToken);
+        if (indexUid == _indexName) await _indexing.EnsureIndexAsync(cancellationToken);
         EnsureClient();
         Meilisearch.Index index = _client.Index(indexUid);
         ISearchable<MeiliDocument> searchable = await index.SearchAsync<MeiliDocument>(query, cancellationToken: cancellationToken);
         SearchResult<MeiliDocument> results = (Meilisearch.SearchResult<MeiliDocument>)searchable;
 
-        return new SearchResult {
+        return new SearchResult
+        {
             IndexUid = indexUid,
             Query = query,
             TotalHits = results.EstimatedTotalHits,
             ProcessingTimeMs = results.ProcessingTimeMs,
-            Hits = results.Hits.Select(h => new SearchDocument {
+            Hits = results.Hits.Select(h => new SearchDocument
+            {
                 Id = h.Id,
                 Title = h.Title,
                 Content = h.Content,
@@ -242,7 +262,7 @@ public sealed class MeilisearchSearchService : ISearchService
         SearchDocument doc,
         CancellationToken cancellationToken = default)
     {
-        if(indexUid != _indexName) throw new ArgumentException("Use the configured indexing service for document writes.", nameof(indexUid));
+        if (indexUid != _indexName) throw new ArgumentException("Use the configured indexing service for document writes.", nameof(indexUid));
         await _indexing.UpsertAsync(doc, cancellationToken);
     }
 
@@ -251,7 +271,7 @@ public sealed class MeilisearchSearchService : ISearchService
         EnsureClient();
         TaskInfo task = await _client.DeleteIndexAsync(indexUid, cancellationToken);
         TaskResource result = await _client.WaitForTaskAsync(task.TaskUid, timeoutMs: TaskTimeoutMs, cancellationToken: cancellationToken);
-        if(result.Status != TaskInfoStatus.Succeeded) throw new InvalidOperationException($"Delete index task {task.TaskUid} failed: {result.Error}");
+        if (result.Status != TaskInfoStatus.Succeeded) throw new InvalidOperationException($"Delete index task {task.TaskUid} failed: {result.Error}");
     }
 
     // -----------------------------------------------------------------------
@@ -285,7 +305,7 @@ public sealed class MeilisearchSearchService : ISearchService
 
     private static string? BuildSnippet(string? content)
     {
-        if(string.IsNullOrEmpty(content)) return null;
+        if (string.IsNullOrEmpty(content)) return null;
         return content.Length <= 200 ? content : content[..200];
     }
 }

@@ -41,13 +41,15 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     {
 
         _rawClient = new MeilisearchClient(_host, _masterKey);
-        _hybridOptions = new HybridSearchOptions {
+        _hybridOptions = new HybridSearchOptions
+        {
             Enabled = true,
             EmbedderName = "test-embedder",
             ChunkIndexName = _chunkIndex,
             SemanticRatio = 0.5
         };
-        _meiliOptions = new MeilisearchOptions {
+        _meiliOptions = new MeilisearchOptions
+        {
             Url = _host,
             IndexName = _docIndex,
             TaskTimeoutSeconds = 60
@@ -62,16 +64,23 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        try {
-            if(_rawClient == null) return;
-            try {
+        try
+        {
+            if (_rawClient == null) return;
+            try
+            {
                 await _rawClient.DeleteTestIndexAsync(_chunkIndex);
-            } finally {
+            }
+            finally
+            {
                 await _rawClient.DeleteTestIndexAsync(_docIndex);
             }
-        } finally {
-            if(_embeddingHost != null) {
-                using(_embeddingHost)
+        }
+        finally
+        {
+            if (_embeddingHost != null)
+            {
+                using (_embeddingHost)
                     await _embeddingHost.StopAsync();
             }
         }
@@ -85,13 +94,14 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         await _rawClient!.WaitForSuccessAsync(create);
 
         Meilisearch.Index index = _rawClient.Index(_chunkIndex);
-        TaskInfo settings = await index.UpdateSettingsAsync(new Settings {
+        TaskInfo settings = await index.UpdateSettingsAsync(new Settings
+        {
             SearchableAttributes = ["title", "sectionTitle", "content"],
             FilterableAttributes = ["documentId", "sourceId", "sourceType", "extension", "categoryIds"],
         });
         await _rawClient!.WaitForSuccessAsync(settings);
 
-        if(chunks.Count > 0)
+        if (chunks.Count > 0)
             await _rawClient.WaitForSuccessAsync(await index.AddDocumentsAsync(chunks, primaryKey: "id"));
     }
 
@@ -101,7 +111,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
             Options.Create(_hybridOptions), Options.Create(_meiliOptions), NullLogger<EmbedderConfigurationService>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         string? endpoint = Environment.GetEnvironmentVariable("MEILI_EMBED_URL");
-        if(string.IsNullOrWhiteSpace(endpoint)) {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
             _embeddingHost = EmbeddingTestHost.Create();
             await EmbeddingTestHost.StartAsync(_embeddingHost, timeout.Token);
             endpoint = EmbeddingTestHost.Endpoint.AbsoluteUri;
@@ -111,7 +122,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     }
 
     private static SearchChunk MakeChunk(string docId, int idx, string title, string content, string sourceType = "file") =>
-        new() {
+        new()
+        {
             Id = ChunkIdentity.Generate(docId, idx),
             DocumentId = docId,
             SourceId = docId,

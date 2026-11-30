@@ -34,7 +34,7 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_rawClient != null)
+        if (_rawClient != null)
             await _rawClient.DeleteTestIndexAsync(IndexName);
     }
 
@@ -106,7 +106,8 @@ public sealed class SearchServiceIntegrationTest : IAsyncLifetime
     {
 
         // Insert 15 documents all containing "platform"
-        var docs = Enumerable.Range(1, 15).Select(i => new {
+        var docs = Enumerable.Range(1, 15).Select(i => new
+        {
             id = $"p-{i:D3}",
             title = $"Document {i}",
             content = $"This is document number {i} about the platform.",

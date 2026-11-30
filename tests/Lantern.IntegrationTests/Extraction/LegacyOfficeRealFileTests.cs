@@ -19,7 +19,8 @@ public sealed class LegacyOfficeRealFileTests
 
     private static string FixturePath(string name) => Path.Combine(DataDir, name);
 
-    private static DocumentInput Input(string name) => new() {
+    private static DocumentInput Input(string name) => new()
+    {
         FilePath = FixturePath(name),
         FileName = name,
         Extension = Path.GetExtension(name)
@@ -61,7 +62,8 @@ public sealed class LegacyOfficeRealFileTests
     {
         ExtractedDocument doc = await new DocExtractor().ExtractAsync(Input("テスト.doc"));
 
-        Assert.All(doc.Blocks, b => {
+        Assert.All(doc.Blocks, b =>
+        {
             Assert.False(string.IsNullOrWhiteSpace(b.Text));
             Assert.DoesNotContain('\u0000', b.Text);
             // Word's embedded control markers (0x13 FIELDBEGIN, 0x14 FIELDSEP,
@@ -93,7 +95,8 @@ public sealed class LegacyOfficeRealFileTests
     {
         ExtractedDocument doc = await new XlsExtractor().ExtractAsync(Input("テスト.xls"));
 
-        Assert.All(doc.Blocks, b => {
+        Assert.All(doc.Blocks, b =>
+        {
             Assert.Equal(BlockType.Table, b.Type);
             Assert.False(string.IsNullOrEmpty(b.SheetName));
             Assert.Equal(b.SheetName, b.SectionTitle);

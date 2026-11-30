@@ -32,7 +32,8 @@ public sealed class TaskCompletionTests
     private sealed class ProcessingTaskHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
                 Content = new StringContent("""{"uid":7,"status":"processing","type":"documentAdditionOrUpdate","enqueuedAt":"2026-01-01T00:00:00Z"}""", System.Text.Encoding.UTF8, "application/json")
             });
     }

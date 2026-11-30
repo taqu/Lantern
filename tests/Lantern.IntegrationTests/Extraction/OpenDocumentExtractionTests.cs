@@ -32,20 +32,22 @@ public sealed class OpenDocumentExtractionTests : IDisposable
         string? metaXml = null, string? manifestXml = null)
     {
         string path = Path.Combine(_tempDir, $"test-{Guid.NewGuid():N}{extension}");
-        using(FileStream fs = File.Create(path))
-        using(ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create)) {
+        using (FileStream fs = File.Create(path))
+        using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
             // The mimetype entry must be the first entry and stored (not deflated)
             // per the ODF specification. ZipArchiveMode.Create accepts a
             // CompressionLevel.NoCompression hint.
             ZipArchiveEntry mt = zip.CreateEntry("mimetype", CompressionLevel.NoCompression);
-            using(Stream s = mt.Open()) {
+            using (Stream s = mt.Open())
+            {
                 byte[] bytes = Encoding.ASCII.GetBytes(mimeType);
                 s.Write(bytes, 0, bytes.Length);
             }
 
             WriteEntry(zip, "content.xml", contentXml);
-            if(metaXml != null) WriteEntry(zip, "meta.xml", metaXml);
-            if(manifestXml != null) WriteEntry(zip, "META-INF/manifest.xml", manifestXml);
+            if (metaXml != null) WriteEntry(zip, "meta.xml", metaXml);
+            if (manifestXml != null) WriteEntry(zip, "META-INF/manifest.xml", manifestXml);
         }
         return path;
     }
@@ -239,8 +241,8 @@ public sealed class OpenDocumentExtractionTests : IDisposable
     public async Task Odt_MissingMimeType_RaisesUnsupported()
     {
         string path = Path.Combine(_tempDir, $"no-mime-{Guid.NewGuid():N}.odt");
-        using(FileStream fs = File.Create(path))
-        using(ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        using (FileStream fs = File.Create(path))
+        using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
             WriteEntry(zip, "content.xml", OdtContent("<text:p>x</text:p>"));
 
         OdtExtractor extractor = new OdtExtractor();
@@ -466,10 +468,12 @@ public sealed class OpenDocumentExtractionTests : IDisposable
     public void PackageReader_RejectsAbsoluteEntryPaths()
     {
         string path = Path.Combine(_tempDir, $"traversal-{Guid.NewGuid():N}.odt");
-        using(FileStream fs = File.Create(path))
-        using(ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create)) {
+        using (FileStream fs = File.Create(path))
+        using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
             ZipArchiveEntry mt = zip.CreateEntry("mimetype", CompressionLevel.NoCompression);
-            using(Stream s = mt.Open()) {
+            using (Stream s = mt.Open())
+            {
                 byte[] bytes = Encoding.ASCII.GetBytes(OdfPackageReader.MimeOdt);
                 s.Write(bytes, 0, bytes.Length);
             }

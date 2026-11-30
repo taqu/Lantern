@@ -14,7 +14,8 @@ public sealed class FileFilterTests : IDisposable
         IReadOnlyList<string>? extensions = null,
         IReadOnlyList<string>? excludedDirs = null,
         int maxFileSizeMB = 100) =>
-        new() {
+        new()
+        {
             CrawlerId = Guid.NewGuid(),
             RootPath = _directory.FullName,
             IncludedExtensions = extensions ?? [".pdf", ".txt"],

@@ -23,19 +23,22 @@ internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyPr
         builder.UseSetting("MeilisearchProcess:Managed", "false");
         builder.UseSetting("Storage:DatabasePath", DatabasePath(directory));
         builder.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(directory, "keys"));
-        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> {
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
             ["Meilisearch:Url"] = "http://meilisearch.test",
             ["Meilisearch:IndexName"] = "test-documents",
             ["LANTERN_ADMIN_USERNAME"] = "",
             ["LANTERN_ADMIN_PASSWORD"] = ""
         }));
         builder.ConfigureLogging(logging => logging.ClearProviders());
-        builder.ConfigureServices(services => {
+        builder.ConfigureServices(services =>
+        {
             // Keep the persistent key ring for restart tests and supply portable test keys.
-            if(!usePlatformKeyProtection)
+            if (!usePlatformKeyProtection)
                 services.PostConfigure<KeyManagementOptions>(options => options.XmlEncryptor = null);
             services.AddSingleton<IMeilisearchCredentialManager>(new ReadyMeilisearchCredentials(ApiKey));
-            services.AddSingleton(_ => new HttpClient(new OfflineHandler()) {
+            services.AddSingleton(_ => new HttpClient(new OfflineHandler())
+            {
                 BaseAddress = new Uri("http://meilisearch.test")
             });
             services.AddSingleton<IMeilisearchClientFactory>(sp =>
@@ -45,8 +48,10 @@ internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyPr
 
     public static void ClearDatabasePool(string testDirectory)
     {
-        using SqliteConnection connection = new(new SqliteConnectionStringBuilder {
-            DataSource = DatabasePath(testDirectory), ForeignKeys = true
+        using SqliteConnection connection = new(new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath(testDirectory),
+            ForeignKeys = true
         }.ToString());
         SqliteConnection.ClearPool(connection);
     }

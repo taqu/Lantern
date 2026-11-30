@@ -18,7 +18,7 @@ public sealed class MeilisearchOptionsTests : IDisposable
 
     public void Dispose()
     {
-        if(Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
 
     [Fact]
@@ -26,10 +26,13 @@ public sealed class MeilisearchOptionsTests : IDisposable
     {
         MeilisearchOptions opts = new MeilisearchOptions { ApiKeyFile = "" };
         string? saved = Environment.GetEnvironmentVariable("MEILI_API_KEY");
-        try {
+        try
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", "test-environment-key");
             Assert.Equal("test-environment-key", opts.ResolveApiKey());
-        } finally {
+        }
+        finally
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", saved);
         }
     }
@@ -48,10 +51,13 @@ public sealed class MeilisearchOptionsTests : IDisposable
     {
         MeilisearchOptions opts = new MeilisearchOptions { ApiKeyFile = Path.Combine(_dir, "nonexistent.txt") };
         string? saved = Environment.GetEnvironmentVariable("MEILI_API_KEY");
-        try {
+        try
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", null);
             Assert.Equal("", opts.ResolveApiKey());
-        } finally {
+        }
+        finally
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", saved);
         }
     }
@@ -63,10 +69,13 @@ public sealed class MeilisearchOptionsTests : IDisposable
         File.WriteAllText(file, "file-key");
         MeilisearchOptions opts = new MeilisearchOptions { ApiKeyFile = file };
         string? saved = Environment.GetEnvironmentVariable("MEILI_API_KEY");
-        try {
+        try
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", "env-key");
             Assert.Equal("file-key", opts.ResolveApiKey());
-        } finally {
+        }
+        finally
+        {
             Environment.SetEnvironmentVariable("MEILI_API_KEY", saved);
         }
     }

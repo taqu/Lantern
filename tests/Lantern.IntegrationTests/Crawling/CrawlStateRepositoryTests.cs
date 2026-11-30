@@ -20,7 +20,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Directory.CreateDirectory(_dir);
         _services = new ServiceCollection()
             .AddDbContextFactory<LanternDbContext>(o =>
-                o.UseSqlite(new SqliteConnectionStringBuilder {
+                o.UseSqlite(new SqliteConnectionStringBuilder
+                {
                     DataSource = Path.Combine(_dir, "test.db"),
                     Pooling = false
                 }.ToString()))
@@ -42,7 +43,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
     {
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
-        FileState state = new FileState {
+        FileState state = new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc1",
             CanonicalPath = @"C:\docs\report.pdf",
@@ -65,7 +67,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
     {
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
-        FileState state = new FileState {
+        FileState state = new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc1",
             CanonicalPath = @"C:\docs\file.txt",
@@ -94,7 +97,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid oldScan = Guid.NewGuid();
         Guid newScan = Guid.NewGuid();
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "old",
             CanonicalPath = @"C:\old.txt",
@@ -103,7 +107,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
             LastSeenScanId = oldScan,
             SyncStatus = CrawlSyncStatus.Indexed
         });
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "current",
             CanonicalPath = @"C:\current.txt",
@@ -127,7 +132,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid oldScan = Guid.NewGuid();
         Guid newScan = Guid.NewGuid();
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "failed",
             CanonicalPath = @"C:\failed.txt",
@@ -146,7 +152,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
     {
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
-        FileState state = new FileState {
+        FileState state = new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = @"C:\del.txt",
@@ -169,7 +176,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid crawlerId = Guid.NewGuid();
         string path = @"C:\persist.txt";
 
-        await CreateRepo().SaveAsync(new FileState {
+        await CreateRepo().SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc",
             CanonicalPath = path,
@@ -190,7 +198,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc-pending",
             CanonicalPath = @"C:\pending.txt",
@@ -200,7 +209,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
             SyncStatus = CrawlSyncStatus.IndexingPending,
             PendingMeilisearchTaskUid = 42
         });
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc-indexed",
             CanonicalPath = @"C:\indexed.txt",
@@ -223,7 +233,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc-no-uid",
             CanonicalPath = @"C:\nouid.txt",
@@ -245,7 +256,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         CrawlStateRepository repo = CreateRepo();
         string path = @"C:\taskuid.txt";
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawlerId,
             DocumentId = "doc1",
             CanonicalPath = path,
@@ -275,8 +287,10 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid crawlerId = Guid.NewGuid();
         CrawlStateRepository repo = CreateRepo();
 
-        for(int i = 0; i < 5; i++) {
-            await repo.SaveAsync(new FileState {
+        for (int i = 0; i < 5; i++)
+        {
+            await repo.SaveAsync(new FileState
+            {
                 CrawlerId = crawlerId,
                 DocumentId = $"doc{i}",
                 CanonicalPath = $@"C:\file{i}.txt",
@@ -301,7 +315,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
         Guid oldScan = Guid.NewGuid();
         Guid newScan = Guid.NewGuid();
 
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawler1,
             DocumentId = "doc1",
             CanonicalPath = @"C:\a.txt",
@@ -310,7 +325,8 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
             LastSeenScanId = oldScan,
             SyncStatus = CrawlSyncStatus.Indexed
         });
-        await repo.SaveAsync(new FileState {
+        await repo.SaveAsync(new FileState
+        {
             CrawlerId = crawler2,
             DocumentId = "doc2",
             CanonicalPath = @"C:\b.txt",

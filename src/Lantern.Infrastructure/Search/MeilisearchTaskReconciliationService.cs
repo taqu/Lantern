@@ -39,10 +39,10 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Wait for Meilisearch credentials before attempting any task queries
-        while(!_credentialManager.IsReady && !stoppingToken.IsCancellationRequested)
+        while (!_credentialManager.IsReady && !stoppingToken.IsCancellationRequested)
             await Task.Delay(500, stoppingToken);
 
-        if(stoppingToken.IsCancellationRequested) return;
+        if (stoppingToken.IsCancellationRequested) return;
 
         MeilisearchClient client = _clientFactory.GetIndexingClient();
 
@@ -51,34 +51,42 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
         await RunReconciliationPassAsync(client, stoppingToken);
 
         using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromSeconds(ReconciliationIntervalSeconds));
-        try {
-            while(await timer.WaitForNextTickAsync(stoppingToken)) {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
                 await RunReconciliationPassAsync(client, stoppingToken);
             }
-        } catch(OperationCanceledException) {
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
     private async Task RunReconciliationPassAsync(MeilisearchClient client, CancellationToken ct)
     {
-        try {
+        try
+        {
             IReadOnlyList<FileState> pending = await _stateRepository.FindPendingIndexingAsync(BatchSize, ct);
-            if(pending.Count == 0) return;
+            if (pending.Count == 0) return;
 
             _logger.LogTrace("Reconciling {Count} pending Meilisearch indexing tasks", pending.Count);
 
             int resolved = 0;
             int failed = 0;
 
-            foreach(FileState file in pending) {
-                if(file.PendingMeilisearchTaskUid == null) continue;
+            foreach (FileState file in pending)
+            {
+                if (file.PendingMeilisearchTaskUid == null) continue;
                 ct.ThrowIfCancellationRequested();
 
                 int uid = file.PendingMeilisearchTaskUid.Value;
-                try {
+                try
+                {
                     TaskResource task = await client.GetTaskAsync(uid, ct);
 
-                    if(task.Status == TaskInfoStatus.Succeeded) {
+                    if (task.Status == TaskInfoStatus.Succeeded)
+                    {
                         file.SyncStatus = CrawlSyncStatus.Indexed;
                         file.PendingMeilisearchTaskUid = null;
                         file.LastError = null;
@@ -87,7 +95,9 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
                         _logger.LogInformation(
                             "Meilisearch task {TaskUid} succeeded for document {DocumentId} ({Path})",
                             uid, file.DocumentId, file.CanonicalPath);
-                    } else if(task.Status is TaskInfoStatus.Failed or TaskInfoStatus.Canceled) {
+                    }
+                    else if (task.Status is TaskInfoStatus.Failed or TaskInfoStatus.Canceled)
+                    {
                         string errorMsg = task.Error != null
                             ? System.Text.Json.JsonSerializer.Serialize(task.Error)
                             : "No error details supplied";
@@ -101,24 +111,34 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
                             uid, file.DocumentId, file.CanonicalPath, errorMsg);
                     }
                     // Enqueued or Processing — leave as IndexingPending for the next pass
-                } catch(OperationCanceledException) {
+                }
+                catch (OperationCanceledException)
+                {
                     throw;
-                } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+                }
+                catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+                {
                     _logger.LogError("Meilisearch authentication failed during task reconciliation; stopping pass");
                     return;
-                } catch(Exception ex) {
+                }
+                catch (Exception ex)
+                {
                     _logger.LogWarning(ex, "Could not check status of task {TaskUid} for document {DocumentId}; will retry next pass",
                         uid, file.DocumentId);
                 }
             }
 
-            if(resolved + failed > 0)
+            if (resolved + failed > 0)
                 _logger.LogInformation(
                     "Task reconciliation pass: {Resolved} indexed, {Failed} failed out of {Total} pending",
                     resolved, failed, pending.Count);
-        } catch(OperationCanceledException) {
+        }
+        catch (OperationCanceledException)
+        {
             throw;
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             _logger.LogError(ex, "Task reconciliation pass encountered an unexpected error");
         }
     }

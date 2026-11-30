@@ -22,11 +22,12 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_client != null)
+        if (_client != null)
             await _client.DeleteTestIndexAsync(_name);
     }
 
-    private static SearchDocument Doc(int i, string content = "日本語 lantern foundation") => new() {
+    private static SearchDocument Doc(int i, string content = "日本語 lantern foundation") => new()
+    {
         SourceId = "test",
         SourceType = "web",
         Uri = $"https://example.com/{i}",

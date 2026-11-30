@@ -51,7 +51,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         // We encode the whole concatenated text as UTF-16LE and point one PCD
         // at the full range (uncompressed).
         StringBuilder textBuilder = new StringBuilder();
-        foreach(string paragraph in paragraphs) {
+        foreach (string paragraph in paragraphs)
+        {
             textBuilder.Append(paragraph);
             textBuilder.Append('\r');
         }
@@ -113,9 +114,9 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(wordDoc.AsSpan(clxEntryOff + 4, 4), clx.Length);
 
         using RootStorage storage = RootStorage.Create(path);
-        using(CfbStream wd = storage.CreateStream("WordDocument"))
+        using (CfbStream wd = storage.CreateStream("WordDocument"))
             wd.Write(wordDoc, 0, wordDoc.Length);
-        using(CfbStream tbl = storage.CreateStream("1Table"))
+        using (CfbStream tbl = storage.CreateStream("1Table"))
             tbl.Write(clx, 0, clx.Length);
     }
 
@@ -126,9 +127,11 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         string path = Path.Combine(_tempDir, $"test-{Guid.NewGuid():N}.xls");
         HSSFWorkbook workbook = new HSSFWorkbook();
 
-        foreach(var (sheetName, rows) in sheets) {
+        foreach (var (sheetName, rows) in sheets)
+        {
             ISheet sheet = workbook.CreateSheet(sheetName);
-            for(int r = 0; r < rows.Length; r++) {
+            for (int r = 0; r < rows.Length; r++)
+            {
                 IRow row = sheet.CreateRow(r);
                 row.CreateCell(0).SetCellValue(rows[r]);
             }
@@ -150,18 +153,22 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         string path = Path.Combine(_tempDir, $"test-{Guid.NewGuid():N}.ppt");
 
         MemoryStream contents = new MemoryStream();
-        foreach(var (text, isNotes) in entries) {
+        foreach (var (text, isNotes) in entries)
+        {
             byte[] textPayload = Encoding.Unicode.GetBytes(text);
             byte[] textCharsAtom = BuildAtom(0x0FA0, textPayload);
             byte[] body;
-            if(isNotes) {
+            if (isNotes)
+            {
                 // SlideContainer (0x03EE) with an embedded NotesContainer (0x03EF)
                 // that owns the text. Real presentations place the notes
                 // container adjacent to its slide; wrapping makes the fixture
                 // self-contained for testing.
                 byte[] notes = BuildContainer(0x03EF, textCharsAtom);
                 body = notes;
-            } else {
+            }
+            else
+            {
                 body = textCharsAtom;
             }
             byte[] slide = BuildContainer(0x03EE, body);
@@ -253,7 +260,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
     public async Task Doc_EmptyWordDocumentStream_ReturnsEmpty()
     {
         string path = Path.Combine(_tempDir, "empty.doc");
-        using(RootStorage storage = RootStorage.Create(path)) {
+        using (RootStorage storage = RootStorage.Create(path))
+        {
             using CfbStream s = storage.CreateStream("WordDocument");
             s.Write(new byte[16]); // less than the 68-byte minimum to parse a FIB
         }
@@ -269,7 +277,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
     public async Task Doc_MissingWordDocumentStream_ReturnsEmpty()
     {
         string path = Path.Combine(_tempDir, "no-stream.doc");
-        using(RootStorage storage = RootStorage.Create(path)) {
+        using (RootStorage storage = RootStorage.Create(path))
+        {
             // No streams added — extractor should not throw
         }
 
@@ -290,7 +299,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         BinaryPrimitives.WriteUInt16LittleEndian(wordDoc.AsSpan(0x20, 2), 0x000E);
         BinaryPrimitives.WriteUInt16LittleEndian(wordDoc.AsSpan(0x3E, 2), 0x0016);
         BinaryPrimitives.WriteUInt16LittleEndian(wordDoc.AsSpan(0x98, 2), 0x005D);
-        using(RootStorage storage = RootStorage.Create(path)) {
+        using (RootStorage storage = RootStorage.Create(path))
+        {
             using CfbStream s = storage.CreateStream("WordDocument");
             s.Write(wordDoc, 0, wordDoc.Length);
         }
@@ -379,7 +389,7 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
         row.CreateCell(0).SetCellValue("Label");
         row.CreateCell(1).SetCellValue(42.0);
         row.CreateCell(2).SetCellValue(true);
-        using(FileStream fs = File.Create(path)) workbook.Write(fs);
+        using (FileStream fs = File.Create(path)) workbook.Write(fs);
 
         XlsExtractor extractor = new XlsExtractor();
         ExtractedDocument result = await extractor.ExtractAsync(DocumentInput.FromFile(path));
@@ -514,7 +524,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
     public async Task Ppt_EmptyStream_ReturnsEmpty()
     {
         string path = Path.Combine(_tempDir, "empty.ppt");
-        using(RootStorage storage = RootStorage.Create(path)) {
+        using (RootStorage storage = RootStorage.Create(path))
+        {
             using CfbStream s = storage.CreateStream("PowerPoint Document");
             s.Write(new byte[4]); // less than 8-byte record header minimum
         }
@@ -530,7 +541,8 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
     public async Task Ppt_MissingPowerPointDocumentStream_ReturnsEmpty()
     {
         string path = Path.Combine(_tempDir, "no-ppt-stream.ppt");
-        using(RootStorage storage = RootStorage.Create(path)) {
+        using (RootStorage storage = RootStorage.Create(path))
+        {
             using CfbStream s = storage.CreateStream("SomethingElse");
             s.Write(new byte[16]);
         }
@@ -545,10 +557,11 @@ public sealed class LegacyOfficeExtractionTests : IDisposable
     public async Task Ppt_Encrypted_ThrowsEncryptedMarker()
     {
         string path = Path.Combine(_tempDir, "encrypted.ppt");
-        using(RootStorage storage = RootStorage.Create(path)) {
-            using(CfbStream p = storage.CreateStream("PowerPoint Document"))
+        using (RootStorage storage = RootStorage.Create(path))
+        {
+            using (CfbStream p = storage.CreateStream("PowerPoint Document"))
                 p.Write(new byte[16]); // placeholder content
-            using(CfbStream e = storage.CreateStream("EncryptedPackage"))
+            using (CfbStream e = storage.CreateStream("EncryptedPackage"))
                 e.Write(new byte[32]);
         }
         PptExtractor extractor = new PptExtractor();

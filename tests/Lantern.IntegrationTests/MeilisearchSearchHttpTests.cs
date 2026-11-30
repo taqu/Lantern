@@ -14,7 +14,8 @@ public sealed class MeilisearchSearchHttpTests
     [Fact]
     public async Task HybridRequestSendsScopedKeyAndMapsSearchHits()
     {
-        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) => {
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
             Assert.Equal(HttpMethod.Post, request.Method);
             Assert.Equal("https://search.test/indexes/test-chunks/search", request.RequestUri!.AbsoluteUri);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
@@ -30,7 +31,8 @@ public sealed class MeilisearchSearchHttpTests
             return Json(HttpStatusCode.OK, """
                 {"hits":[{"id":"test-hit","title":"Rendering","sourceType":"web","uri":"https://example.test/report"}],"estimatedTotalHits":11}
                 """);
-        })) { BaseAddress = new Uri("https://search.test") };
+        }))
+        { BaseAddress = new Uri("https://search.test") };
 
         SearchPageResponse response = await CreateSearchService(http).SearchChunksPageAsync("描画", 2, SearchMode.Hybrid,
             new SearchFilters { Extension = ".pdf" });
@@ -48,7 +50,8 @@ public sealed class MeilisearchSearchHttpTests
     [InlineData(HttpStatusCode.OK, """{"hits":null,"estimatedTotalHits":0}""")]
     public async Task InvalidResponseSurfacesSearchError(HttpStatusCode status, string body)
     {
-        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(status, body)))) {
+        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(status, body))))
+        {
             BaseAddress = new Uri("https://search.test")
         };
 

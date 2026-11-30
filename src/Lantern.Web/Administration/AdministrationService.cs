@@ -17,7 +17,7 @@ public sealed class AdministrationService(
     private async Task DemandAsync()
     {
         System.Security.Claims.ClaimsPrincipal? user = accessor.HttpContext?.User;
-        if(user == null || !(await authorization.AuthorizeAsync(user, null, AdministratorAuthentication.Policy)).Succeeded)
+        if (user == null || !(await authorization.AuthorizeAsync(user, null, AdministratorAuthentication.Policy)).Succeeded)
             throw new UnauthorizedAccessException("Administrator authorization is required.");
     }
 
@@ -54,21 +54,25 @@ public sealed class AdministrationService(
         string chunkIndexName = config.GetValue<string>("HybridSearch:ChunkIndexName") ?? "lantern-chunks";
 
         string modelStatus = embeddingEnabled ? "Service not started" : "Disabled";
-        if(embeddingEnabled) {
+        if (embeddingEnabled)
+        {
             EmbeddingServiceStatus? embeddingStatus = sp.GetService<EmbeddingServiceStatus>();
             modelStatus = embeddingStatus != null ? embeddingStatus.Status.ToString() : "Service not registered";
         }
 
         long? chunkCount = null;
-        if(hybridEnabled) {
-            try {
+        if (hybridEnabled)
+        {
+            try
+            {
                 IMeilisearchClientFactory clientFactory = sp.GetRequiredService<IMeilisearchClientFactory>();
                 using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 var client = clientFactory.GetIndexingClient();
                 var stats = await client.Index(chunkIndexName).GetStatsAsync(deadline.Token);
                 chunkCount = stats.NumberOfDocuments;
-            } catch { }
+            }
+            catch { }
         }
 
         return new EmbeddingHealthStatus(embeddingEnabled, modelStatus, hybridEnabled, chunkIndexName, chunkCount);

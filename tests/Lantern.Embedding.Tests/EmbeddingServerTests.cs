@@ -46,7 +46,7 @@ public sealed class EmbeddingServerTests
         var response = Post("{\"text\":\"パフォーマンス計測\"}");
         var request = await _queue.Reader.ReadAsync();
         Assert.Equal("パフォーマンス計測", request.Text);
-        if(success) request.Result.SetResult(new float[384]);
+        if (success) request.Result.SetResult(new float[384]);
         else request.Result.SetException(new InvalidOperationException("inference failed"));
         Assert.Equal(expected, ((IStatusCodeHttpResult)await response).StatusCode);
     }

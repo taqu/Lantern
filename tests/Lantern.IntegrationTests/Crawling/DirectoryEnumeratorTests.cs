@@ -20,7 +20,8 @@ public sealed class DirectoryEnumeratorTests : IDisposable
         IReadOnlyList<string>? extensions = null,
         bool recursive = true,
         IReadOnlyList<string>? excluded = null) =>
-        new(new FileCrawlerConfiguration {
+        new(new FileCrawlerConfiguration
+        {
             CrawlerId = Guid.NewGuid(),
             RootPath = _root,
             Recursive = recursive,
@@ -106,7 +107,7 @@ public sealed class DirectoryEnumeratorTests : IDisposable
     [Fact]
     public async Task CancellationStopsEnumeration()
     {
-        for(int i = 0; i < 20; i++)
+        for (int i = 0; i < 20; i++)
             File.WriteAllText(Path.Combine(_root, $"file{i}.txt"), "content");
 
         CancellationTokenSource cts = new CancellationTokenSource();
@@ -116,8 +117,9 @@ public sealed class DirectoryEnumeratorTests : IDisposable
         EnumerationState state = new EnumerationState();
         List<DiscoveredFile> files = new List<DiscoveredFile>();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => {
-            await foreach(DiscoveredFile f in enumerator.EnumerateAsync(_root, CreateFilter(), state, cts.Token))
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (DiscoveredFile f in enumerator.EnumerateAsync(_root, CreateFilter(), state, cts.Token))
                 files.Add(f);
         });
     }
@@ -159,7 +161,7 @@ file static class AsyncEnumerableExtensions
     public static async Task<List<T>> ToListAsync<T>(this IAsyncEnumerable<T> source)
     {
         List<T> list = new List<T>();
-        await foreach(T? item in source) list.Add(item);
+        await foreach (T? item in source) list.Add(item);
         return list;
     }
 }

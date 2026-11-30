@@ -22,7 +22,7 @@ public sealed class OdpExtractor : IDocumentExtractor
     private static ExtractedDocument Extract(DocumentInput input, CancellationToken cancellationToken)
     {
         using OdfPackageReader package = OdfPackageReader.Open(input);
-        if(package.Kind != OdfDocumentKind.Presentation)
+        if (package.Kind != OdfDocumentKind.Presentation)
             throw new NotSupportedException(
                 $"Package is not an OpenDocument Presentation (kind={package.Kind})");
 
@@ -32,12 +32,15 @@ public sealed class OdpExtractor : IDocumentExtractor
         List<ExtractedBlock> blocks = new List<ExtractedBlock>();
         int slideCount = 0;
 
-        if(content?.Root is not null) {
+        if (content?.Root is not null)
+        {
             XElement? body = content.Root.Element(OdfNamespaces.OfficeNs + "body");
             XElement? presentation = body?.Element(OdfNamespaces.OfficeNs + "presentation");
-            if(presentation is not null) {
+            if (presentation is not null)
+            {
                 int slideNumber = 0;
-                foreach(XElement page in presentation.Elements(OdfNamespaces.DrawNs + "page")) {
+                foreach (XElement page in presentation.Elements(OdfNamespaces.DrawNs + "page"))
+                {
                     cancellationToken.ThrowIfCancellationRequested();
                     slideNumber++;
                     slideCount++;
@@ -50,7 +53,8 @@ public sealed class OdpExtractor : IDocumentExtractor
             ? meta.Title!
             : (input.FileName != null ? Path.GetFileNameWithoutExtension(input.FileName) : "Presentation");
 
-        return new ExtractedDocument {
+        return new ExtractedDocument
+        {
             Title = title,
             Blocks = blocks,
             Metadata = new ExtractedDocumentMetadata(
@@ -66,39 +70,42 @@ public sealed class OdpExtractor : IDocumentExtractor
     private static void EmitSlide(XElement page, int slideNumber, List<ExtractedBlock> blocks)
     {
         string? pageName = page.Attribute(OdfNamespaces.DrawNs + "name")?.Value;
-        if(string.IsNullOrWhiteSpace(pageName)) pageName = null;
+        if (string.IsNullOrWhiteSpace(pageName)) pageName = null;
 
         // Collect all slide-level frame text, excluding the presentation:notes
         // subtree which is emitted separately.
         List<string> slideTexts = new List<string>();
         string? slideTitle = null;
 
-        foreach(XElement frame in page.Elements(OdfNamespaces.DrawNs + "frame")) {
+        foreach (XElement frame in page.Elements(OdfNamespaces.DrawNs + "frame"))
+        {
             string? presentationClass = frame.Attribute(OdfNamespaces.PresentationNs + "class")?.Value;
             string frameText = CollectFrameText(frame);
-            if(string.IsNullOrWhiteSpace(frameText)) continue;
-            if(presentationClass == "title" && slideTitle == null)
+            if (string.IsNullOrWhiteSpace(frameText)) continue;
+            if (presentationClass == "title" && slideTitle == null)
                 slideTitle = frameText.Trim();
             else
                 slideTexts.Add(frameText.Trim());
         }
 
         // Some slides use <draw:text-box> siblings outside a frame — catch them.
-        foreach(XElement box in page.Descendants(OdfNamespaces.DrawNs + "text-box")) {
-            if(box.Ancestors(OdfNamespaces.DrawNs + "frame").Any()) continue;
-            if(box.Ancestors(OdfNamespaces.PresentationNs + "notes").Any()) continue;
+        foreach (XElement box in page.Descendants(OdfNamespaces.DrawNs + "text-box"))
+        {
+            if (box.Ancestors(OdfNamespaces.DrawNs + "frame").Any()) continue;
+            if (box.Ancestors(OdfNamespaces.PresentationNs + "notes").Any()) continue;
             string text = CollectTextBoxText(box);
-            if(!string.IsNullOrWhiteSpace(text)) slideTexts.Add(text.Trim());
+            if (!string.IsNullOrWhiteSpace(text)) slideTexts.Add(text.Trim());
         }
 
         string sectionLabel = slideTitle ?? pageName ?? $"Slide {slideNumber}";
 
-        if(!string.IsNullOrWhiteSpace(slideTitle))
+        if (!string.IsNullOrWhiteSpace(slideTitle))
             blocks.Add(new ExtractedBlock(BlockType.Heading,
                 TextNormalizer.Normalize(slideTitle!),
                 SlideNumber: slideNumber, SectionTitle: sectionLabel, HeadingLevel: 2));
 
-        if(slideTexts.Count > 0) {
+        if (slideTexts.Count > 0)
+        {
             string joined = string.Join('\n', slideTexts);
             blocks.Add(new ExtractedBlock(BlockType.Paragraph,
                 TextNormalizer.NormalizeAll(joined),
@@ -109,9 +116,10 @@ public sealed class OdpExtractor : IDocumentExtractor
         // disambiguating "Notes" marker so the chunker can treat them as a
         // distinct unit and search results can tell them apart.
         XElement? notes = page.Element(OdfNamespaces.PresentationNs + "notes");
-        if(notes is not null) {
+        if (notes is not null)
+        {
             string notesText = CollectFrameText(notes);
-            if(!string.IsNullOrWhiteSpace(notesText))
+            if (!string.IsNullOrWhiteSpace(notesText))
                 blocks.Add(new ExtractedBlock(BlockType.Paragraph,
                     TextNormalizer.NormalizeAll(notesText),
                     SlideNumber: slideNumber,
@@ -122,10 +130,11 @@ public sealed class OdpExtractor : IDocumentExtractor
     private static string CollectFrameText(XElement container)
     {
         StringBuilder sb = new StringBuilder();
-        foreach(XElement box in container.Descendants(OdfNamespaces.DrawNs + "text-box")) {
+        foreach (XElement box in container.Descendants(OdfNamespaces.DrawNs + "text-box"))
+        {
             string text = CollectTextBoxText(box);
-            if(text.Length == 0) continue;
-            if(sb.Length > 0) sb.Append('\n');
+            if (text.Length == 0) continue;
+            if (sb.Length > 0) sb.Append('\n');
             sb.Append(text);
         }
         return sb.ToString();
@@ -134,20 +143,26 @@ public sealed class OdpExtractor : IDocumentExtractor
     private static string CollectTextBoxText(XElement textBox)
     {
         StringBuilder sb = new StringBuilder();
-        foreach(XElement para in textBox.Elements()) {
-            if(para.Name != OdfNamespaces.TextNs + "p" &&
+        foreach (XElement para in textBox.Elements())
+        {
+            if (para.Name != OdfNamespaces.TextNs + "p" &&
                 para.Name != OdfNamespaces.TextNs + "h" &&
                 para.Name != OdfNamespaces.TextNs + "list")
                 continue;
 
-            if(para.Name == OdfNamespaces.TextNs + "list") {
-                foreach(XElement item in para.Elements(OdfNamespaces.TextNs + "list-item")) {
-                    foreach(XElement sub in item.Elements()) {
-                        if(sub.Name == OdfNamespaces.TextNs + "p" ||
-                            sub.Name == OdfNamespaces.TextNs + "h") {
+            if (para.Name == OdfNamespaces.TextNs + "list")
+            {
+                foreach (XElement item in para.Elements(OdfNamespaces.TextNs + "list-item"))
+                {
+                    foreach (XElement sub in item.Elements())
+                    {
+                        if (sub.Name == OdfNamespaces.TextNs + "p" ||
+                            sub.Name == OdfNamespaces.TextNs + "h")
+                        {
                             string line = ReadInline(sub).Trim();
-                            if(line.Length > 0) {
-                                if(sb.Length > 0) sb.Append('\n');
+                            if (line.Length > 0)
+                            {
+                                if (sb.Length > 0) sb.Append('\n');
                                 sb.Append("- ").Append(line);
                             }
                         }
@@ -157,8 +172,8 @@ public sealed class OdpExtractor : IDocumentExtractor
             }
 
             string text = ReadInline(para).Trim();
-            if(text.Length == 0) continue;
-            if(sb.Length > 0) sb.Append('\n');
+            if (text.Length == 0) continue;
+            if (sb.Length > 0) sb.Append('\n');
             sb.Append(text);
         }
         return sb.ToString();
@@ -173,19 +188,23 @@ public sealed class OdpExtractor : IDocumentExtractor
 
     private static void Append(XElement element, StringBuilder sb)
     {
-        foreach(XNode node in element.Nodes()) {
-            if(node is XText t) { sb.Append(t.Value); continue; }
-            if(node is not XElement child) continue;
-            if(child.Name.Namespace == OdfNamespaces.TextNs) {
-                switch(child.Name.LocalName) {
-                    case "s": {
-                        int count = 1;
-                        XAttribute? c = child.Attribute(OdfNamespaces.TextNs + "c");
-                        if(c != null && int.TryParse(c.Value, out int parsed) && parsed > 0)
-                            count = Math.Min(parsed, 128);
-                        sb.Append(' ', count);
-                        break;
-                    }
+        foreach (XNode node in element.Nodes())
+        {
+            if (node is XText t) { sb.Append(t.Value); continue; }
+            if (node is not XElement child) continue;
+            if (child.Name.Namespace == OdfNamespaces.TextNs)
+            {
+                switch (child.Name.LocalName)
+                {
+                    case "s":
+                        {
+                            int count = 1;
+                            XAttribute? c = child.Attribute(OdfNamespaces.TextNs + "c");
+                            if (c != null && int.TryParse(c.Value, out int parsed) && parsed > 0)
+                                count = Math.Min(parsed, 128);
+                            sb.Append(' ', count);
+                            break;
+                        }
                     case "tab":
                         sb.Append('\t');
                         break;
@@ -196,7 +215,9 @@ public sealed class OdpExtractor : IDocumentExtractor
                         Append(child, sb);
                         break;
                 }
-            } else {
+            }
+            else
+            {
                 Append(child, sb);
             }
         }

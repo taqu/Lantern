@@ -22,7 +22,7 @@ public sealed class DataProtectionTests : IDisposable
     {
         using OfflineLanternHost factory = new(_dir, usePlatformKeyProtection: true);
         IXmlEncryptor? encryptor = factory.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value.XmlEncryptor;
-        if(OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
             Assert.IsType<DpapiXmlEncryptor>(encryptor);
         else
             Assert.Null(encryptor);
@@ -48,7 +48,8 @@ public sealed class DataProtectionTests : IDisposable
     {
         // Encrypt with the first host instance.
         string ciphertext;
-        using(OfflineLanternHost factory = new OfflineLanternHost(_dir)) {
+        using (OfflineLanternHost factory = new OfflineLanternHost(_dir))
+        {
             ciphertext = factory.Services
                 .GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Lantern.Test.Credential")
@@ -56,7 +57,8 @@ public sealed class DataProtectionTests : IDisposable
         }
 
         // Start a second host pointing at the same key directory — must decrypt.
-        using(OfflineLanternHost factory = new OfflineLanternHost(_dir)) {
+        using (OfflineLanternHost factory = new OfflineLanternHost(_dir))
+        {
             string recovered = factory.Services
                 .GetRequiredService<IDataProtectionProvider>()
                 .CreateProtector("Lantern.Test.Credential")
@@ -119,7 +121,7 @@ public sealed class DataProtectionTests : IDisposable
     public void Dispose()
     {
         OfflineLanternHost.ClearDatabasePool(_dir);
-        if(Directory.Exists(_dir))
+        if (Directory.Exists(_dir))
             Directory.Delete(_dir, true);
     }
 }

@@ -15,8 +15,9 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
 
     public MeilisearchIndexingService(IMeilisearchClientFactory clientFactory, MeilisearchOptions options, ILogger<MeilisearchIndexingService> logger)
     {
-        if(string.IsNullOrWhiteSpace(options.IndexName) || options.MaxDocumentsPerBatch <= 0 ||
-            options.MaxPayloadBytesPerBatch < 2 || options.TaskTimeoutSeconds <= 0) {
+        if (string.IsNullOrWhiteSpace(options.IndexName) || options.MaxDocumentsPerBatch <= 0 ||
+            options.MaxPayloadBytesPerBatch < 2 || options.TaskTimeoutSeconds <= 0)
+        {
             throw new ArgumentException("Invalid Meilisearch indexing options.", nameof(options));
         }
         _clientFactory = clientFactory;
@@ -26,68 +27,84 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
 
     public async Task WaitAsync(int taskUid, string operation, CancellationToken cancellationToken = default)
     {
-        if(_client == null) _client = _clientFactory.GetIndexingClient();
+        if (_client == null) _client = _clientFactory.GetIndexingClient();
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(_options.TaskTimeoutSeconds));
         TaskResource result;
-        try {
+        try
+        {
             result = await _client.WaitForTaskAsync(taskUid, timeoutMs: _options.TaskTimeoutSeconds * 1000d,
                 intervalMs: 100, cancellationToken: deadline.Token);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") { throw new MeilisearchAuthenticationException(ex); } catch(OperationCanceledException ex) when(!cancellationToken.IsCancellationRequested) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} did not finish within {_options.TaskTimeoutSeconds} seconds. Its outcome is unknown.", ex); } catch(MeilisearchTimeoutError ex) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} timed out. Its outcome is unknown.", ex); }
-        if(result.Status != TaskInfoStatus.Succeeded)
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key") { throw new MeilisearchAuthenticationException(ex); }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} did not finish within {_options.TaskTimeoutSeconds} seconds. Its outcome is unknown.", ex); }
+        catch (MeilisearchTimeoutError ex) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} timed out. Its outcome is unknown.", ex); }
+        if (result.Status != TaskInfoStatus.Succeeded)
             throw new InvalidOperationException($"Meilisearch {operation}, task {taskUid}: {result.Status}; {System.Text.Json.JsonSerializer.Serialize(result.Error)}");
     }
 
     private async Task EnsureCompatiblePrimaryKeyAsync(Meilisearch.Index index, string name, CancellationToken ct)
     {
-        if(index.PrimaryKey == "id") return;
-        if(!string.IsNullOrEmpty(index.PrimaryKey))
+        if (index.PrimaryKey == "id") return;
+        if (!string.IsNullOrEmpty(index.PrimaryKey))
             throw new InvalidOperationException($"Index '{name}' exists with incompatible primary key '{index.PrimaryKey}'.");
 
         // Primary key is unset in the metadata DTO. Re-fetch current metadata to confirm
         // the index still exists and get its latest state before attempting any writes.
         Meilisearch.Index current;
-        try {
+        try
+        {
             current = await _client!.GetIndexAsync(name, ct);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
+        {
             throw new InvalidOperationException(
                 $"Index '{name}' disappeared between creation and primary-key assignment. " +
                 $"Meilisearch error code: {ex.Code}", ex);
         }
 
-        if(current.PrimaryKey == "id") return;
-        if(!string.IsNullOrEmpty(current.PrimaryKey))
+        if (current.PrimaryKey == "id") return;
+        if (!string.IsNullOrEmpty(current.PrimaryKey))
             throw new InvalidOperationException(
                 $"Index '{name}' primary key was concurrently set to '{current.PrimaryKey}'; expected 'id'.");
 
         // Index exists with no primary key set. Check whether it is safe to assign one.
         // Use _client!.Index() for a live SDK-managed reference, not the deserialized DTO.
         IndexStats stats;
-        try {
+        try
+        {
             stats = await _client!.Index(name).GetStatsAsync();
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
+        {
             throw new InvalidOperationException(
                 $"Index '{name}' was confirmed to exist but returned index_not_found when fetching stats. " +
                 $"Unexpected Meilisearch state. Code: {ex.Code}", ex);
-        } catch(Exception ex) when(ex is not OperationCanceledException) {
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             throw new InvalidOperationException(
                 $"Index '{name}' has no primary key set but fetching its statistics failed. " +
                 "Cannot safely assign primary key 'id' without knowing whether the index contains documents. " +
                 $"Underlying error ({ex.GetType().Name}): {ex.Message}", ex);
         }
 
-        if(stats.NumberOfDocuments > 0)
+        if (stats.NumberOfDocuments > 0)
             throw new InvalidOperationException(
                 $"Index '{name}' has an unset primary key and contains {stats.NumberOfDocuments} document(s). " +
                 "Cannot safely assign primary key 'id'. Set the primary key manually in Meilisearch before crawling.");
 
         TaskInfo setPkTask = await _client!.UpdateIndexAsync(name, "id", ct);
         TaskResource setPkResult = await WaitForTaskRawAsync(setPkTask.TaskUid, "set primary key", ct);
-        if(setPkResult.Status != TaskInfoStatus.Succeeded)
+        if (setPkResult.Status != TaskInfoStatus.Succeeded)
             throw new InvalidOperationException(
                 $"Index '{name}': failed to set primary key: task {setPkTask.TaskUid} {setPkResult.Status}; {System.Text.Json.JsonSerializer.Serialize(setPkResult.Error)}");
         _logger.LogInformation("Assigned primary key 'id' on index '{Name}' that had no primary key set", name);
@@ -104,25 +121,30 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
 
     private async Task<bool> IsSettingsAlreadyAppliedAsync(Meilisearch.Index index, string name, CancellationToken ct)
     {
-        try {
+        try
+        {
             Settings current = await index.GetSettingsAsync(ct);
-            if(!_desiredSearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
+            if (!_desiredSearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
                 return false;
             HashSet<string> currentFilterable = new(
                 (current.FilterableAttributes ?? []).Select(f => f.Attribute ?? ""),
                 StringComparer.Ordinal);
-            if(!currentFilterable.SetEquals(_desiredFilterableAttributeNames))
+            if (!currentFilterable.SetEquals(_desiredFilterableAttributeNames))
                 return false;
             HashSet<string> currentSortable = new(current.SortableAttributes ?? [], StringComparer.Ordinal);
-            if(!currentSortable.SetEquals(_desiredSortableAttributeNames))
+            if (!currentSortable.SetEquals(_desiredSortableAttributeNames))
                 return false;
             string[] displayed = (current.DisplayedAttributes ?? []).ToArray();
-            if(displayed.Length != 1 || displayed[0] != "*")
+            if (displayed.Length != 1 || displayed[0] != "*")
                 return false;
             return true;
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(Exception ex) when(ex is not OperationCanceledException) {
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             _logger.LogDebug(ex, "Could not read current settings on parent index '{Name}'; will re-apply", name);
             return false;
         }
@@ -130,18 +152,24 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
 
     private async Task ConfigureAsync(string name, CancellationToken ct)
     {
-        if(null == _client) {
+        if (null == _client)
+        {
             _client = _clientFactory.GetIndexingClient();
-            if(null == _client) {
+            if (null == _client)
+            {
                 throw new Exception("cannot get indexing client");
             }
         }
         Meilisearch.Index index = await EnsureIndexCreatedAsync(name, ct);
         await EnsureCompatiblePrimaryKeyAsync(index, name, ct);
-        if(await IsSettingsAlreadyAppliedAsync(index, name, ct)) {
+        if (await IsSettingsAlreadyAppliedAsync(index, name, ct))
+        {
             _logger.LogInformation("Parent index '{Name}' settings are already up to date; skipping UpdateSettingsAsync", name);
-        } else {
-            TaskInfo task = await index.UpdateSettingsAsync(new Settings {
+        }
+        else
+        {
+            TaskInfo task = await index.UpdateSettingsAsync(new Settings
+            {
                 SearchableAttributes = new[] { "title", "content" },
                 FilterableAttributes = new FilterableAttribute[] { "sourceId", "sourceType", "extension", "mimeType", "categoryIds" },
                 SortableAttributes = new[] { "modifiedAt", "indexedAt", "size" },
@@ -159,16 +187,21 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     private async Task EnsureNoEmbeddersAsync(string name, CancellationToken ct)
     {
         Dictionary<string, Embedder>? embedders;
-        try {
+        try
+        {
             embedders = await _client!.Index(name).GetEmbeddersAsync(ct);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(Exception ex) when(ex is not OperationCanceledException) {
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             _logger.LogWarning(ex, "Could not check embedders on parent index '{Name}'; skipping reset", name);
             return;
         }
 
-        if(embedders == null || embedders.Count == 0) return;
+        if (embedders == null || embedders.Count == 0) return;
 
         _logger.LogWarning(
             "Parent index '{Name}' has {Count} embedder(s) configured ({Names}); removing them. " +
@@ -176,9 +209,12 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
             name, embedders.Count, string.Join(", ", embedders.Keys));
 
         TaskInfo resetTask;
-        try {
+        try
+        {
             resetTask = await _client!.Index(name).ResetEmbeddersAsync(ct);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
         }
 
@@ -187,7 +223,7 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
 
         TaskResource result = await WaitForTaskRawAsync(resetTask.TaskUid, "reset parent embedders",
             EmbedderResetTimeoutSeconds, ct);
-        if(result.Status != TaskInfoStatus.Succeeded)
+        if (result.Status != TaskInfoStatus.Succeeded)
             throw new InvalidOperationException(
                 $"Parent index '{name}': embedder reset task {resetTask.TaskUid} {result.Status}; " +
                 $"{System.Text.Json.JsonSerializer.Serialize(result.Error)}");
@@ -198,11 +234,16 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     private async Task<Meilisearch.Index> EnsureIndexCreatedAsync(string name, CancellationToken ct)
     {
         // Check existence first to avoid unnecessary creation attempts
-        try {
+        try
+        {
             return await _client!.GetIndexAsync(name, ct);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
+        {
             // Fall through to create
             _ = ex;
         }
@@ -210,9 +251,10 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         TaskInfo createTask = await _client!.CreateIndexAsync(name, "id", ct);
         TaskResource createResult = await WaitForTaskRawAsync(createTask.TaskUid, "create index", ct);
 
-        if(createResult.Status == TaskInfoStatus.Succeeded) {
+        if (createResult.Status == TaskInfoStatus.Succeeded)
+        {
             Meilisearch.Index created = await _client.GetIndexAsync(name, ct);
-            if(string.IsNullOrEmpty(created.PrimaryKey))
+            if (string.IsNullOrEmpty(created.PrimaryKey))
                 _logger.LogWarning(
                     "Index '{Name}' was created with primaryKey='id' but GetIndexAsync returned null PrimaryKey. " +
                     "EnsureCompatiblePrimaryKeyAsync will attempt to recover.", name);
@@ -220,12 +262,16 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         }
 
         // Concurrent startup may have already created the index — treat this as benign
-        if(createResult.Error != null && createResult.Error.TryGetValue("code", out string? code) && code == "index_already_exists") {
+        if (createResult.Error != null && createResult.Error.TryGetValue("code", out string? code) && code == "index_already_exists")
+        {
             _logger.LogInformation("Index '{Name}' was already created concurrently; verifying compatibility", name);
             Meilisearch.Index existing;
-            try {
+            try
+            {
                 existing = await _client.GetIndexAsync(name, ct);
-            } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+            }
+            catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+            {
                 throw new MeilisearchAuthenticationException(ex);
             }
             await EnsureCompatiblePrimaryKeyAsync(existing, name, ct);
@@ -243,21 +289,28 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     {
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-        try {
+        try
+        {
             return await _client!.WaitForTaskAsync(taskUid, timeoutMs: timeoutSeconds * 1000d,
                 intervalMs: 100, cancellationToken: deadline.Token);
-        } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+        {
             throw new MeilisearchAuthenticationException(ex);
-        } catch(OperationCanceledException ex) when(!cancellationToken.IsCancellationRequested) {
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
             throw new TimeoutException($"Meilisearch {operation}, task {taskUid} did not finish within {timeoutSeconds} seconds.", ex);
-        } catch(MeilisearchTimeoutError ex) {
+        }
+        catch (MeilisearchTimeoutError ex)
+        {
             throw new TimeoutException($"Meilisearch {operation}, task {taskUid} timed out.", ex);
         }
     }
 
     private async Task InitializeAsync(CancellationToken ct)
     {
-        if(_initialized) return;
+        if (_initialized) return;
         await ConfigureAsync(_options.IndexName, ct);
         _initialized = true;
     }
@@ -274,32 +327,42 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     {
         ArgumentNullException.ThrowIfNull(document);
         await _gate.WaitAsync(cancellationToken);
-        try {
+        try
+        {
             await InitializeAsync(cancellationToken);
             SearchDocument normalized = DocumentNormalizer.Normalize(document);
-            try {
+            try
+            {
                 TaskInfo task = await _client!.Index(_options.IndexName).AddDocumentsAsync(new[] { normalized }, "id", cancellationToken);
                 _logger.LogInformation("Submitted parent document upsert task {TaskUid} for {DocumentId}", task.TaskUid, normalized.Id);
                 return task.TaskUid;
-            } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") {
+            }
+            catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
+            {
                 throw new MeilisearchAuthenticationException(ex);
             }
-        } finally {
+        }
+        finally
+        {
             _gate.Release();
         }
     }
 
     private async Task PopulateAsync(string name, IEnumerable<SearchDocument> documents, CancellationToken ct)
     {
-        if(null == _client) {
+        if (null == _client)
+        {
             return;
         }
-        foreach(IReadOnlyList<SearchDocument> batch in DocumentBatcher.Split(documents.Select(DocumentNormalizer.Normalize), _options.MaxDocumentsPerBatch, _options.MaxPayloadBytesPerBatch)) {
+        foreach (IReadOnlyList<SearchDocument> batch in DocumentBatcher.Split(documents.Select(DocumentNormalizer.Normalize), _options.MaxDocumentsPerBatch, _options.MaxPayloadBytesPerBatch))
+        {
             ct.ThrowIfCancellationRequested();
-            try {
+            try
+            {
                 TaskInfo task = await _client!.Index(name).AddDocumentsAsync(batch, "id", ct);
                 await WaitAsync(task.TaskUid, "upsert documents", ct);
-            } catch(MeilisearchApiError ex) when(ex.Code is "missing_authorization_header" or "invalid_api_key") { throw new MeilisearchAuthenticationException(ex); }
+            }
+            catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key") { throw new MeilisearchAuthenticationException(ex); }
         }
     }
 
@@ -316,14 +379,17 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     {
         ArgumentNullException.ThrowIfNull(documentIds);
         await _gate.WaitAsync(cancellationToken);
-        try {
+        try
+        {
             await InitializeAsync(cancellationToken);
             IEnumerable<string> ids = documentIds.Select(id => { ArgumentException.ThrowIfNullOrWhiteSpace(id); return id; });
-            foreach(IReadOnlyList<string> batch in DocumentBatcher.Split(ids, _options.MaxDocumentsPerBatch, _options.MaxPayloadBytesPerBatch)) {
+            foreach (IReadOnlyList<string> batch in DocumentBatcher.Split(ids, _options.MaxDocumentsPerBatch, _options.MaxPayloadBytesPerBatch))
+            {
                 TaskInfo task = await _client!.Index(_options.IndexName).DeleteDocumentsAsync(batch, cancellationToken);
                 await WaitAsync(task.TaskUid, "delete documents", cancellationToken);
             }
-        } finally { _gate.Release(); }
+        }
+        finally { _gate.Release(); }
     }
 
     public async Task RebuildAsync(IEnumerable<SearchDocument> documents, CancellationToken cancellationToken = default)
@@ -333,7 +399,8 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         string temporary = $"{_options.IndexName}-rebuild-{Guid.NewGuid():N}";
         bool promotionSubmitted = false;
         bool promotionConfirmed = false;
-        try {
+        try
+        {
             await ConfigureAsync(temporary, cancellationToken);
             await PopulateAsync(temporary, documents, cancellationToken);
             await InitializeAsync(cancellationToken);
@@ -344,13 +411,20 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
             TaskInfo swap = await _client!.SwapIndexesAsync(new List<IndexSwap> { new(_options.IndexName, temporary) }, cancellationToken);
             await WaitAsync(swap.TaskUid, "promote rebuilt index", cancellationToken);
             promotionConfirmed = true;
-        } finally {
-            try {
-                if(!promotionSubmitted || promotionConfirmed) {
+        }
+        finally
+        {
+            try
+            {
+                if (!promotionSubmitted || promotionConfirmed)
+                {
                     TaskInfo cleanup = await _client!.DeleteIndexAsync(temporary, CancellationToken.None);
                     await WaitAsync(cleanup.TaskUid, "remove temporary index", CancellationToken.None);
-                } else _logger.LogWarning("Rebuild promotion outcome uncertain; retained index {Index} for inspection", temporary);
-            } catch(Exception ex) { _logger.LogWarning(ex, "Could not clean up rebuild index {Index}", temporary); } finally { _gate.Release(); }
+                }
+                else _logger.LogWarning("Rebuild promotion outcome uncertain; retained index {Index} for inspection", temporary);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Could not clean up rebuild index {Index}", temporary); }
+            finally { _gate.Release(); }
         }
     }
 }

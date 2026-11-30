@@ -7,10 +7,13 @@ public sealed class DocumentNormalizationTests
 {
     public static IEnumerable<object[]> EquivalentFilePaths()
     {
-        if(OperatingSystem.IsWindows()) {
+        if (OperatingSystem.IsWindows())
+        {
             yield return [@"C:\Docs\a.txt", "c:/docs/./a.txt"];
             yield return [@"\\server\share\a.txt", "//SERVER/share/folder/../a.txt"];
-        } else {
+        }
+        else
+        {
             yield return ["/docs/a.txt", "/docs/./a.txt"];
             yield return ["/docs/a.txt", "/docs/folder/../a.txt"];
         }
@@ -28,7 +31,7 @@ public sealed class DocumentNormalizationTests
         string lower = OperatingSystem.IsWindows() ? @"c:\docs\a.txt" : "/docs/a.txt";
         string first = DocumentIdentity.Generate("file", "source", upper);
         string second = DocumentIdentity.Generate("file", "source", lower);
-        if(OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
             Assert.Equal(first, second);
         else
             Assert.NotEqual(first, second);
@@ -57,7 +60,8 @@ public sealed class DocumentNormalizationTests
     public void NormalizePreservesTextAndDisplayPathAndConvertsMetadata()
     {
         string path = OperatingSystem.IsWindows() ? @"C:\Docs\日本語.TXT" : "/docs/日本語.TXT";
-        SearchDocument doc = DocumentNormalizer.Normalize(new SearchDocument {
+        SearchDocument doc = DocumentNormalizer.Normalize(new SearchDocument
+        {
             SourceId = "files",
             SourceType = "file",
             Path = path,

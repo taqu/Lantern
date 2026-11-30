@@ -27,29 +27,40 @@ public sealed class XlsExtractor : IDocumentExtractor
 
     private static ExtractedDocument Extract(DocumentInput input, CancellationToken cancellationToken)
     {
-        if(input.FilePath == null && input.Stream == null)
+        if (input.FilePath == null && input.Stream == null)
             throw new ArgumentException("XlsExtractor requires FilePath or Stream");
 
         HSSFWorkbook workbook;
-        try {
-            if(input.FilePath != null) {
+        try
+        {
+            if (input.FilePath != null)
+            {
                 using FileStream fs = new FileStream(input.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
                 workbook = new HSSFWorkbook(fs);
-            } else {
+            }
+            else
+            {
                 workbook = new HSSFWorkbook(input.Stream!);
             }
-        } catch(NPOI.HSSF.OldExcelFormatException ex) {
+        }
+        catch (NPOI.HSSF.OldExcelFormatException ex)
+        {
             throw new InvalidOperationException("Unsupported pre-BIFF8 Excel format: " + ex.Message, ex);
-        } catch(Exception ex) when(ex is not OperationCanceledException) {
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             // Detect password-protected workbook from RecordInputStream / Biff8EncryptionKey path.
-            if(ex.Message != null && ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase))
+            if (ex.Message != null && ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("DOC_ENCRYPTED: " + ex.Message, ex);
             throw new InvalidOperationException("Failed to open .xls workbook: " + ex.Message, ex);
         }
 
-        try {
+        try
+        {
             return BuildDocument(workbook, input, cancellationToken);
-        } finally {
+        }
+        finally
+        {
             workbook.Close();
         }
     }
@@ -63,7 +74,8 @@ public sealed class XlsExtractor : IDocumentExtractor
         IFormulaEvaluator evaluator = workbook.GetCreationHelper().CreateFormulaEvaluator();
         DataFormatter formatter = new DataFormatter();
 
-        for(int s = 0; s < sheetCount; s++) {
+        for (int s = 0; s < sheetCount; s++)
+        {
             cancellationToken.ThrowIfCancellationRequested();
 
             ISheet sheet = workbook.GetSheetAt(s);
@@ -71,30 +83,32 @@ public sealed class XlsExtractor : IDocumentExtractor
             worksheetNames.Add(sheetName);
 
             int lastRowNum = Math.Min(sheet.LastRowNum, MaxRowsPerSheet);
-            for(int r = sheet.FirstRowNum; r <= lastRowNum; r++) {
+            for (int r = sheet.FirstRowNum; r <= lastRowNum; r++)
+            {
                 IRow? row = sheet.GetRow(r);
-                if(row == null) continue;
+                if (row == null) continue;
 
                 List<string> cellTexts = new List<string>();
                 int lastCol = Math.Min((int)row.LastCellNum, MaxCellsPerRow);
-                for(int c = row.FirstCellNum; c < lastCol; c++) {
-                    if(c < 0) continue;
+                for (int c = row.FirstCellNum; c < lastCol; c++)
+                {
+                    if (c < 0) continue;
                     ICell? cell = row.GetCell(c);
-                    if(cell == null) continue;
+                    if (cell == null) continue;
 
                     string cellText = FormatCell(cell, evaluator, formatter);
-                    if(string.IsNullOrEmpty(cellText)) continue;
+                    if (string.IsNullOrEmpty(cellText)) continue;
 
-                    if(cellText.Length > MaxCellTextLength)
+                    if (cellText.Length > MaxCellTextLength)
                         cellText = cellText.Substring(0, MaxCellTextLength);
 
                     cellTexts.Add(cellText);
                 }
 
-                if(cellTexts.Count == 0) continue;
+                if (cellTexts.Count == 0) continue;
 
                 string rowText = TextNormalizer.NormalizeAll(string.Join("\t", cellTexts));
-                if(string.IsNullOrWhiteSpace(rowText)) continue;
+                if (string.IsNullOrWhiteSpace(rowText)) continue;
 
                 blocks.Add(new ExtractedBlock(
                     Type: BlockType.Table,
@@ -110,7 +124,8 @@ public sealed class XlsExtractor : IDocumentExtractor
             ? Path.GetFileNameWithoutExtension(input.FileName)
             : (input.FilePath != null ? Path.GetFileNameWithoutExtension(input.FilePath) : "Untitled");
 
-        return new ExtractedDocument {
+        return new ExtractedDocument
+        {
             Title = title,
             Blocks = blocks,
             Metadata = new ExtractedDocumentMetadata(
@@ -122,8 +137,10 @@ public sealed class XlsExtractor : IDocumentExtractor
 
     private static string FormatCell(ICell cell, IFormulaEvaluator evaluator, DataFormatter formatter)
     {
-        try {
-            return cell.CellType switch {
+        try
+        {
+            return cell.CellType switch
+            {
                 CellType.Blank => string.Empty,
                 CellType.Boolean => cell.BooleanCellValue ? "TRUE" : "FALSE",
                 CellType.Error => string.Empty,
@@ -134,7 +151,9 @@ public sealed class XlsExtractor : IDocumentExtractor
                 CellType.String => cell.StringCellValue ?? string.Empty,
                 _ => formatter.FormatCellValue(cell)
             };
-        } catch {
+        }
+        catch
+        {
             // Corrupt or unsupported cell value — skip rather than fail the sheet.
             return string.Empty;
         }
@@ -145,8 +164,10 @@ public sealed class XlsExtractor : IDocumentExtractor
         // Prefer cached results so we do not execute arbitrary formulas, but
         // fall back to the evaluator if there is no cached value. The cached
         // CellType lives in CachedFormulaResultType.
-        try {
-            return cell.CachedFormulaResultType switch {
+        try
+        {
+            return cell.CachedFormulaResultType switch
+            {
                 CellType.String => cell.StringCellValue ?? string.Empty,
                 CellType.Boolean => cell.BooleanCellValue ? "TRUE" : "FALSE",
                 CellType.Numeric => DateUtil.IsCellDateFormatted(cell)
@@ -155,7 +176,9 @@ public sealed class XlsExtractor : IDocumentExtractor
                 CellType.Error => string.Empty,
                 _ => formatter.FormatCellValue(cell, evaluator)
             };
-        } catch {
+        }
+        catch
+        {
             return string.Empty;
         }
     }

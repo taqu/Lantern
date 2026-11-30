@@ -9,7 +9,8 @@ public class CrawlBoundaryValidatorTests
     private static WebCrawlerConfiguration MakeConfig(
         string[]? hosts = null,
         string[]? pathPrefixes = null,
-        string[]? excludePatterns = null) => new() {
+        string[]? excludePatterns = null) => new()
+        {
             CrawlerId = Guid.NewGuid(),
             Name = "test",
             StartUrls = ["https://example.com/"],

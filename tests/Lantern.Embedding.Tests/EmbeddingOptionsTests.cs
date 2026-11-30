@@ -32,7 +32,8 @@ public sealed class EmbeddingOptionsTests
 
     private static ServiceProvider Services(string key, string value)
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
             [$"Embedding:{key}"] = value
         }).Build();
         return new ServiceCollection().AddLanternEmbedding(config).BuildServiceProvider();

@@ -34,7 +34,8 @@ public sealed class EmbeddingServer : BackgroundService
         string url = _options.Endpoint.GetLeftPart(UriPartial.Authority);
         _logger.LogInformation("Starting embedding server on {Url}", url);
 
-        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions {
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
             Args = new[] { "--urls", url }
         });
         builder.Logging.ClearProviders(); // Avoid log duplication
@@ -43,7 +44,8 @@ public sealed class EmbeddingServer : BackgroundService
 
         app.Lifetime.ApplicationStarted.Register(_status.SetListening);
         app.MapPost("/embed", (Delegate)HandleEmbedAsync)
-            .AddEndpointFilter(async (context, next) => {
+            .AddEndpointFilter(async (context, next) =>
+            {
                 var started = System.Diagnostics.Stopwatch.StartNew();
                 var result = await next(context);
                 _logger.LogDebug("POST /embed {TraceId} from {RemoteAddress} returned {StatusCode} in {ElapsedMs} ms",
@@ -54,9 +56,12 @@ public sealed class EmbeddingServer : BackgroundService
         app.MapGet("/health", (Delegate)HandleHealth);
         app.MapGet("/ready", (Delegate)HandleReady);
 
-        try {
+        try
+        {
             await app.RunAsync(stoppingToken);
-        } catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
             _logger.LogInformation("Embedding server stopped");
         }
     }
@@ -67,24 +72,29 @@ public sealed class EmbeddingServer : BackgroundService
         context.Request.Body = new LimitedStream(context.Request.Body, MaxRequestBodyBytes);
 
         EmbedRequest? request;
-        try {
+        try
+        {
             request = await JsonSerializer.DeserializeAsync<EmbedRequest>(
                 context.Request.Body,
                 EmbedJsonContext.Default.EmbedRequest, context.RequestAborted);
-        } catch(Exception ex) when(ex is JsonException or InvalidOperationException) {
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
             _logger.LogWarning("Rejected malformed embedding request");
             return Results.BadRequest(new { error = "Invalid JSON" });
         }
 
-        if(request == null || string.IsNullOrWhiteSpace(request.Text)) {
+        if (request == null || string.IsNullOrWhiteSpace(request.Text))
+        {
             _logger.LogWarning("Rejected embedding request with missing or empty text");
             return Results.BadRequest(new { error = "Missing or empty 'text' field" });
         }
 
-        if(request.Text.Length > MaxTextLength)
+        if (request.Text.Length > MaxTextLength)
             return Results.BadRequest(new { error = $"Text too long (max {MaxTextLength} characters)" });
 
-        if(!_status.IsReady) {
+        if (!_status.IsReady)
+        {
             _logger.LogWarning("Embedding server unavailable with model status {Status}", _status.Status);
             return Results.StatusCode(503);
         }
@@ -94,17 +104,23 @@ public sealed class EmbeddingServer : BackgroundService
         cts.CancelAfter(TimeSpan.FromSeconds(_options.RequestTimeoutSeconds));
 
         EmbeddingRequestItem item = new EmbeddingRequestItem(request.Text, tcs, cts.Token);
-        try {
-            if(!await _queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(5), cts.Token)) {
+        try
+        {
+            if (!await _queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(5), cts.Token))
+            {
                 _logger.LogWarning("Embedding queue full for request {TraceId}", context.TraceIdentifier);
                 return Results.StatusCode(503);
             }
             float[] vector = await tcs.Task.WaitAsync(cts.Token);
             return Results.Ok(new EmbedResponse(vector));
-        } catch(OperationCanceledException) when(!context.RequestAborted.IsCancellationRequested) {
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
             _logger.LogWarning("Embedding request {TraceId} exceeded {Seconds}s", context.TraceIdentifier, _options.RequestTimeoutSeconds);
             return Results.StatusCode(503);
-        } catch(Exception ex) when(ex is not OperationCanceledException) {
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             _logger.LogWarning(ex, "Embedding request failed");
             return Results.StatusCode(500);
         }
@@ -141,7 +157,7 @@ internal sealed class LimitedStream : Stream
     public override int Read(byte[] buffer, int offset, int count)
     {
         long remaining = _limit - _read;
-        if(remaining <= 0) throw new InvalidOperationException("Request body too large");
+        if (remaining <= 0) throw new InvalidOperationException("Request body too large");
         int toRead = (int)Math.Min(count, remaining);
         int n = _inner.Read(buffer, offset, toRead);
         _read += n;
@@ -151,7 +167,7 @@ internal sealed class LimitedStream : Stream
     public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
     {
         long remaining = _limit - _read;
-        if(remaining <= 0) throw new InvalidOperationException("Request body too large");
+        if (remaining <= 0) throw new InvalidOperationException("Request body too large");
         int toRead = (int)Math.Min(count, remaining);
         int n = await _inner.ReadAsync(buffer, offset, toRead, ct);
         _read += n;

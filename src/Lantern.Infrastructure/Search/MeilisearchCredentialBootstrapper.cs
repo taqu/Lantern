@@ -17,10 +17,13 @@ public sealed class MeilisearchCredentialBootstrapper(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        try {
+        try
+        {
             await credentialManager.EnsureCredentialsAsync(cancellationToken);
             await meilisearchClientFactory.EnsureClientsAsync(cancellationToken);
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             logger.LogError(ex, "Failed to ensure Meilisearch credentials during startup.");
             throw;
         }

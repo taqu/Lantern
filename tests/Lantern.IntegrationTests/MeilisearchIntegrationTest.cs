@@ -33,7 +33,7 @@ public sealed class MeilisearchIntegrationTest : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_client != null)
+        if (_client != null)
             await _client.DeleteTestIndexAsync(IndexUid);
     }
 

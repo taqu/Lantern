@@ -48,12 +48,14 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
     [Fact]
     public async Task AnonymousAdminAndDirectActionsAreDeniedWhileSearchIsPublic()
     {
-        foreach(string? path in new[] { "/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system" }) {
+        foreach (string? path in new[] { "/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system" })
+        {
             HttpResponseMessage response = await _client.GetAsync(path);
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             Assert.StartsWith("https://localhost/account/login", response.Headers.Location!.ToString());
         }
-        foreach(string? path in new[] { "/admin/actions/settings", "/admin/actions/logout", "/admin/actions/test-connection" }) {
+        foreach (string? path in new[] { "/admin/actions/settings", "/admin/actions/logout", "/admin/actions/test-connection" })
+        {
             HttpResponseMessage response = await _client.PostAsync(path, new FormUrlEncodedContent(new Dictionary<string, string>()));
             Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Redirect, HttpStatusCode.Unauthorized });
         }
@@ -84,7 +86,8 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync("/account/sign-in", new FormUrlEncodedContent(new Dictionary<string, string>()))).StatusCode);
         string token = await TokenAsync("/account/login");
         HttpResponseMessage? response = null;
-        for(int i = 0; i < 10; i++) {
+        for (int i = 0; i < 10; i++)
+        {
             response?.Dispose();
             response = await PostAsync("/account/sign-in", token, ("username", "admin"), ("password", "wrong"));
         }
@@ -113,7 +116,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
-        foreach(string? path in new[] { "/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system" })
+        foreach (string? path in new[] { "/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system" })
             Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(path)).StatusCode);
         string settingsHtml = await _client.GetStringAsync("/admin/settings");
         Assert.DoesNotContain("PasswordHash", settingsHtml);
@@ -138,7 +141,8 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
     [Fact]
     public async Task SecurityHeadersAreSetOnEveryResponse()
     {
-        foreach(string path in new[] { "/search", "/account/login" }) {
+        foreach (string path in new[] { "/search", "/account/login" })
+        {
             HttpResponseMessage response = await _client.GetAsync(path);
             Assert.True(response.Headers.TryGetValues("X-Content-Type-Options", out IEnumerable<string>? xct));
             Assert.Equal("nosniff", xct!.First());
@@ -165,7 +169,8 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
     [Fact]
     public async Task CategoryAdminRequiresAuthentication()
     {
-        foreach(string path in new[] { "/admin/categories", "/admin/categories/create" }) {
+        foreach (string path in new[] { "/admin/categories", "/admin/categories/create" })
+        {
             HttpResponseMessage response = await _client.GetAsync(path);
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             Assert.StartsWith("https://localhost/account/login", response.Headers.Location!.ToString());

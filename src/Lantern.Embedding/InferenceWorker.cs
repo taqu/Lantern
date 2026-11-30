@@ -48,7 +48,8 @@ public sealed class InferenceWorker : BackgroundService
     {
         _logger.LogInformation("Inference worker starting. Model path: {ModelPath}", _modelPath);
 
-        if(!File.Exists(_modelPath)) {
+        if (!File.Exists(_modelPath))
+        {
             _logger.LogWarning("Embedding model not found at '{ModelPath}'. Embedding disabled.", _modelPath);
             _status.SetFailed($"Model file not found: {_modelPath}");
             await DrainQueueWithErrorAsync("Embedding model not available", stoppingToken);
@@ -56,30 +57,37 @@ public sealed class InferenceWorker : BackgroundService
         }
 
         LlamaPureClient? client = null;
-        try {
+        try
+        {
             _status.SetLoading();
             Stopwatch loadSw = Stopwatch.StartNew();
-            client = new LlamaPureClient(_modelPath, _options.ContextSize, _options.Threads, enableEmbeddings:true);
+            client = new LlamaPureClient(_modelPath, _options.ContextSize, _options.Threads, enableEmbeddings: true);
             loadSw.Stop();
             _status.SetReady();
             _logger.LogInformation(
                 "Embedding model loaded. Model: {Model}, Dimensions: {Dims}, LoadMs: {LoadMs}",
                 Path.GetFileName(_modelPath), ExpectedDimensions, loadSw.ElapsedMilliseconds);
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             _logger.LogError(ex, "Failed to load embedding model from '{ModelPath}'", _modelPath);
             _status.SetFailed($"Model load failed: {ex.Message}");
             await DrainQueueWithErrorAsync("Model initialization failed", stoppingToken);
             return;
         }
 
-        try {
-            await foreach(EmbeddingRequestItem request in _queue.Reader.ReadAllAsync(stoppingToken)) {
-                if(request.CancellationToken.IsCancellationRequested) {
+        try
+        {
+            await foreach (EmbeddingRequestItem request in _queue.Reader.ReadAllAsync(stoppingToken))
+            {
+                if (request.CancellationToken.IsCancellationRequested)
+                {
                     request.Result.TrySetCanceled(request.CancellationToken);
                     continue;
                 }
 
-                try {
+                try
+                {
                     long reqId = Interlocked.Increment(ref _requestCounter);
                     _logger.LogDebug("Inference request {ReqId} received, TextLen: {TextLen}", reqId, request.Text.Length);
 
@@ -94,17 +102,25 @@ public sealed class InferenceWorker : BackgroundService
 
                     _logger.LogDebug("Inference request {ReqId} validated: {Dims} dimensions", reqId, vector.Length);
                     request.Result.TrySetResult(vector);
-                } catch(OperationCanceledException) when(request.CancellationToken.IsCancellationRequested) {
+                }
+                catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
+                {
                     request.Result.TrySetCanceled(request.CancellationToken);
-                } catch(Exception ex) {
+                }
+                catch (Exception ex)
+                {
                     _logger.LogError(ex, "Inference failed for request");
                     request.Result.TrySetException(ex);
                     // Continue processing - don't terminate the worker on a single failure
                 }
             }
-        } catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
             _logger.LogInformation("Inference worker stopping");
-        } finally {
+        }
+        finally
+        {
             _status.SetStopping();
             client?.Dispose();
         }
@@ -112,26 +128,29 @@ public sealed class InferenceWorker : BackgroundService
 
     internal static float[] ValidateSingleEmbedding(IReadOnlyList<float[]> embeddings)
     {
-        if(embeddings.Count != 1)
+        if (embeddings.Count != 1)
             throw new InvalidOperationException($"Expected one embedding for one text, got {embeddings.Count}");
         return ValidateVector(embeddings[0]);
     }
 
     internal static float[] ValidateVector(float[]? vector)
     {
-        if(vector == null || vector.Length != ExpectedDimensions)
+        if (vector == null || vector.Length != ExpectedDimensions)
             throw new InvalidOperationException($"Expected {ExpectedDimensions} dimensions, got {vector?.Length ?? 0}");
-        if(Array.Exists(vector, value => !float.IsFinite(value)))
+        if (Array.Exists(vector, value => !float.IsFinite(value)))
             throw new InvalidOperationException("Embedding contains non-finite values");
         return vector;
     }
 
     private async Task DrainQueueWithErrorAsync(string message, CancellationToken stoppingToken)
     {
-        try {
-            await foreach(var request in _queue.Reader.ReadAllAsync(stoppingToken))
+        try
+        {
+            await foreach (var request in _queue.Reader.ReadAllAsync(stoppingToken))
                 request.Result.TrySetException(new InvalidOperationException(message));
-        } catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) {
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
         }
     }
 }

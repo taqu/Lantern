@@ -185,7 +185,7 @@ public sealed class AdministrationProvisioningTests : IAsyncLifetime
     {
         await Auth.ProvisionAsync("admin", "original-long-password");
         // Trigger lockout with 5 wrong attempts
-        for(int i = 0; i < 5; i++)
+        for (int i = 0; i < 5; i++)
             await Auth.ValidateAsync("admin", "wrong-attempt-password");
         // Account is now locked
         Assert.Null(await Auth.ValidateAsync("admin", "original-long-password"));

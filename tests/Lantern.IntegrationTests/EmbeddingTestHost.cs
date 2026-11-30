@@ -20,7 +20,8 @@ internal static class EmbeddingTestHost
         HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Logging.AddSimpleConsole();
         builder.Services.AddLanternEmbedding(new ConfigurationBuilder().Build());
-        builder.Services.Configure<EmbeddingOptions>(options => {
+        builder.Services.Configure<EmbeddingOptions>(options =>
+        {
             options.ModelPath = path;
             options.ListenAddress = Endpoint.Host;
             options.Port = Endpoint.Port;
@@ -32,7 +33,7 @@ internal static class EmbeddingTestHost
     {
         await host.StartAsync(cancellationToken);
         EmbeddingServiceStatus state = host.Services.GetRequiredService<EmbeddingServiceStatus>();
-        while(state.Status is ModelStatus.Loading or ModelStatus.NotLoaded)
+        while (state.Status is ModelStatus.Loading or ModelStatus.NotLoaded)
             await Task.Delay(100, cancellationToken);
         Assert.True(state.IsReady, state.Message);
         await state.Listening.WaitAsync(cancellationToken);

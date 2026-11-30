@@ -12,7 +12,7 @@ internal static class MeilisearchTestSettings
     public static string Require(string variable, string prerequisite)
     {
         string? value = Environment.GetEnvironmentVariable(variable);
-        if(string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value))
             throw new InvalidOperationException($"Set {variable} for {prerequisite} before running this suite.");
         return value;
     }
@@ -26,9 +26,12 @@ internal static class MeilisearchTestSettings
 
     public static async Task DeleteTestIndexAsync(this MeilisearchClient client, string uid)
     {
-        try {
+        try
+        {
             await client.GetIndexAsync(uid);
-        } catch(MeilisearchApiError ex) when(ex.Code == "index_not_found") {
+        }
+        catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
+        {
             return;
         }
         await client.WaitForSuccessAsync(await client.DeleteIndexAsync(uid));

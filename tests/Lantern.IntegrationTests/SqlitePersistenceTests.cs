@@ -37,7 +37,8 @@ public sealed class SqlitePersistenceTests : IAsyncLifetime
         Assert.Equal("Lantern", (await service.GetAsync()).DisplayName);
         await service.SaveAsync(new ApplicationSetting { DisplayName = "First" });
         await service.SaveAsync(new ApplicationSetting { DisplayName = "社内 Lantern" });
-        await using(LanternDbContext db = await Factory.CreateDbContextAsync()) {
+        await using (LanternDbContext db = await Factory.CreateDbContextAsync())
+        {
             string[] applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
             Assert.Contains("20261127000000_AddPendingMeilisearchTask", applied);
             Assert.Equal(db.Database.GetMigrations(), applied);
@@ -53,8 +54,9 @@ public sealed class SqlitePersistenceTests : IAsyncLifetime
     public async Task CrawlersPersistAndDatabaseConstraintsRejectInvalidData()
     {
         CrawlerDefinition crawler = new CrawlerDefinition { Name = "Network documents", CrawlerType = "file" };
-        await using(LanternDbContext db = await Factory.CreateDbContextAsync()) { db.CrawlerDefinitions.Add(crawler); await db.SaveChangesAsync(); }
-        await using(LanternDbContext db = await Factory.CreateDbContextAsync()) {
+        await using (LanternDbContext db = await Factory.CreateDbContextAsync()) { db.CrawlerDefinitions.Add(crawler); await db.SaveChangesAsync(); }
+        await using (LanternDbContext db = await Factory.CreateDbContextAsync())
+        {
             Assert.Equal(crawler.Id, (await db.CrawlerDefinitions.SingleAsync()).Id);
             await Assert.ThrowsAsync<SqliteException>(() => db.Database.ExecuteSqlRawAsync(
                 "UPDATE CrawlerDefinitions SET CrawlerType = 'invalid'"));
@@ -77,7 +79,7 @@ public sealed class SqlitePersistenceTests : IAsyncLifetime
         Assert.True(await auth.IsSessionValidAsync(principal));
         await auth.RevokeAsync();
         Assert.False(await auth.IsSessionValidAsync(principal));
-        for(int i = 0; i < 5; i++) Assert.Null(await auth.ValidateAsync("admin", "wrong-password"));
+        for (int i = 0; i < 5; i++) Assert.Null(await auth.ValidateAsync("admin", "wrong-password"));
         Assert.Null(await new AdministratorAuthentication(Factory).ValidateAsync("admin", "a-long-initial-password"));
         await using LanternDbContext db = await Factory.CreateDbContextAsync();
         AdministratorAccount account = await db.AdministratorAccounts.SingleAsync();

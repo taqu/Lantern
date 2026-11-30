@@ -138,13 +138,14 @@ public sealed class ExtractionTests
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("doc-id", "Test Document", "file:///test.txt", ".txt", "test-source", "file", extracted.Blocks);
 
         Assert.NotEmpty(chunks);
-        Assert.All(chunks, c => {
+        Assert.All(chunks, c =>
+        {
             Assert.NotEmpty(c.Id);
             Assert.NotEmpty(c.Content);
             Assert.Equal("doc-id", c.DocumentId);
         });
         // Chunk indices should be sequential
-        for(int i = 0; i < chunks.Count; i++)
+        for (int i = 0; i < chunks.Count; i++)
             Assert.Equal(i, chunks[i].ChunkIndex);
     }
 
@@ -161,12 +162,13 @@ public sealed class ExtractionTests
         IReadOnlyList<SearchChunk> chunks = chunker.Chunk("test-doc-id", "Test Document", "file:///test.docx", ".docx", "test-source", "file", extracted.Blocks);
 
         Assert.NotEmpty(chunks);
-        Assert.All(chunks, c => {
+        Assert.All(chunks, c =>
+        {
             Assert.NotEmpty(c.Id);
             Assert.NotEmpty(c.Content);
             Assert.Equal("test-doc-id", c.DocumentId);
         });
-        for(int i = 0; i < chunks.Count; i++)
+        for (int i = 0; i < chunks.Count; i++)
             Assert.Equal(i, chunks[i].ChunkIndex);
     }
 

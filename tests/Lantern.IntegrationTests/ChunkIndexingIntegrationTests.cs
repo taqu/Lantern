@@ -31,7 +31,7 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if(_client != null)
+        if (_client != null)
             await _client.DeleteTestIndexAsync(_chunkIndex);
     }
 

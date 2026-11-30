@@ -33,13 +33,17 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
 
     public async Task EnsureClientsAsync(CancellationToken cancellationToken)
     {
-        lock(_gate) {
-            foreach(MeilisearchCredentialRole role in Enum.GetValues<MeilisearchCredentialRole>()) {
-                if(_clients.TryGetValue(role, out MeilisearchClient? existing)) {
+        lock (_gate)
+        {
+            foreach (MeilisearchCredentialRole role in Enum.GetValues<MeilisearchCredentialRole>())
+            {
+                if (_clients.TryGetValue(role, out MeilisearchClient? existing))
+                {
                     continue;
                 }
 
-                HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler()))) {
+                HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler())))
+                {
                     BaseAddress = new Uri(_options.Url),
                 };
                 MeilisearchCredential credential = _credentialManager.GetCredential(role);
@@ -57,11 +61,13 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
 
     private MeilisearchClient Get(MeilisearchCredentialRole role)
     {
-        lock(_gate) {
-            if(_clients.TryGetValue(role, out MeilisearchClient? existing))
+        lock (_gate)
+        {
+            if (_clients.TryGetValue(role, out MeilisearchClient? existing))
                 return existing;
 
-            HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler()))) {
+            HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler())))
+            {
                 BaseAddress = new Uri(_options.Url),
             };
             MeilisearchClient client = new MeilisearchClient(http, "");

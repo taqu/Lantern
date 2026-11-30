@@ -30,20 +30,21 @@ public sealed class DocExtractor : IDocumentExtractor
 
     private static ExtractedDocument Extract(DocumentInput input, CancellationToken cancellationToken)
     {
-        if(input.FilePath == null && input.Stream == null)
+        if (input.FilePath == null && input.Stream == null)
             throw new ArgumentException("DocExtractor requires FilePath or Stream");
 
-        try {
+        try
+        {
             using RootStorage storage = input.FilePath != null
                 ? RootStorage.OpenRead(input.FilePath)
                 : RootStorage.Open(input.Stream!, StorageModeFlags.LeaveOpen);
 
             byte[]? wordDoc = TryReadStream(storage, "WordDocument");
-            if(wordDoc == null || wordDoc.Length < 68)
+            if (wordDoc == null || wordDoc.Length < 68)
                 return EmptyDocument(input);
 
             FibHeader fib = ReadFib(wordDoc);
-            if(fib.FEncrypted)
+            if (fib.FEncrypted)
                 throw new InvalidOperationException("DOC_ENCRYPTED: Document is encrypted or password-protected");
 
             string tableStreamName = fib.FWhichTblStm ? "1Table" : "0Table";
@@ -51,9 +52,12 @@ public sealed class DocExtractor : IDocumentExtractor
                 ?? TryReadStream(storage, fib.FWhichTblStm ? "0Table" : "1Table");
 
             List<ExtractedBlock> blocks;
-            if(fib.FComplex && tableStream != null) {
+            if (fib.FComplex && tableStream != null)
+            {
                 blocks = ExtractWithPieceTable(wordDoc, tableStream, fib, cancellationToken);
-            } else {
+            }
+            else
+            {
                 // Non-complex: text is stored contiguously in WordDocument from fibBase.fcMin.
                 // For Word 97+ the FIB forces fComplex, so this branch mostly serves
                 // damaged files that lack a readable Table stream.
@@ -61,16 +65,23 @@ public sealed class DocExtractor : IDocumentExtractor
             }
 
             string title = ResolveTitle(input);
-            return new ExtractedDocument {
+            return new ExtractedDocument
+            {
                 Title = title,
                 Blocks = blocks,
                 Metadata = new ExtractedDocumentMetadata(Title: title, Format: DocFormat.Doc)
             };
-        } catch(InvalidOperationException) {
+        }
+        catch (InvalidOperationException)
+        {
             throw;
-        } catch(OperationCanceledException) {
+        }
+        catch (OperationCanceledException)
+        {
             throw;
-        } catch(Exception ex) {
+        }
+        catch (Exception ex)
+        {
             throw new InvalidOperationException("Failed to parse .doc file: " + ex.Message, ex);
         }
     }
@@ -99,7 +110,7 @@ public sealed class DocExtractor : IDocumentExtractor
     {
         // fibBase: 32 bytes
         ushort wIdent = BinaryPrimitives.ReadUInt16LittleEndian(wd.AsSpan(0, 2));
-        if(wIdent != 0xA5EC && wIdent != 0xA5DC && wIdent != 0xA699 && wIdent != 0xA697)
+        if (wIdent != 0xA5EC && wIdent != 0xA5DC && wIdent != 0xA699 && wIdent != 0xA697)
             throw new InvalidOperationException("Not a valid Word binary document (bad wIdent)");
 
         ushort nFib = BinaryPrimitives.ReadUInt16LittleEndian(wd.AsSpan(2, 2));
@@ -120,13 +131,13 @@ public sealed class DocExtractor : IDocumentExtractor
         ushort csw = BinaryPrimitives.ReadUInt16LittleEndian(wd.AsSpan(off, 2));
         off += 2 + csw * 2;
 
-        if(off + 2 > wd.Length)
+        if (off + 2 > wd.Length)
             throw new InvalidOperationException("Truncated FIB (cslw)");
         ushort cslw = BinaryPrimitives.ReadUInt16LittleEndian(wd.AsSpan(off, 2));
         int fibRgLw97Off = off + 2;
         off = fibRgLw97Off + cslw * 4;
 
-        if(fibRgLw97Off + 28 > wd.Length)
+        if (fibRgLw97Off + 28 > wd.Length)
             throw new InvalidOperationException("Truncated fibRgLw97");
 
         // fibRgLw97 layout (first few longs after cbMac/reserved):
@@ -148,7 +159,7 @@ public sealed class DocExtractor : IDocumentExtractor
         int ccpTxbx = BinaryPrimitives.ReadInt32LittleEndian(wd.AsSpan(fibRgLw97Off + 36, 4));
         int ccpHdrTxbx = BinaryPrimitives.ReadInt32LittleEndian(wd.AsSpan(fibRgLw97Off + 40, 4));
 
-        if(off + 2 > wd.Length)
+        if (off + 2 > wd.Length)
             throw new InvalidOperationException("Truncated FIB (cbRgFcLcb)");
         ushort cbRgFcLcb = BinaryPrimitives.ReadUInt16LittleEndian(wd.AsSpan(off, 2));
         int blobOff = off + 2;
@@ -157,13 +168,14 @@ public sealed class DocExtractor : IDocumentExtractor
         // 4-byte FC + 4-byte LCB).
         const int clxIndex = 33;
         int clxEntryOff = blobOff + clxIndex * 8;
-        if(clxIndex >= cbRgFcLcb || clxEntryOff + 8 > wd.Length)
+        if (clxIndex >= cbRgFcLcb || clxEntryOff + 8 > wd.Length)
             throw new InvalidOperationException("FIB blob too small for fcClx");
 
         uint fcClx = BinaryPrimitives.ReadUInt32LittleEndian(wd.AsSpan(clxEntryOff, 4));
         int lcbClx = BinaryPrimitives.ReadInt32LittleEndian(wd.AsSpan(clxEntryOff + 4, 4));
 
-        return new FibHeader {
+        return new FibHeader
+        {
             NFib = nFib,
             FComplex = fComplex,
             FEncrypted = fEncrypted,
@@ -198,26 +210,32 @@ public sealed class DocExtractor : IDocumentExtractor
 
     private static List<Piece> ReadPieceTable(byte[] table, FibHeader fib)
     {
-        if(fib.FcClx + fib.LcbClx > table.Length)
+        if (fib.FcClx + fib.LcbClx > table.Length)
             throw new InvalidOperationException("Clx range exceeds table stream");
 
         // Walk CLX: optional Prc blocks (starting byte 0x01), then one Pcdt (0x02).
         int p = (int)fib.FcClx;
         int end = p + fib.LcbClx;
-        while(p < end) {
+        while (p < end)
+        {
             byte clxt = table[p];
-            if(clxt == 0x01) {
+            if (clxt == 0x01)
+            {
                 // Prc: 0x01 + 2-byte len + <len> bytes
-                if(p + 3 > end) break;
+                if (p + 3 > end) break;
                 short cbGrpprl = BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(p + 1, 2));
                 p += 3 + Math.Max(0, (int)cbGrpprl);
-            } else if(clxt == 0x02) {
+            }
+            else if (clxt == 0x02)
+            {
                 // Pcdt: 0x02 + 4-byte lcb + PlcPcd
-                if(p + 5 > end) break;
+                if (p + 5 > end) break;
                 int lcb = BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(p + 1, 4));
                 int plcStart = p + 5;
                 return ReadPlcPcd(table, plcStart, lcb);
-            } else {
+            }
+            else
+            {
                 // Unknown marker — bail.
                 break;
             }
@@ -229,17 +247,18 @@ public sealed class DocExtractor : IDocumentExtractor
     {
         // PlcPcd layout: (n+1) CP entries of 4 bytes each + n Pcd entries of 8 bytes each.
         //   8n + 4(n+1) = length   →   n = (length - 4) / 12
-        if(length < 4 || offset + length > table.Length)
+        if (length < 4 || offset + length > table.Length)
             throw new InvalidOperationException("Invalid PlcPcd length");
         int n = (length - 4) / 12;
-        if(n <= 0)
+        if (n <= 0)
             return new List<Piece>();
 
         int cpArrayOff = offset;
         int pcdArrayOff = offset + 4 * (n + 1);
 
         List<Piece> pieces = new List<Piece>(n);
-        for(int i = 0; i < n; i++) {
+        for (int i = 0; i < n; i++)
+        {
             int cpStart = BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(cpArrayOff + i * 4, 4));
             int cpEnd = BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(cpArrayOff + (i + 1) * 4, 4));
 
@@ -248,9 +267,10 @@ public sealed class DocExtractor : IDocumentExtractor
             uint rawFc = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(pcdOff + 2, 4));
             bool compressed = (rawFc & 0x40000000) != 0;
             uint fc = rawFc & 0x3FFFFFFF;
-            if(compressed) fc /= 2;
+            if (compressed) fc /= 2;
 
-            pieces.Add(new Piece {
+            pieces.Add(new Piece
+            {
                 CpStart = cpStart,
                 CpEnd = cpEnd,
                 Fc = fc,
@@ -266,33 +286,38 @@ public sealed class DocExtractor : IDocumentExtractor
     private static List<ExtractedBlock> ExtractWithPieceTable(byte[] wd, byte[] table, FibHeader fib, CancellationToken ct)
     {
         List<Piece> pieces = ReadPieceTable(table, fib);
-        if(pieces.Count == 0) return new List<ExtractedBlock>();
+        if (pieces.Count == 0) return new List<ExtractedBlock>();
 
         StringBuilder full = new StringBuilder();
         int totalChars = 0;
-        foreach(Piece piece in pieces) {
+        foreach (Piece piece in pieces)
+        {
             ct.ThrowIfCancellationRequested();
-            if(piece.CpEnd <= piece.CpStart) continue;
+            if (piece.CpEnd <= piece.CpStart) continue;
 
             int count = piece.CpEnd - piece.CpStart;
-            if(piece.Compressed) {
-                if(piece.Fc + count > wd.Length) break;
-                for(int k = 0; k < count && totalChars < MaxExtractedChars; k++) {
+            if (piece.Compressed)
+            {
+                if (piece.Fc + count > wd.Length) break;
+                for (int k = 0; k < count && totalChars < MaxExtractedChars; k++)
+                {
                     byte b = wd[piece.Fc + k];
                     full.Append(DecodeCompressed(b));
                     totalChars++;
                 }
-            } else {
+            }
+            else
+            {
                 int byteCount = count * 2;
-                if(piece.Fc + byteCount > wd.Length) break;
+                if (piece.Fc + byteCount > wd.Length) break;
                 int readLen = Math.Min(byteCount, (MaxExtractedChars - totalChars) * 2);
-                if(readLen <= 0) break;
+                if (readLen <= 0) break;
                 string chunk = Encoding.Unicode.GetString(wd, (int)piece.Fc, readLen);
                 full.Append(chunk);
                 totalChars += chunk.Length;
             }
 
-            if(totalChars >= MaxExtractedChars) break;
+            if (totalChars >= MaxExtractedChars) break;
         }
 
         // Partition the character stream into: main doc | footnotes | headers | annotations | endnotes | textboxes | hdr-textboxes
@@ -317,7 +342,7 @@ public sealed class DocExtractor : IDocumentExtractor
         // [fcMin, fcMin + ccpText*2). This matches very old non-complex docs.
         int fc = (int)fib.FcMin;
         int count = Math.Max(0, Math.Min(fib.CcpText, (wd.Length - fc) / 2));
-        if(fc >= wd.Length || count <= 0)
+        if (fc >= wd.Length || count <= 0)
             return new List<ExtractedBlock>();
         string text = Encoding.Unicode.GetString(wd, fc, count * 2);
         List<ExtractedBlock> blocks = new List<ExtractedBlock>();
@@ -328,14 +353,15 @@ public sealed class DocExtractor : IDocumentExtractor
 
     private static void AppendSection(List<ExtractedBlock> blocks, string text, ref int cursor, int ccp, string? sectionTitle, BlockType type)
     {
-        if(ccp <= 0 || cursor >= text.Length) return;
+        if (ccp <= 0 || cursor >= text.Length) return;
         int end = Math.Min(cursor + ccp, text.Length);
         string segment = text.Substring(cursor, end - cursor);
         cursor = end;
 
-        foreach(string paragraph in SplitParagraphs(segment)) {
+        foreach (string paragraph in SplitParagraphs(segment))
+        {
             string normalized = TextNormalizer.NormalizeAll(paragraph);
-            if(string.IsNullOrWhiteSpace(normalized)) continue;
+            if (string.IsNullOrWhiteSpace(normalized)) continue;
             blocks.Add(new ExtractedBlock(
                 Type: type,
                 Text: normalized,
@@ -359,30 +385,34 @@ public sealed class DocExtractor : IDocumentExtractor
     {
         StringBuilder current = new StringBuilder();
         bool inFieldCode = false;
-        for(int i = 0; i < segment.Length; i++) {
+        for (int i = 0; i < segment.Length; i++)
+        {
             char c = segment[i];
-            if(c == '\u0013') { inFieldCode = true; continue; }
-            if(c == '\u0014') { inFieldCode = false; continue; }
-            if(c == '\u0015') { inFieldCode = false; continue; }
-            if(inFieldCode) continue;
+            if (c == '\u0013') { inFieldCode = true; continue; }
+            if (c == '\u0014') { inFieldCode = false; continue; }
+            if (c == '\u0015') { inFieldCode = false; continue; }
+            if (inFieldCode) continue;
 
-            if(c == '\r' || c == '\f') {
+            if (c == '\r' || c == '\f')
+            {
                 yield return current.ToString();
                 current.Clear();
                 continue;
             }
-            if(c == '\u0007' || c == '\u000B') {
+            if (c == '\u0007' || c == '\u000B')
+            {
                 current.Append(' ');
                 continue;
             }
-            if(c == '\u0008' || c == '\u0001' || c == '\u0002') {
+            if (c == '\u0008' || c == '\u0001' || c == '\u0002')
+            {
                 // Picture/footnote markers — ignore the single-char placeholder.
                 continue;
             }
-            if(c == '\u0000') continue;
+            if (c == '\u0000') continue;
             current.Append(c);
         }
-        if(current.Length > 0) yield return current.ToString();
+        if (current.Length > 0) yield return current.ToString();
     }
 
     /// <summary>
@@ -390,7 +420,8 @@ public sealed class DocExtractor : IDocumentExtractor
     /// handful of CP1252 high codepoints; everything else is its own ASCII
     /// value. See [MS-DOC] §2.4.1 "Retrieving Text".
     /// </summary>
-    private static char DecodeCompressed(byte b) => b switch {
+    private static char DecodeCompressed(byte b) => b switch
+    {
         0x82 => '\u201A',
         0x83 => '\u0192',
         0x84 => '\u201E',
@@ -422,12 +453,15 @@ public sealed class DocExtractor : IDocumentExtractor
 
     private static byte[]? TryReadStream(RootStorage storage, string name)
     {
-        try {
+        try
+        {
             using CfbStream stream = storage.OpenStream(name);
             using MemoryStream ms = new MemoryStream();
             stream.CopyTo(ms);
             return ms.ToArray();
-        } catch {
+        }
+        catch
+        {
             return null;
         }
     }
@@ -440,7 +474,8 @@ public sealed class DocExtractor : IDocumentExtractor
     }
 
     private static ExtractedDocument EmptyDocument(DocumentInput input) =>
-        new() {
+        new()
+        {
             Title = ResolveTitle(input),
             Blocks = [],
             Metadata = new ExtractedDocumentMetadata(Format: DocFormat.Doc)

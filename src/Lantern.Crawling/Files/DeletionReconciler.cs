@@ -19,15 +19,19 @@ public sealed class DeletionReconciler(
         int deleted = 0;
         List<string> errors = new List<string>();
 
-        foreach(FileState candidate in candidates) {
+        foreach (FileState candidate in candidates)
+        {
             cancellationToken.ThrowIfCancellationRequested();
-            try {
+            try
+            {
                 await chunkIndexing.DeleteChunksByDocumentAsync(candidate.DocumentId, cancellationToken);
                 await documentIndexing.DeleteAsync(candidate.DocumentId, cancellationToken);
                 await stateRepository.DeleteAsync(candidate.Id, cancellationToken);
                 deleted++;
                 logger.LogInformation("Reconciled deleted document {DocumentId} ({Path})", candidate.DocumentId, candidate.CanonicalPath);
-            } catch(Exception ex) {
+            }
+            catch (Exception ex)
+            {
                 string msg = $"Failed to delete {candidate.CanonicalPath}: {ex.Message}";
                 errors.Add(msg);
                 logger.LogError(ex, "Reconciliation failed for {DocumentId} ({Path})", candidate.DocumentId, candidate.CanonicalPath);

@@ -8,7 +8,8 @@ public sealed class SearchDocumentTests
     [Fact]
     public void SearchDocument_Properties_AreSetCorrectly()
     {
-        SearchDocument doc = new SearchDocument {
+        SearchDocument doc = new SearchDocument
+        {
             Id = "doc-1",
             Title = "Test Title",
             Content = "Test content for unit testing.",
@@ -25,7 +26,8 @@ public sealed class SearchDocumentTests
     [Fact]
     public void SearchDocument_SourcePath_IsOptional()
     {
-        SearchDocument doc = new SearchDocument {
+        SearchDocument doc = new SearchDocument
+        {
             Id = "doc-2",
             Title = "No Path",
             Content = "Content without a source path."
@@ -43,7 +45,8 @@ public sealed class SearchDocumentTests
             new() { Id = "2", Title = "Hit Two", Content = "Second result." }
         };
 
-        SearchResult result = new SearchResult {
+        SearchResult result = new SearchResult
+        {
             IndexUid = "test-index",
             Hits = hits,
             TotalHits = 2,
@@ -60,7 +63,8 @@ public sealed class SearchDocumentTests
     [Fact]
     public void SearchResult_EmptyHits_IsValid()
     {
-        SearchResult result = new SearchResult {
+        SearchResult result = new SearchResult
+        {
             IndexUid = "empty-index",
             Hits = Array.Empty<SearchDocument>(),
             TotalHits = 0,

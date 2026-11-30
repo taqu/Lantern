@@ -92,15 +92,19 @@ public sealed class SearchEngineHealthTests
         {
             Requests++;
             Assert.Equal(HttpMethod.Get, request.Method);
-            if(Offline) throw new HttpRequestException("sensitive internal connection detail");
+            if (Offline) throw new HttpRequestException("sensitive internal connection detail");
             bool health = request.RequestUri!.AbsolutePath == "/health";
-            if(health) {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            if (health)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
                     Content = new StringContent("""{"status":"available"}""", System.Text.Encoding.UTF8, "application/json")
                 });
             }
-            if(StatsDenied) {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) {
+            if (StatsDenied)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
                     Content = new StringContent("""{"message":"Forbidden","code":"invalid_api_key","type":"auth","link":""}""", System.Text.Encoding.UTF8, "application/json")
                 });
             }
@@ -108,7 +112,8 @@ public sealed class SearchEngineHealthTests
             string statsBody = MissingIndex
                 ? """{"message":"Index missing","code":"index_not_found","type":"invalid_request","link":"https://docs.meilisearch.com/errors#index_not_found"}"""
                 : """{"numberOfDocuments":0,"isIndexing":false,"fieldDistribution":{}}""";
-            return Task.FromResult(new HttpResponseMessage(statsStatus) {
+            return Task.FromResult(new HttpResponseMessage(statsStatus)
+            {
                 Content = new StringContent(statsBody, System.Text.Encoding.UTF8, "application/json")
             });
         }
