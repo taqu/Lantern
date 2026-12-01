@@ -15,6 +15,12 @@ string? subcommand = args.Length > 0 && !args[0].StartsWith("--", StringComparis
 
 // Args forwarded to WebApplicationBuilder (strip the subcommand token).
 string[] webArgs = subcommand != null ? args.Skip(1).ToArray() : args;
+bool portable = webArgs.Contains("--portable");
+if (portable)
+    webArgs = webArgs.Where(a => a != "--portable").ToArray();
+string? portableConfig = portable
+    ? Path.GetFullPath("../config/appsettings.json", AppContext.BaseDirectory)
+    : null;
 
 // ── Legacy one-shot reset modes (backward-compatible) ────────────────────────
 // LANTERN_DEV_RESET_ADMIN=1 : resets admin password in Development and exits.
@@ -40,24 +46,22 @@ if (args.Contains("--help") || args.Contains("-h"))
 string? setupDataRoot = null;
 if (subcommand == "setup")
 {
-    setupDataRoot = await LanternSetup.RunPhase1Async(webArgs);
+    setupDataRoot = await LanternSetup.RunPhase1Async(webArgs, portableConfig);
     // Fall through — web host is needed for Phase 2 (DB migrations, admin).
     // Don't forward setup-specific flags (--data-dir, --show-master-key) to the web builder.
-    webArgs = webArgs.Where(a => a != "--show-master-key" && a != "--data-dir" && !a.StartsWith("--data-dir=")).ToArray();
     // Strip the value after --data-dir
     List<string> filtered = new List<string>();
     for (int i = 0; i < webArgs.Length; i++)
     {
         if (webArgs[i] == "--data-dir") { i++; continue; }
-        filtered.Add(webArgs[i]);
+        if (webArgs[i] != "--show-master-key" && !webArgs[i].StartsWith("--data-dir=", StringComparison.Ordinal))
+            filtered.Add(webArgs[i]);
     }
     webArgs = [.. filtered];
 }
 
 // ── Build the web application host ───────────────────────────────────────────
-WebApplicationBuilder builder = WebApplication.CreateBuilder(isDevReset || isAdminReset || subcommand != null
-    ? webArgs
-    : args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(webArgs);
 
 if (isDevReset || isAdminReset || subcommand is "setup" or "admin" or "meilisearch")
     builder.Logging.ClearProviders();
@@ -74,7 +78,11 @@ bool isCommandMode = isDevReset || isAdminReset || subcommand != null;
 
 // Keep integration test hosts isolated from installation settings.
 bool isTesting = builder.Environment.IsEnvironment("Testing");
-if (builder.Environment.IsDevelopment())
+if (portableConfig != null)
+{
+    builder.Configuration.AddJsonFile(portableConfig, optional: false, reloadOnChange: false);
+}
+else if (builder.Environment.IsDevelopment())
 {
     // Machine-local development overrides (absolute paths written by setup-dev scripts).
     // This file is gitignored (matches appsettings.*.Local.json).
@@ -88,7 +96,7 @@ else if (!isTesting)
         builder.Configuration.AddJsonFile(PlatformDirectories.ProductionConfigFile, optional: true, reloadOnChange: false);
 }
 
-if (!isTesting)
+if (!isTesting && portableConfig == null)
 {
     string localConfig = Path.Combine(builder.Environment.ContentRootPath, "config", "appsettings.json");
     // Packaged installations keep config/ alongside app/.
@@ -105,9 +113,6 @@ if (!isTesting)
 bool requireHttps = builder.Configuration.GetValue<bool>("Security:RequireHttps");
 var forwarding = isCommandMode ? null : TransportSecurity.Configure(builder, requireHttps);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-builder.Services.AddLanternInfrastructure(builder.Configuration);
-builder.Services.AddLanternCrawling(builder.Configuration);
-builder.AddLanternAdministration(requireHttps);
 
 // MeilisearchProcessOptions is bound unconditionally so IMasterKeyAccessor
 // can locate the master key file whether or not Lantern owns the process.
@@ -126,7 +131,14 @@ if (!isCommandMode)
         builder.Services.AddSingleton<MeilisearchProcessManager>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<MeilisearchProcessManager>());
     }
+}
 
+builder.Services.AddLanternInfrastructure(builder.Configuration);
+builder.Services.AddLanternCrawling(builder.Configuration);
+builder.AddLanternAdministration(requireHttps);
+
+if (!isCommandMode)
+{
     // Must be registered AFTER the process manager so the managed server is
     // live before EnsureCredentialsAsync is called.
     builder.Services.AddHostedService<Lantern.Infrastructure.Search.MeilisearchCredentialBootstrapper>();
@@ -218,10 +230,12 @@ if (subcommand == "setup")
     await LanternSetup.RunPhase2Async(app, webArgs);
     Console.WriteLine();
     Console.WriteLine("Setup complete.");
-    Console.WriteLine($"  Config : {PlatformDirectories.ProductionConfigFile}");
+    Console.WriteLine($"  Config : {portableConfig ?? PlatformDirectories.ProductionConfigFile}");
     Console.WriteLine($"  Data   : {setupDataRoot ?? PlatformDirectories.DefaultDataRoot}");
     Console.WriteLine();
-    Console.WriteLine("Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
+    Console.WriteLine(portable
+        ? "Start Lantern with: Lantern.Web --portable"
+        : "Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
     return 0;
 }
 
@@ -298,8 +312,27 @@ app.MapAdministrationEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
-app.Run();
-return 0;
+await using (app)
+{
+    try
+    {
+        await app.StartAsync();
+    }
+    catch (MeilisearchStartupException ex)
+    {
+        await Console.Error.WriteLineAsync($"Lantern startup failed. {ex.Message}");
+        await app.StopAsync();
+        return 1;
+    }
+    catch (OperationCanceledException) when (app.Lifetime.ApplicationStopping.IsCancellationRequested)
+    {
+        await app.StopAsync();
+        return 0;
+    }
+
+    await app.WaitForShutdownAsync();
+    return 0;
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -314,6 +347,9 @@ static void PrintHelp()
           Lantern.Web status                       Report health of Lantern and dependencies
           Lantern.Web admin reset-password         Reset the administrator password
           Lantern.Web --help                       Show this help
+
+        Package option:
+          --portable                               Use the package-local config/appsettings.json
 
         Setup options:
           --data-dir <path>                        Override the persistent data directory

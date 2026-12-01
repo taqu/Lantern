@@ -1,3 +1,4 @@
+using System.Text;
 using Lantern.Infrastructure.Search;
 using Microsoft.Extensions.Options;
 
@@ -18,7 +19,13 @@ public sealed class MeilisearchMasterKeyAccessor(
     {
         if (string.IsNullOrEmpty(_options.MasterKeyFile)) return null;
         string path = Path.GetFullPath(_options.MasterKeyFile, AppContext.BaseDirectory);
-        try { return (await File.ReadAllTextAsync(path, cancellationToken)).Trim(); }
+        try
+        {
+            string key = (await File.ReadAllTextAsync(path, cancellationToken)).Trim();
+            if (key.Contains('\uFFFD'))
+                throw new DecoderFallbackException("The master key file contains invalid text.");
+            return key;
+        }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
     }

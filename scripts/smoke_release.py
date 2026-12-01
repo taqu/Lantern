@@ -1,9 +1,9 @@
 """Exercise an extracted Lantern release with isolated data and bundled Meilisearch."""
 
 import argparse
-from ctypes import CDLL
+import ctypes
+from ctypes import CDLL, wintypes
 from contextlib import contextmanager
-from copy import deepcopy
 from http.cookiejar import CookieJar
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import socket
 import ssl
@@ -69,30 +70,154 @@ def eventually(check, process, timeout=60):
     raise TimeoutError("Release smoke check timed out")
 
 
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def scenario(name, expectation):
+    print(f"[SMOKE] {name} | expected {expectation}", flush=True)
+
+
+class WindowsJob:
+    """Track descendants even if Lantern exits before cleanup begins."""
+
+    def __init__(self, process):
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        signatures = {
+            "CreateJobObjectW": ([wintypes.LPVOID, wintypes.LPCWSTR], wintypes.HANDLE),
+            "AssignProcessToJobObject": ([wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
+            "QueryInformationJobObject": (
+                [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID],
+                wintypes.BOOL),
+            "TerminateJobObject": ([wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
+            "CloseHandle": ([wintypes.HANDLE], wintypes.BOOL),
+        }
+        for name, (arguments, result) in signatures.items():
+            function = getattr(kernel, name)
+            function.argtypes, function.restype = arguments, result
+        self.kernel = kernel
+        self.handle = kernel.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not kernel.AssignProcessToJobObject(self.handle, int(process._handle)):
+            error = ctypes.WinError(ctypes.get_last_error())
+            self.close()
+            raise error
+
+    def active(self):
+        class Accounting(ctypes.Structure):
+            _fields_ = [("times", ctypes.c_int64 * 4), ("page_faults", wintypes.DWORD),
+                        ("total_processes", wintypes.DWORD), ("active_processes", wintypes.DWORD),
+                        ("terminated_processes", wintypes.DWORD)]
+
+        accounting = Accounting()
+        if not self.kernel.QueryInformationJobObject(
+                self.handle, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return accounting.active_processes
+
+    def kill(self):
+        if not self.kernel.TerminateJobObject(self.handle, 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def close(self):
+        self.kernel.CloseHandle(self.handle)
+
+
+def group_active(pid):
+    try:
+        os.killpg(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def stop(process):
+    if process.poll() is None:
+        if os.name == "nt":
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            process.terminate()
+    return process.wait(timeout=10)
+
+
 @contextmanager
-def launch(executable, env, log, *arguments):
+def launch(executable, env, log, name, expectation, *arguments):
+    scenario(name, expectation)
+    start = time.monotonic()
+    # Redirect to disk so child output is drained independently of test progress.
     with log.open("wb") as output:
         process = subprocess.Popen([executable, *arguments], cwd=executable.parent,
-                                   env=env, stdout=output, stderr=subprocess.STDOUT,
+                                   env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=os.name != "nt",
                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+    print(f"[SMOKE] {name} | application PID {process.pid}", flush=True)
+    job = None
+    passed = False
     try:
-        yield process
-    finally:
-        if process.poll() is None:
+        if os.name == "nt":
             try:
-                if os.name == "nt":
-                    process.send_signal(signal.CTRL_BREAK_EVENT)
-                else:
-                    process.terminate()
-                process.wait(timeout=10)
+                job = WindowsJob(process)
+            except OSError:
+                if process.poll() is None:
+                    raise
+        yield process
+        passed = True
+    finally:
+        forced = False
+        leaked = False
+        try:
+            try:
+                was_running = process.poll() is None
+                exit_code = stop(process)
+                if passed and was_running:
+                    require(exit_code == 0, f"{name} shutdown returned {exit_code}")
             except (OSError, subprocess.TimeoutExpired):
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                                   check=False, capture_output=True)
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=10)
+                forced = True
+        finally:
+            try:
+                active = job.active if job else (
+                    (lambda: group_active(process.pid)) if os.name != "nt" else
+                    (lambda: process.poll() is None))
+                leaked = bool(active())
+                if leaked:
+                    if job:
+                        job.kill()
+                    elif os.name == "nt":
+                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                                       check=True, capture_output=True, timeout=10)
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=10)
+                    deadline = time.monotonic() + 5
+                    while active() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                require(not active(), f"{name} left a running process tree")
+            finally:
+                if job:
+                    job.close()
+                print(f"[SMOKE] {name} | PID {process.pid} | exit {process.poll()} | "
+                      f"{time.monotonic() - start:.2f}s | outcome {'verified' if passed else 'failed'} | cleanup "
+                      f"{'forced' if forced or leaked else 'clean'} | log {log.name}", flush=True)
+        if passed:
+            require(not forced and not leaked, f"{name} required forced process cleanup")
+
+
+def diagnostic(log):
+    return log.read_text(encoding="utf-8", errors="replace")
+
+
+def expected_failure(process, log, reason, timeout, expected_code=1):
+    try:
+        exit_code = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Lantern PID {process.pid} did not exit within {timeout}s after a fatal startup failure") from exc
+    require(exit_code != 0 and (expected_code is None or exit_code == expected_code),
+            f"Lantern PID {process.pid} returned unexpected exit code {exit_code}")
+    output = diagnostic(log)
+    require(reason in output, f"Lantern PID {process.pid} did not report {reason}")
+    return output
 
 
 @contextmanager
@@ -138,31 +263,57 @@ def tls_proxy(backend_port, cert, key):
             thread.join()
 
 
-def verify_transport(executable, env, log, config_path, config, cert, key, token, password):
-    isolated = deepcopy(config)
-    isolated["Embedding"]["Enabled"] = isolated["HybridSearch"]["Enabled"] = False
-    isolated["MeilisearchProcess"]["Managed"] = False
+def initialize(executable, env, work, config_path, name, credentials):
+    config_path.unlink(missing_ok=True)
+    data = work / name
+    data.mkdir()
+    with launch(executable, env, work / f"{name}-setup.log", f"{name} setup",
+                "isolated installation initialized", "setup", "--portable", "--data-dir", str(data)) as process:
+        require(process.wait(timeout=30) == 0, f"{name} setup failed")
+
+    key_path = data / "secrets" / "meili-master-key.txt"
+    require(key_path.is_file(), f"{name} setup did not generate the master key")
+    credentials.add(key_path.read_text(encoding="ascii").strip())
+    if os.name != "nt":
+        require(key_path.stat().st_mode & 0o777 == 0o600, "Unexpected master key permissions")
+        require(key_path.parent.stat().st_mode & 0o777 == 0o700, "Unexpected secrets directory permissions")
+
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["Logging"] = {"LogLevel": {"Default": "Information", "Microsoft.AspNetCore": "Warning",
+                                     "Microsoft.EntityFrameworkCore.Database.Command": "Warning"}}
+    web_port = port()
+    meili_port = port()
+    while meili_port == web_port:
+        meili_port = port()
+    config["Urls"] = f"http://127.0.0.1:{web_port}"
+    config["Meilisearch"]["Url"] = f"http://127.0.0.1:{meili_port}"
+    config["MeilisearchProcess"].update(Port=meili_port, RestartDelaySeconds=1)
+    config["HybridSearch"] = {"Enabled": False, "EmbedderName": "lantern-granite", "ChunkIndexName": "lantern-chunks"}
+    return config, key_path
+
+
+def verify_transport(executable, env, work, config_path, cert, key, token, password, credentials):
     backend_port = port()
     http = f"http://127.0.0.1:{backend_port}"
     https = f"https://127.0.0.1:{port()}"
-    isolated["Urls"] = http
     with tls_proxy(backend_port, cert, key) as proxy:
-        for environment, base_url, require_https, trusted_proxy in (
-            ("Development", http, False, False),
-            ("Development", https, False, False),
-            ("Production", https, True, False),
-            ("Production", proxy, True, True),
+        for name, base_url, require_https, trusted_proxy in (
+            ("transport-http", http, False, False),
+            ("transport-optional-https", https, False, False),
+            ("transport-required-https", https, True, False),
+            ("transport-tls-proxy", proxy, True, True),
         ):
+            isolated, _ = initialize(executable, env, work, config_path, name, credentials)
+            isolated["Urls"] = http
             isolated["Security"] = {"RequireHttps": require_https, "TrustedProxies": "127.0.0.1" if trusted_proxy else ""}
-            isolated.pop("Kestrel", None)
             if base_url == https:
                 isolated["Kestrel"] = {"Endpoints": {"Http": {"Url": http}, "Https": {
                     "Url": https, "Certificate": {"Path": str(cert), "KeyPath": str(key)}}}}
             config_path.write_text(json.dumps(isolated), encoding="utf-8")
-            test_env = env | ({"ASPNETCORE_ENVIRONMENT": "Development"} if environment == "Development" else {})
             tls = ssl.create_default_context(cafile=str(cert))
             client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()), HTTPSHandler(context=tls))
-            with launch(executable, test_env, log) as process:
+            with launch(executable, env, work / f"{name}.log", name, "Production login with the correct cookie policy",
+                        "--portable") as process:
                 if trusted_proxy:
                     def backend_ready():
                         assert request(client, http + "/account/login")[0] == 400
@@ -181,28 +332,121 @@ def verify_transport(executable, env, log, config_path, config, cert, key, token
                 assert ("; secure" in cookie.lower()) == secure
                 response = request(client, base_url + "/account/sign-in", form={
                     "username": "admin", "password": password, "__RequestVerificationToken": token(page)})
-                assert response[0] == 302 and response[1]["Location"] == "/admin"
+                require(response[0] == 302 and response[1]["Location"] == "/admin", f"{name} login failed")
                 name = "__Host-Lantern.Admin=" if require_https else "Lantern.Admin="
                 cookie = next(c for c in response[1].get_all("Set-Cookie") if c.startswith(name))
                 assert ("; secure" in cookie.lower()) == secure
                 status, _, body = request(client, base_url + "/admin/system")
-                assert status == 200 and re.search(rf">\s*{environment}\s*</dd>", body)
+                require(status == 200 and re.search(r">\s*Production\s*</dd>", body), f"{name} was not running in Production")
                 if require_https:
                     assert request(client, http + "/account/login")[0] == 400
                     if not trusted_proxy:
                         assert request(client, http + "/account/login", headers={
                             "X-Forwarded-For": "192.0.2.11", "X-Forwarded-Proto": "https"})[0] == 400
-            print(f"{environment} {base_url.split(':')[0].upper()}, RequireHttps={require_https}"
-                  f"{' through TLS proxy' if trusted_proxy else ''}: passed")
-
-    isolated["Security"]["TrustedProxies"] = ""
+    name = "transport-missing-https"
+    isolated, _ = initialize(executable, env, work, config_path, name, credentials)
+    isolated["Security"]["RequireHttps"] = True
     config_path.write_text(json.dumps(isolated), encoding="utf-8")
-    with launch(executable, env, log) as process:
-        assert process.wait(timeout=30) != 0
-    assert "Security:RequireHttps needs a bound Kestrel HTTPS endpoint" in log.read_text(encoding="utf-8")
+    log = work / f"{name}.log"
+    with launch(executable, env, log, name, "fatal configuration error", "--portable") as process:
+        expected_failure(process, log, "Security:RequireHttps needs a bound Kestrel HTTPS endpoint", 30, expected_code=None)
 
 
-def smoke(package, work, model, cert, key, browser=None):
+def verify_startup_failures(executable, env, work, config_path, credentials):
+    for name, content, reason in (
+        ("missing-master-key", None, "Meilisearch master key file is missing"),
+        ("invalid-master-key", b"short", "Meilisearch master key file must contain at least 16 characters"),
+        ("unreadable-master-key-format", b"\xff\x80" * 16, "Meilisearch master key file could not be read"),
+    ):
+        config, key_path = initialize(executable, env, work, config_path, name, credentials)
+        if content is None:
+            key_path.unlink()
+        else:
+            key_path.write_bytes(content)
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        log = work / f"{name}.log"
+        with launch(executable, env, log, name, "fatal configuration error before Meilisearch launches",
+                    "--portable") as process:
+            output = expected_failure(process, log, reason, 15)
+            require(output.count("Meilisearch startup failed after") == 1 and "Meilisearch child started" not in output,
+                    f"{name} must be reported on the first attempt without spawning Meilisearch")
+
+    name = "meilisearch-port-conflict"
+    config, _ = initialize(executable, env, work, config_path, name, credentials)
+    with socket.socket() as occupied:
+        if os.name == "nt":
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        conflict_port = occupied.getsockname()[1]
+        config["MeilisearchProcess"].update(Port=conflict_port, StartupTimeoutSeconds=5)
+        config["Meilisearch"]["Url"] = f"http://127.0.0.1:{conflict_port}"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        log = work / f"{name}.log"
+        with launch(executable, env, log, name, "fatal port conflict with one startup attempt", "--portable") as process:
+            output = expected_failure(process, log, "A port conflict", 45)
+            require(output.count("Meilisearch startup failed after") == 1 and "classification configuration" in output,
+                    "Meilisearch retried a confirmed port conflict")
+            require(f"127.0.0.1:{conflict_port}" in output and "Working directory:" in output,
+                    "Port conflict diagnostic did not identify the configured listen address and working directory")
+
+
+def verify_runtime_failure(executable, env, work, config_path, password, token, credentials, *, invalid_key):
+    name = "runtime-invalid-master-key" if invalid_key else "runtime-restart-exhaustion"
+    config, key_path = initialize(executable, env, work, config_path, name, credentials)
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    web_url = config["Urls"]
+    log = work / f"{name}.log"
+    budget = config["MeilisearchProcess"]["MaxRestartAttempts"]
+    client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()))
+
+    def ready_pid(previous):
+        pids = re.findall(r"Meilisearch ready on .*\(PID (\d+),", diagnostic(log))
+        return int(pids[-1]) if len(pids) > previous else None
+
+    with launch(executable, env, log, name, "Meilisearch stops and Lantern stays available in a degraded state",
+                "--portable") as process:
+        pid = eventually(lambda: ready_pid(0), process)
+
+        def login_page():
+            return request(client, web_url + "/account/login")
+
+        page = eventually(login_page, process)
+        status, _, _ = request(client, web_url + "/account/sign-in", form={
+            "username": "admin", "password": password, "__RequestVerificationToken": token(page)})
+        require(status == 302, "Degraded-state scenario could not sign in")
+
+        if invalid_key:
+            key_path.write_text("short", encoding="ascii")
+        else:
+            for attempt in range(budget):
+                os.kill(pid, signal.SIGTERM)
+                pid = eventually(lambda: ready_pid(attempt + 1), process, timeout=30)
+        os.kill(pid, signal.SIGTERM)
+
+        reason = "Automatic restarts stopped because of a configuration error" if invalid_key else (
+            f"Automatic restarts exhausted ({budget}/{budget})")
+        eventually(lambda: reason in diagnostic(log), process, timeout=30)
+        status, _, body = request(client, web_url + "/admin/system")
+        require(status == 200 and reason in body, "Administrator status did not report the runtime failure")
+        status, _, body = request(client, web_url + "/api/health")
+        health = json.loads(body)
+        require(status == 200 and health["status"] == "degraded" and
+                health["components"]["meilisearchProcess"] == "stopped" and
+                health["components"]["meilisearch"] == "error",
+                "Health endpoint did not report degraded service with Meilisearch stopped")
+        status, _, body = request(client, web_url + "/search?q=quokka")
+        require(status == 200 and "Search is temporarily unavailable" in body,
+                "Search did not report that it was unavailable")
+        output = diagnostic(log)
+        require(output.count("Meilisearch child started") == (1 if invalid_key else budget + 1),
+                "Runtime Meilisearch child count did not match the restart budget")
+        require(output.count("Meilisearch startup failed after") == (1 if invalid_key else 0),
+                "Runtime configuration errors should stop after the first validation")
+        print(f"[SMOKE] {name} | PID {process.pid} | health degraded | search unavailable", flush=True)
+
+
+def smoke(package, work, model, cert, key, password, credentials, browser=None):
     suffix = ".exe" if os.name == "nt" else ""
     executable = package / "app" / f"Lantern.Web{suffix}"
     if os.name != "nt":
@@ -211,42 +455,13 @@ def smoke(package, work, model, cert, key, browser=None):
     if config_path.exists():
         raise ValueError("Use a fresh extraction with no existing config/appsettings.json")
 
-    password = secrets.token_urlsafe(24)
-    master_key = secrets.token_hex(24)
-    key_path = work / "master-key"
-    key_path.write_text(master_key, encoding="utf-8")
-    web_url = f"http://127.0.0.1:{port()}"
-    meili_port = port()
-    while web_url.endswith(f":{meili_port}"):
-        meili_port = port()
-    meili_url = f"http://127.0.0.1:{meili_port}"
-    embedding_port = port()
-    while embedding_port == meili_port or web_url.endswith(f":{embedding_port}"):
-        embedding_port = port()
-    embedding_url = f"http://127.0.0.1:{embedding_port}/embed"
-    config = json.loads((config_path.parent / "appsettings.example.json").read_text(encoding="utf-8-sig"))
-    config.update({
-        "Urls": web_url,
-        "Storage": {"DatabasePath": str(work / "lantern.db"), "DataProtectionKeysPath": str(work / "keys")},
-        "SecretStore": {"Directory": str(work / "secrets")},
-    })
-    config["Meilisearch"].update({"Url": meili_url, "ApiKeyFile": ""})
-    config["MeilisearchProcess"].update({
-        "ExecutablePath": f"../bin/meilisearch/meilisearch{suffix}",
-        "MasterKeyFile": str(key_path), "DataDirectory": str(work / "meili"), "Port": meili_port,
-        "RestartDelaySeconds": 1,
-    })
-    if model:
-        config["Embedding"].update({"Enabled": True, "ModelPath": str(model), "Port": embedding_port})
-        config["HybridSearch"]["Enabled"] = True
     env = {k: v for k, v in os.environ.items()
-           if k.upper() not in {"ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LANTERN_DEV_RESET_ADMIN"}}
+           if not k.upper().startswith(("MEILI_", "LANTERN_ADMIN_", "LANTERN_DEV_")) and
+           k.upper() not in {"ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT"}}
     env.update(LANTERN_ADMIN_USERNAME="admin", LANTERN_ADMIN_PASSWORD=password)
     client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()))
     public_client = build_opener(ProxyHandler({}), NoRedirect())
     log = work / "lantern.log"
-    failure_log = work / "meili-failure.log"
-    transport_log = work / "transport.log"
 
     def get(path):
         return request(client, web_url + path)
@@ -255,16 +470,16 @@ def smoke(package, work, model, cert, key, browser=None):
         return request(client, web_url + path, form=form)
 
     def token(result):
-        assert result[0] == 200, result[0]
+        require(result[0] == 200, f"Login or form page returned HTTP {result[0]}")
         match = re.search(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"', result[2])
-        assert match, "Antiforgery token missing"
+        require(match, "Antiforgery token missing")
         return unescape(match[1])
 
     def login():
         page = get("/account/login")
         response = post("/account/sign-in", username="admin", password=password,
                         __RequestVerificationToken=token(page))
-        assert response[0] == 302 and response[1]["Location"] == "/admin"
+        require(response[0] == 302 and response[1]["Location"] == "/admin", "Administrator login failed")
         cookie = next(value for value in response[1].get_all("Set-Cookie", []) if value.startswith("Lantern.Admin="))
         assert "; secure" not in cookie.lower() and "; httponly" in cookie.lower() and "samesite=strict" in cookie.lower()
 
@@ -284,16 +499,27 @@ def smoke(package, work, model, cert, key, browser=None):
             assert len(checked) == 1 and f'value="{expected_mode}"' in checked[0], path
         return html
 
-    def verify_search_browser(environment):
-        print(f"Checking interactive search in {environment}.", flush=True)
+    def verify_search_browser():
+        scenario("Interactive search", "Production search works in Chromium")
         subprocess.run(["node", str(Path(__file__).with_name("smoke_search_ui.mjs")),
-                        str(browser), str(work / f"chrome-{environment}"), web_url],
+                        str(browser), str(work / "chrome-Production"), web_url],
                        check=True, timeout=120)
 
     try:
-        with config_path.open("x", encoding="utf-8") as stream:
-            json.dump(config, stream)
-        with launch(executable, env, log) as process:
+        config, key_path = initialize(executable, env, work, config_path, "production", credentials)
+        master_key = key_path.read_text(encoding="ascii").strip()
+        web_url, meili_url = config["Urls"], config["Meilisearch"]["Url"]
+        if model:
+            embedding_port = port()
+            while any(url.endswith(f":{embedding_port}") for url in (web_url, meili_url)):
+                embedding_port = port()
+            embedding_url = f"http://127.0.0.1:{embedding_port}/embed"
+            config["Embedding"].update(Enabled=True, ModelPath=str(model), Port=embedding_port)
+            config["HybridSearch"]["Enabled"] = True
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        with launch(executable, env, log, "Production HTTP startup", "Lantern and Meilisearch healthy",
+                    "--portable") as process:
+            start = time.monotonic()
             def ready():
                 status, _, body = get("/api/health")
                 if status == 200:
@@ -303,6 +529,9 @@ def smoke(package, work, model, cert, key, browser=None):
                 return False
 
             eventually(ready, process, timeout=120 if model else 60)
+            print(f"[SMOKE] Production HTTP startup | PID {process.pid} | ready and Meilisearch healthy "
+                  f"in {time.monotonic() - start:.2f}s", flush=True)
+            scenario("Administrator login", "Production login and administration work")
             assert get("/admin/settings")[0] == 302
             page = get("/account/login")
             assert any(".AspNetCore.Antiforgery" in cookie and "; secure" not in cookie.lower()
@@ -310,7 +539,7 @@ def smoke(package, work, model, cert, key, browser=None):
             login()
             for path in ("/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system"):
                 assert get(path)[0] == 200, path
-            assert re.search(r">\s*Production\s*</dd>", get("/admin/system")[2])
+            require(re.search(r">\s*Production\s*</dd>", get("/admin/system")[2]), "Lantern is not running in Production")
             action = "/admin/actions/settings"
             assert post(action, displayName="invalid")[0] == 400
             assert post(action, displayName="invalid", __RequestVerificationToken="invalid")[0] == 400
@@ -332,6 +561,7 @@ def smoke(package, work, model, cert, key, browser=None):
             assert get("/admin/settings")[0] == 302
             login()
 
+            scenario("Keyword search", "indexed document is found")
             index = config["Meilisearch"]["IndexName"]
             sample = {"id": "release-smoke", "title": "Quokka rendering", "content": "Graphics and shader optimization",
                       "path": "/fixtures/release-smoke.txt", "sourceType": "File"}
@@ -346,17 +576,20 @@ def smoke(package, work, model, cert, key, browser=None):
             assert meili(f"/indexes/{index}/search", {"q": "quokka"})["hits"][0]["id"] == sample["id"]
             assert request(public_client, web_url + "/admin/settings")[0] == 302
             public_search("/search", "Keyword")
-            assert "Quokka rendering" in public_search("/search?q=quokka", "Keyword")
+            require("Quokka rendering" in public_search("/search?q=quokka", "Keyword"), "Keyword search did not find the indexed document")
             assert "No documents matched" in public_search("/search?q=nomatch123456", "Keyword")
             if model:
+                scenario("Hybrid search", "semantic hit and normalized embedding are available")
                 chunk_index = config["HybridSearch"]["ChunkIndexName"]
                 uid = meili(f"/indexes/{chunk_index}/documents?primaryKey=id",
                             [dict(sample, documentId=sample["id"], sectionTitle="Optimization")])["taskUid"]
                 eventually(task_finished, process)
                 hybrid = meili(f"/indexes/{chunk_index}/search", {"q": "GPU performance", "hybrid": {
                     "embedder": config["HybridSearch"]["EmbedderName"], "semanticRatio": 1.0}})
-                assert hybrid["hits"][0]["id"] == sample["id"] and hybrid["semanticHitCount"] == 1
-                assert "Quokka rendering" in public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid")
+                require(hybrid["hits"][0]["id"] == sample["id"] and hybrid["semanticHitCount"] == 1,
+                        "Hybrid search did not find the semantic hit")
+                require("Quokka rendering" in public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid"),
+                        "Production Hybrid Search did not render the semantic hit")
                 status, _, body = request(client, embedding_url, payload={"text": "Hello world."})
                 assert status == 200
                 vector = json.loads(body)["embedding"]
@@ -393,66 +626,55 @@ def smoke(package, work, model, cert, key, browser=None):
                 assert len(set(hybrid_paths)) == len(hybrid_paths) == 24
                 assert set(hybrid_paths) == set(keyword_paths)
                 if browser:
-                    verify_search_browser("Production")
-            if cert:
-                verify_transport(executable, env, transport_log, config_path, config, cert, key, token, password)
-                assert get("/admin/settings")[0] == 302
-                login()
+                    verify_search_browser()
 
-            diagnostic = log.read_text(encoding="utf-8", errors="replace")
-            pid = int(re.search(r"Meilisearch ready on .*\(PID (\d+),", diagnostic)[1])
-            key_path.write_text("invalid", encoding="utf-8")
-            try:
-                os.kill(pid, signal.SIGTERM)
-                def restarts_exhausted():
-                    status, _, body = get("/admin/system")
-                    assert status == 200
-                    return "Automatic restarts exhausted (3/3)" in body and "master key file" in body
-                eventually(restarts_exhausted, process, timeout=30)
-            finally:
-                key_path.write_text(master_key, encoding="utf-8")
-            diagnostic = log.read_text(encoding="utf-8", errors="replace")
-            assert "attempt 3/3" in diagnostic and "attempt 4/3" not in diagnostic
+        if os.name == "nt":
+            key_ring = Path(config["Storage"]["DataProtectionKeysPath"])
+            require(any("DpapiXmlDecryptor" in diagnostic(path) for path in key_ring.glob("key-*.xml")),
+                    "Windows administrator session keys were not protected with DPAPI")
+            with launch(executable, env, work / "production-dpapi-restart.log", "Windows DPAPI key ring",
+                        "same user can decrypt the persisted administrator session after restart", "--portable") as process:
+                eventually(ready, process, timeout=120 if model else 60)
+                require(get("/admin/settings")[0] == 200, "The administrator session did not survive restart")
 
-        if browser:
-            dev_env = env | {"ASPNETCORE_ENVIRONMENT": "Development"}
-            with launch(executable, dev_env, work / "lantern-development.log") as process:
-                eventually(ready, process, timeout=120)
-                verify_search_browser("Development")
-
-        with socket.socket() as occupied:
-            occupied.bind(("127.0.0.1", 0))
-            occupied.listen()
-            conflict_port = occupied.getsockname()[1]
-            config["MeilisearchProcess"].update({"Port": conflict_port, "DataDirectory": str(work / "conflict-db")})
-            config["Meilisearch"]["Url"] = f"http://127.0.0.1:{conflict_port}"
-            config_path.write_text(json.dumps(config), encoding="utf-8")
-            with launch(executable, env, failure_log) as process:
-                assert process.wait(timeout=45) != 0
-            diagnostic = failure_log.read_text(encoding="utf-8", errors="replace")
-            assert "Meilisearch stderr:" in diagnostic and "exit code 1" in diagnostic
-            assert "startup failed after" in diagnostic and "port conflict" in diagnostic
-            assert f"127.0.0.1:{conflict_port}" in diagnostic and "Working directory:" in diagnostic
-            assert master_key not in diagnostic and password not in diagnostic
-        assert master_key not in log.read_text(encoding="utf-8", errors="replace")
-        print(f"{os.name}: Production release login, settings, antiforgery, Blazor transport, "
-              f"managed Meilisearch, keyword search, bind-failure diagnostics, and restart exhaustion passed"
-              f"{'; hybrid search and normalized embedding passed' if model else ''}.")
-    except Exception:
-        for path in (log, failure_log, transport_log):
-            if path.exists():
-                diagnostic = path.read_text(encoding="utf-8", errors="replace")
-                print(diagnostic[-6000:].replace(master_key, "[redacted]").replace(password, "[redacted]"))
-        raise
+        verify_startup_failures(executable, env, work, config_path, credentials)
+        verify_runtime_failure(executable, env, work, config_path, password, token, credentials, invalid_key=True)
+        verify_runtime_failure(executable, env, work, config_path, password, token, credentials, invalid_key=False)
+        if cert:
+            verify_transport(executable, env, work, config_path, cert, key, token, password, credentials)
     finally:
         config_path.unlink(missing_ok=True)
+
+
+def save_diagnostics(work, destination, credentials, failed):
+    for secret in work.glob("*/secrets/*.txt"):
+        try:
+            value = secret.read_text(encoding="utf-8").strip()
+        except UnicodeError:
+            continue
+        if len(value) >= 16:
+            credentials.add(value)
+    credentials_in_log = False
+    for log in work.glob("*.log"):
+        output = diagnostic(log)
+        for value in credentials:
+            if value in output:
+                credentials_in_log = True
+                output = output.replace(value, "[redacted]")
+        output = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [redacted]", output)
+        if destination:
+            (destination / log.name).write_text(output, encoding="utf-8")
+        if failed and not log.name.endswith("-setup.log"):
+            print(f"[SMOKE] {log.name} tail\n{output[-3000:]}", flush=True)
+    return credentials_in_log
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path, help="Fresh extracted release directory")
     parser.add_argument("--model", type=Path, help="Granite GGUF for native embedding and hybrid search")
-    parser.add_argument("--work-dir", type=Path, help="Create this work directory and retain logs/results")
+    parser.add_argument("--work-dir", type=Path, help="Create this directory and retain sanitized logs/results")
+    parser.add_argument("--diagnostics-dir", type=Path, help="Directory for sanitized scenario logs")
     parser.add_argument("--cert", type=Path, help="PEM certificate trusted by this test, with SAN IP 127.0.0.1")
     parser.add_argument("--cert-key", type=Path, help="PEM private key for the test certificate")
     parser.add_argument("--browser", type=Path, help="Chromium executable for interactive search checks (requires Node 22+ and --model)")
@@ -465,9 +687,23 @@ if __name__ == "__main__":
     browser_path = args.browser.resolve(strict=True) if args.browser else None
     cert_path = args.cert.resolve(strict=True) if args.cert else None
     key_path = args.cert_key.resolve(strict=True) if args.cert_key else None
-    if args.work_dir:
-        args.work_dir.mkdir()
-        smoke(args.package.resolve(), args.work_dir.resolve(), model_path, cert_path, key_path, browser_path)
-    else:
-        with tempfile.TemporaryDirectory(prefix="lantern-release-smoke-") as temporary:
-            smoke(args.package.resolve(), Path(temporary), model_path, cert_path, key_path, browser_path)
+    if args.work_dir and args.diagnostics_dir:
+        parser.error("--work-dir and --diagnostics-dir are mutually exclusive")
+    destination = args.work_dir or args.diagnostics_dir
+    if destination:
+        destination.mkdir(parents=True, exist_ok=bool(args.diagnostics_dir))
+    password = secrets.token_urlsafe(24)
+    credentials = {password}
+    with tempfile.TemporaryDirectory(prefix="lantern-release-smoke-") as temporary:
+        work = Path(temporary).resolve()
+        failed = True
+        try:
+            smoke(args.package.resolve(), work, model_path, cert_path, key_path, password, credentials, browser_path)
+            failed = False
+        finally:
+            exposed = save_diagnostics(work, destination, credentials, failed)
+            if not failed:
+                require(not exposed, "An application log contained a credential. The exported copy is sanitized.")
+                if args.work_dir and (work / "embedding.json").exists():
+                    shutil.copyfile(work / "embedding.json", args.work_dir / "embedding.json")
+    print("[SMOKE] Production release scenarios passed", flush=True)

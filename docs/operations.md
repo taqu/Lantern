@@ -7,10 +7,14 @@ Lantern requires the following services before it is fully functional:
 | Service | Required for | Startup behavior if unavailable |
 |---------|-------------|--------------------------------|
 | **SQLite** | All persistent operations | Fatal — Lantern will not start |
-| **Meilisearch** | Search and indexing | Degraded — keyword search fails; admin UI accessible |
+| **Meilisearch** | Search and indexing | Managed Production startup exits with code 1 on configuration failure or exhausted startup retries. External mode requires usable credentials at startup. |
 | **Embedding server** (LlamaPure) | Hybrid search | Degraded — keyword search continues; hybrid reports unavailable |
 
-Start Meilisearch before starting Lantern. The embedding server is started and managed by Lantern itself if `Embedding:Enabled` is `true`.
+Lantern starts the bundled Meilisearch when `MeilisearchProcess:Managed` is `true`. For an external Meilisearch, start it before Lantern. Lantern also starts its embedding server when `Embedding:Enabled` is `true`.
+
+Run first-run setup before starting a fresh installation. For an isolated extracted package, run `Lantern.Web setup --portable` and then `Lantern.Web --portable` from the package's `app` directory. Portable setup writes `config/appsettings.json` and uses the package's `data` directory by default. Pass `--data-dir` to setup to store the database, key ring and secrets elsewhere.
+
+Managed startup retries transient failures within `MeilisearchProcess:MaxRestartAttempts`, with a deadline of `StartupTimeoutSeconds` per attempt. During runtime, Lantern uses a separate restart budget. If a configuration error prevents recovery or the restart budget runs out, Lantern remains available with search degraded. Check the administrator system page for the failure reason and `/api/health` for component status. `FailOnStartupError: false` disables the process manager's startup exit policy. Credential initialization still applies.
 
 ### Recommended startup order
 
@@ -33,7 +37,7 @@ Start Meilisearch before starting Lantern. The embedding server is started and m
 
 ## Health Checks
 
-There is no automated health-check endpoint in v1.0. Manual verification:
+Use `/api/health` for the overall status and per-component results. For manual verification, use the following checks.
 
 1. **Lantern**: Load `https://<host>/search` — the page must render.
 2. **Meilisearch**: Load `http://127.0.0.1:7700/health` — should return `{"status":"available"}`.

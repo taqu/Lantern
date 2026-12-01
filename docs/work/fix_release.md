@@ -1,299 +1,463 @@
-# Lantern — Fix Missing GitHub Actions Release Packages
+# Fix Release Workflow Smoke Test Failure and Meilisearch Startup Lifecycle
 
-## Objective
+## 1. Objective
 
-Investigate and fix Lantern's GitHub Actions release workflow so that all expected release packages are generated, validated, uploaded as workflow artifacts, and attached to the intended GitHub Release.
+Fix the GitHub Actions release workflow failure occurring during the Windows release package smoke test.
 
-Do not assume the packaging step failed without checking the actual workflow logs.
-
-Preserve the existing supported Windows and Linux targets and release naming conventions.
-
-## 1. Audit the Existing Release Workflow
-
-Inspect:
+The failure occurs in:
 
 - `.github/workflows/release.yml`
-- Other workflows used by the release pipeline
-- `.csproj` publish settings
-- Packaging scripts
-- Release scripts
-- Artifact naming conventions
-- GitHub Release publishing steps
-- Workflow triggers, job dependencies, and conditions
+- `scripts/smoke_release.py`
+- `src/Lantern.Web/MeilisearchProcessManager.cs`
 
-Identify exactly where the pipeline stops.
+Ensure that the published Lantern release package behaves correctly in Production and that startup failure handling is consistent with the smoke test expectations.
 
-Determine whether:
+Do not bypass or disable release smoke tests.
 
-1. Packaging was never executed.
-2. Packaging failed.
-3. Package files were created under unexpected paths.
-4. The workflow artifact upload was skipped.
-5. The upload matched no files.
-6. The release job could not retrieve artifacts.
-7. GitHub Release creation failed.
-8. GitHub Release was created without attachments.
+## 2. Observed Failure
 
-Report the actual cause with relevant workflow evidence.
+The release workflow successfully reaches the extracted release package smoke test:
 
-## 2. Verify Release Trigger Conditions
+```bash
+python source/scripts/smoke_release.py artifacts/release-smoke
+```
+
+The failing environment includes:
+
+- Platform: Windows x64
+- Release version: 1.0.1
+- Meilisearch version: 1.57.0
+- Python version: 3.12.10
+
+Meilisearch startup reports:
+
+```text
+Meilisearch startup failed after 1 ms
+(attempt 1/3, exit code (null), health not checked).
+
+The Meilisearch master key file must be readable
+and contain at least 16 characters.
+```
+
+The same failure occurs three times, followed by:
+
+```text
+Automatic restarts exhausted (3/3).
+```
+
+The smoke test ultimately fails at `scripts/smoke_release.py:431`:
+
+```python
+assert process.wait(timeout=45) != 0
+```
+
+The resulting exception is:
+
+```text
+subprocess.TimeoutExpired:
+Command '[WindowsPath(.../app/Lantern.Web.exe)]'
+timed out after 45 seconds.
+```
+
+The logs also contain a cancellation exception originating from:
+
+```text
+MeilisearchProcessManager.WaitForHealthAsync()
+MeilisearchProcessManager.StartAttemptAsync()
+MeilisearchProcessManager.StartAsync()
+```
+
+Determine whether these messages originate from the same application instance or from separate smoke test scenarios.
+
+## 3. Investigate the Smoke Test Scenario
+
+Inspect the entire `smoke()` function in `scripts/smoke_release.py`, particularly the code surrounding line 431.
+
+Determine:
+
+- Which test scenario is being executed.
+- Whether the invalid master key is intentionally injected.
+- Which configuration files are modified.
+- Which process instance is being awaited.
+- Whether Meilisearch startup failure is expected.
+- Why the test expects a non-zero process exit code.
+- Whether the application is expected to terminate or remain available in a degraded state.
+- Whether child processes from preceding test scenarios remain active.
+
+Do not assume that the master key error represents an unexpected failure.
+
+It may be part of an intentional negative test.
+
+## 4. Verify Master Key Initialization and Storage
+
+Inspect the existing master key generation, initialization, storage, and loading implementation.
+
+Verify consistency between:
+
+- Release package initialization.
+- First-run setup.
+- Smoke test initialization.
+- MeilisearchProcessManager.
+- Windows DPAPI secret storage.
+- Linux secret storage.
+
+Ensure that the normal smoke test uses the same supported initialization and secret storage mechanisms as the actual release package.
+
+On Windows, verify that:
+
+- Secrets are protected using the existing DPAPI implementation.
+- The protection scope is consistent between generation and consumption.
+- The generating and consuming processes have the required identity and permissions.
+- Encrypted files are not incorrectly interpreted as plaintext.
+- Plaintext fixtures are not incorrectly interpreted as DPAPI-protected data.
+
+On Linux, preserve the existing secret storage format and restrictive file permissions.
+
+Do not introduce a plaintext fallback on Windows merely to make CI pass.
+
+Never expose master keys or API keys in logs.
+
+Do not modify real installation secrets during smoke testing.
+
+## 5. Classify Meilisearch Startup Failures
+
+Introduce or improve the distinction between permanent configuration failures and transient startup failures.
+
+### 5.1 Permanent Failures
+
+Examples include:
+
+- Missing required master key file.
+- Invalid master key.
+- Secret decryption failure.
+- Invalid configuration.
+- Missing executable.
+- Unsupported startup arguments, when conclusively identified.
+
+Permanent failures must not trigger repeated startup attempts without a configuration change.
+
+Return an actionable diagnostic immediately.
+
+### 5.2 Transient Failures
+
+Examples include:
+
+- Temporary startup delays.
+- Temporary health endpoint communication failures.
+- Recoverable process startup failures.
+- Unexpected termination of a previously healthy process.
+
+Transient failures may use the existing bounded retry policy.
+
+Preserve cancellation support and avoid indefinite retry loops.
+
+### 5.3 Cancellation
+
+Cancellation caused by application shutdown must not be classified as a Meilisearch crash.
+
+Do not schedule additional restart attempts after shutdown has begun.
+
+## 6. Define the Application Startup Contract
+
+Inspect existing architectural decisions and documentation before changing application lifecycle behavior.
+
+Distinguish between:
+
+- First-run initialization.
+- Startup of an initialized installation.
+- Runtime failure after successful startup.
+- Normal application shutdown.
+
+Unless the existing documented contract requires otherwise, use the following behavior:
+
+| Scenario | Expected behavior |
+|---|---|
+| Uninitialized installation | Supported first-run setup |
+| Valid initialized installation | Normal startup |
+| Invalid required startup configuration | Non-zero process exit |
+| Initial transient startup failure | Bounded retries |
+| Initial startup retries exhausted | Non-zero process exit |
+| Runtime Meilisearch crash | Bounded restart attempts |
+| Runtime restart attempts exhausted | Degraded state with actionable status |
+| Normal application shutdown | Clean termination |
+
+If the existing design intentionally permits the application to remain available when Meilisearch fails during startup, preserve that behavior and update the negative smoke test to verify the documented degraded state instead.
+
+Do not silently introduce a different application lifecycle solely to satisfy a test assertion.
+
+## 7. Fix MeilisearchProcessManager Lifecycle Handling
 
 Inspect:
 
-```yaml
-on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
+- `StartAsync()`
+- `StartAttemptAsync()`
+- `WaitForHealthAsync()`
+- `StopAsync()`
+- Process exit handlers.
+- Restart scheduling.
+- Cancellation token ownership.
+- Process disposal.
+
+Verify that startup attempts have explicit, bounded deadlines.
+
+Ensure that:
+
+- Configuration validation occurs before spawning the child process.
+- Permanent configuration errors do not consume restart attempts.
+- Failed startup attempts release process resources.
+- Health checks cannot block indefinitely.
+- Restart tasks terminate during application shutdown.
+- Process exit events cannot schedule restarts during shutdown.
+- Child processes are cleaned up correctly.
+- Concurrent startup and restart operations cannot create multiple Meilisearch instances.
+
+Use the existing hosting and lifecycle architecture.
+
+Avoid unrelated refactoring.
+
+## 8. Correct Health Check Cancellation Handling
+
+The logs contain an unhandled `TaskCanceledException` originating from `WaitForHealthAsync()`.
+
+Determine whether cancellation originates from:
+
+- The application shutdown token.
+- An individual HTTP request timeout.
+- The overall startup deadline.
+- The smoke test cleanup procedure.
+
+Handle these cases separately.
+
+An individual health request timeout may be retried within the overall startup deadline.
+
+Application shutdown cancellation must immediately stop startup and restart operations.
+
+Do not swallow startup failures.
+
+Do not use a catch-all exception handler that hides the original cause.
+
+Preserve actionable diagnostic information.
+
+## 9. Fix smoke_release.py
+
+Review all application startup and shutdown helpers.
+
+Separate positive smoke tests from intentional failure scenarios.
+
+### 9.1 Positive Startup Tests
+
+Verify that:
+
+- Valid configuration and secrets are generated.
+- Lantern runs in Production.
+- Meilisearch starts successfully.
+- Meilisearch becomes healthy.
+- The application becomes ready.
+- Administrator functionality works.
+- Keyword Search works.
+- Hybrid Search works when configured.
+
+### 9.2 Negative Startup Tests
+
+Test invalid configuration independently using an isolated temporary directory.
+
+For fatal startup failures:
+
+- Verify a non-zero process exit code.
+- Verify the expected diagnostic message.
+- Verify termination within a bounded deadline.
+- Verify that no child process remains running.
+
+For supported degraded-state scenarios:
+
+- Verify that the application remains accessible.
+- Verify the expected service failure status.
+- Verify that search operations fail gracefully.
+- Shut down the application explicitly.
+- Verify clean process termination.
+
+Do not treat degraded-state behavior and fatal startup behavior as equivalent.
+
+### 9.3 Explicit Test Assertions
+
+Replace critical Python `assert` statements with explicit test failures where appropriate.
+
+For example:
+
+```python
+try:
+    exit_code = process.wait(timeout=45)
+except subprocess.TimeoutExpired as exc:
+    raise RuntimeError(
+        "Lantern did not terminate within the expected "
+        "fatal startup failure deadline."
+    ) from exc
+
+if exit_code == 0:
+    raise RuntimeError(
+        "Lantern unexpectedly exited successfully."
+    )
 ```
 
-Adapt this example to the project's existing release policy.
+This example is illustrative.
 
-Check all job-level and step-level `if` conditions.
+Integrate it with the existing process cleanup and diagnostic collection infrastructure.
 
-Ensure manual releases do not unexpectedly depend on tag-only conditions.
+Do not simply replace the assertion without addressing the underlying lifecycle mismatch.
 
-Do not publish release assets from arbitrary pull requests.
+### 9.4 Process Cleanup
 
-Ensure failed prerequisites prevent publication rather than silently publishing incomplete packages.
+Ensure that cleanup executes even when a smoke test fails.
 
-If tests are required before release, preserve the quality gate.
+Use `try/finally` or the existing process management abstraction.
 
-## 3. Verify Package Generation
+Verify cleanup of:
 
-Inspect each `dotnet publish` operation and packaging command.
+- Lantern.Web processes.
+- Meilisearch child processes.
+- Embedding server processes, if applicable.
+- Temporary database directories.
+- Temporary configuration and secret files.
+- Redirected output streams.
 
-Verify:
+On Windows, ensure that termination handles the owned process tree rather than only the parent process.
 
-- Correct project.
-- Correct runtime identifier.
-- Correct build configuration.
-- Correct output directory.
-- Correct packaging directory.
-- Correct archive filename.
-- Required application dependencies.
-- Required configuration templates and documentation.
+Do not terminate unrelated processes by executable name.
 
-Do not assume `dotnet publish` automatically creates a ZIP.
+Ensure that redirected stdout and stderr streams are drained continuously.
 
-Verify package contents against Lantern's actual deployment requirements.
+Investigate whether undrained output pipes contribute to the observed process timeout.
 
-Do not embed real API keys, local configuration secrets, or developer-specific files in release packages.
+## 10. Improve Smoke Test Diagnostics
 
-## 4. Standardize Package Output Paths
-
-Use a predictable repository-relative staging directory.
+Add clearly labeled scenario boundaries to the smoke test output.
 
 For example:
 
 ```text
-release/
-  lantern-win-x64.zip
-  lantern-linux-x64.tar.gz
+[SMOKE] Production HTTP startup
+[SMOKE] Administrator login
+[SMOKE] Keyword search
+[SMOKE] Hybrid search
+[SMOKE] Invalid master key startup
+[SMOKE] Meilisearch startup timeout
+[SMOKE] Process cleanup
 ```
 
-These names are illustrative; preserve the project's intended naming scheme.
+Include:
 
-Use consistent paths in:
+- Scenario name.
+- Application PID.
+- Startup duration.
+- Expected outcome.
+- Actual outcome.
+- Process exit code.
+- Health check status.
+- Relevant sanitized application logs.
+- Cleanup result.
 
-- Packaging commands.
-- Validation steps.
-- `actions/upload-artifact`.
-- `actions/download-artifact`.
-- GitHub Release publishing.
+Identify which process instance generated each log.
 
-Consider writing a small package manifest containing the expected filenames.
+Preserve diagnostic logs when the smoke test fails.
 
-## 5. Fail When Expected Files Are Missing
+Never include credentials in diagnostic artifacts.
 
-Add explicit package validation before upload.
+## 11. Update release.yml
 
-Validate:
+Inspect the release workflow's smoke test step and artifact publication dependencies.
 
-- Every required package exists.
-- Each package is nonempty.
-- Each archive can be opened.
-- Required application files are present.
-- Package names match expected targets.
+Preserve the current package extraction and Production verification process.
 
-The pipeline must fail clearly if required packages are missing.
+Ensure that:
 
-Do not rely on permissive wildcard matching.
+- Smoke tests run against the actual release archive.
+- Windows and Linux use the correct platform-specific initialization.
+- Every scenario runs with isolated test data.
+- Environment overrides do not force Development mode.
+- Failed smoke tests prevent publication of invalid release packages.
+- Sanitized diagnostic logs are uploaded even when smoke tests fail.
+- Diagnostic artifact names include the platform and release version.
 
-For `actions/upload-artifact`, use:
+Do not use `continue-on-error: true` to bypass smoke test failures.
 
-```yaml
-- name: Upload release package
-  uses: actions/upload-artifact@v4
-  with:
-    name: lantern-win-x64
-    path: release/lantern-win-x64.zip
-    if-no-files-found: error
-```
+Do not allow release publication after a failed required smoke test.
 
-Adapt the path and artifact name to actual output files.
+Do not skip Windows smoke tests.
 
-## 6. Handle Multiple Jobs Correctly
+Do not increase the timeout merely to hide lifecycle problems.
 
-GitHub-hosted jobs do not automatically share their working directories.
+## 12. Automated Regression Tests
 
-If build and release publishing run in separate jobs:
+Add tests covering the following scenarios:
 
-1. Build each package.
-2. Upload it using `actions/upload-artifact`.
-3. Make the release job depend on all required build jobs.
-4. Download the uploaded artifacts.
-5. Validate the downloaded files.
-6. Publish them to GitHub Release.
+| Scenario | Expected behavior |
+|---|---|
+| Valid master key | Meilisearch starts |
+| Missing master key | Actionable configuration failure |
+| Invalid master key | Actionable configuration failure |
+| DPAPI decryption failure | Actionable configuration failure |
+| Permanent configuration failure | No redundant retries |
+| Transient startup failure | Bounded retries |
+| Health request timeout | Bounded retry or startup failure |
+| Startup deadline exceeded | Predictable failure |
+| Shutdown during health check | Clean cancellation |
+| Shutdown during retry delay | No further retries |
+| Runtime process crash | Bounded restart attempts |
+| Restart limit exhausted | Correct documented failure state |
+| Repeated smoke test execution | No leaked child processes |
+| Valid Production release package | Successful smoke test |
 
-Do not assume packages created by another job are available through the workspace.
+Use existing unit, integration, and release smoke test infrastructure.
 
-Use distinct artifact names for matrix builds.
+## 13. Acceptance Criteria
 
-Avoid unsupported concurrent writes to the same artifact name.
+The task is complete when:
 
-## 7. Fix GitHub Release Publishing
+1. The exact failing smoke test scenario is identified.
+2. The master key initialization and storage behavior is verified.
+3. Permanent configuration failures do not trigger unnecessary retries.
+4. Application startup behavior matches the documented lifecycle contract.
+5. Health check timeouts and shutdown cancellations are handled correctly.
+6. The negative smoke test no longer fails with an unexpected `TimeoutExpired`.
+7. No orphaned Lantern or Meilisearch processes remain after testing.
+8. Windows and Linux release smoke tests pass.
+9. Valid release packages run in Production without Development overrides.
+10. Failed smoke tests continue to block release publication.
+11. Sanitized diagnostic artifacts are available when CI fails.
+12. GitHub Actions successfully publishes validated release packages.
 
-Inspect the existing release action or GitHub CLI commands.
+## 14. Prohibited Workarounds
 
-Confirm that the publishing job has:
+Do not:
 
-```yaml
-permissions:
-  contents: write
-```
+- Disable release smoke tests.
+- Skip negative test scenarios.
+- Force Development mode.
+- Disable DPAPI protection.
+- Introduce insecure plaintext secret fallbacks.
+- Hardcode master keys in release packages.
+- Increase timeouts without establishing the cause.
+- Suppress cancellation exceptions indiscriminately.
+- Ignore failed process exit expectations.
+- Introduce unlimited restart loops.
+- Publish release packages after failed mandatory validation.
 
-Use the built-in `GITHUB_TOKEN` where appropriate.
+## 15. Implementation Report
 
-If using `softprops/action-gh-release`, enable:
+Provide a final report containing:
 
-```yaml
-with:
-  files: release/*
-  fail_on_unmatched_files: true
-```
-
-Use the actual release directory containing the downloaded packages.
-
-Verify the tag name and Release destination.
-
-Do not recreate or overwrite unrelated releases.
-
-Do not report publication success until the expected assets are attached.
-
-## 8. Handle Windows and Linux Packaging
-
-Verify that path handling works on the corresponding runner.
-
-Avoid assuming:
-
-- PowerShell and Bash have identical syntax.
-- A Windows filesystem layout exists on Linux.
-- Archive utilities are interchangeable.
-- Linux executable permissions are preserved by every archive format.
-
-Validate archive contents for each target platform.
-
-Preserve the existing supported target matrix unless a change is explicitly justified.
-
-## 9. Verify Upload Permissions and Errors
-
-Inspect for:
-
-- `Resource not accessible by integration`
-- HTTP 403
-- HTTP 404
-- Missing Release tag
-- Missing upload files
-- Invalid asset names
-- Duplicate asset handling
-- Artifact download failures
-- Insufficient token permissions
-
-Do not solve permission errors by granting broader token permissions than required.
-
-## 10. Add Release Verification
-
-After publishing, query the GitHub Release assets using the GitHub CLI or API.
-
-Compare the published filenames against the expected package manifest.
-
-Fail the job if a required package is missing.
-
-Verify that each uploaded asset has a nonzero size.
-
-Do not equate successful Release creation with successful asset upload.
-
-## 11. Add Automated Tests
-
-Create a lightweight packaging validation script that can run locally and in GitHub Actions.
-
-Test:
-
-- Valid package output.
-- Missing package.
-- Empty package.
-- Incorrect archive name.
-- Missing required contents.
-- Multiple target outputs.
-- Unexpected output directory.
-
-Keep package validation independent of live Meilisearch, LlamaPure, and private runtime configuration.
-
-## 12. Documentation
-
-Update English and Japanese release instructions.
-
-Document:
-
-- Release triggers.
-- Supported platforms.
-- Build and packaging commands.
-- Package naming.
-- Workflow artifacts versus GitHub Release assets.
-- Required token permissions.
-- How to reproduce packaging locally.
-- How to diagnose a missing uploaded package.
-
-## Acceptance Criteria
-
-The fix is complete when:
-
-1. The actual missing-upload cause is identified.
-2. All expected packages are generated.
-3. Every package passes validation.
-4. Every build job uploads its workflow artifact.
-5. The release job downloads the correct artifacts.
-6. GitHub Release publishing has the necessary permissions.
-7. All expected packages appear as Release assets.
-8. Missing files cause explicit CI failures.
-9. The workflow does not report success for incomplete releases.
-10. Windows and Linux release packaging remains functional.
-
-## Required Completion Report
-
-Provide:
-
-- Root cause.
-- Workflow files changed.
-- Package scripts changed.
-- Expected filenames.
-- Actual generated filenames.
-- Build and upload step outcomes.
-- GitHub Release publishing result.
-- Actual published asset list.
-- Tests executed.
+- The exact failing smoke test scenario.
+- Confirmed root cause.
+- Whether the invalid master key was intentionally injected.
+- Whether Windows DPAPI contributed to the failure.
+- The selected application startup failure contract.
+- Process lifecycle corrections.
+- Health check cancellation corrections.
+- Smoke test changes.
+- Release workflow changes.
+- Modified files.
+- Regression test results.
+- Windows and Linux verification results.
 - Remaining limitations.
 
-## Final Instructions
-
-Fix the existing Lantern release workflow rather than replacing its release process unnecessarily.
-
-Trace every package from `dotnet publish` through archive creation, workflow artifact upload, artifact download, and GitHub Release publication.
-
-Use explicit path validation and fail-fast behavior.
-
-Preserve supported platforms, release conventions, credentials, and quality gates.
-
-**Success requires actual downloadable release packages, not merely a green GitHub Actions workflow.**
+Clearly distinguish confirmed findings from suspected causes.

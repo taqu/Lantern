@@ -37,10 +37,10 @@ public sealed class MeilisearchProcessOptions
     /// </summary>
     public string MasterKeyFile { get; set; } = "";
 
-    /// <summary>Seconds to wait for Meilisearch /health to return 200 after launch.</summary>
+    /// <summary>Deadline in seconds for each managed startup attempt, including health checks.</summary>
     public int StartupTimeoutSeconds { get; set; } = 60;
 
-    /// <summary>Maximum automatic restart attempts after an unexpected crash.</summary>
+    /// <summary>Maximum retries during initial startup and the separate runtime restart budget.</summary>
     public int MaxRestartAttempts { get; set; } = 3;
 
     /// <summary>Seconds to wait between restart attempts.</summary>

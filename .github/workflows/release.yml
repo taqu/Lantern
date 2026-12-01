@@ -170,6 +170,7 @@ jobs:
       - name: Smoke test the extracted Production release
         shell: bash
         run: |
+          set -o pipefail
           mkdir -p artifacts/release-smoke
           archive="artifacts/release/Lantern-${RELEASE_VERSION}-${{ matrix.runtime }}.${{ matrix.extension }}"
           case "${{ matrix.extension }}" in
@@ -178,12 +179,25 @@ jobs:
           esac
           tls=()
           if [[ "${{ matrix.runtime }}" == linux-x64 ]]; then
+            tls_dir=$(mktemp -d)
+            trap 'rm -f -- "$tls_dir/transport-key.pem" "$tls_dir/transport-cert.pem"; rmdir -- "$tls_dir"' EXIT
             openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
               -addext subjectAltName=IP:127.0.0.1 \
-              -keyout artifacts/transport-key.pem -out artifacts/transport-cert.pem
-            tls=(--cert artifacts/transport-cert.pem --cert-key artifacts/transport-key.pem)
+              -keyout "$tls_dir/transport-key.pem" -out "$tls_dir/transport-cert.pem"
+            tls=(--cert "$tls_dir/transport-cert.pem" --cert-key "$tls_dir/transport-key.pem")
           fi
-          python source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}"
+          mkdir -p artifacts/smoke-diagnostics
+          python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
+            --diagnostics-dir artifacts/smoke-diagnostics | tee artifacts/smoke-diagnostics/summary.log
+
+      - name: Upload release smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.runtime }}-${{ env.RELEASE_VERSION }}
+          path: artifacts/smoke-diagnostics/*.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4

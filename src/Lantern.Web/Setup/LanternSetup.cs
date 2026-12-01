@@ -25,12 +25,14 @@ public static class LanternSetup
     /// Runs Phase 1 of setup. Called before the web application host is built.
     /// Returns the resolved data root so the caller can pass it to Phase 2.
     /// </summary>
-    public static async Task<string> RunPhase1Async(string[] args, CancellationToken ct = default)
+    public static async Task<string> RunPhase1Async(string[] args, string? portableConfig = null, CancellationToken ct = default)
     {
-        string dataRoot = GetArg(args, "--data-dir") ?? PlatformDirectories.DefaultDataRoot;
+        string dataRoot = Path.GetFullPath(GetArg(args, "--data-dir") ??
+            (portableConfig == null ? PlatformDirectories.DefaultDataRoot :
+                Path.Combine(Path.GetDirectoryName(portableConfig)!, "..", "data")));
         bool showMasterKey = args.Contains("--show-master-key");
 
-        string secretsDir = OperatingSystem.IsWindows()
+        string secretsDir = OperatingSystem.IsWindows() || portableConfig != null
             ? Path.Combine(dataRoot, "secrets")
             : "/etc/lantern/secrets";
 
@@ -39,17 +41,17 @@ public static class LanternSetup
         // Create persistent directories.
         await EnsureDirectoriesAsync(dataRoot, secretsDir);
 
+        // Restrict the directory before creating secrets and repair permissions on existing files.
+        ApplySecretPermissions(secretsDir);
+
         // Generate Meilisearch master key if absent.
         string masterKeyFile = Path.Combine(secretsDir, "meili-master-key.txt");
         string masterKey = await EnsureMasterKeyAsync(masterKeyFile, ct);
         if (showMasterKey)
             Console.WriteLine($"Master key: {masterKey}");
 
-        // Apply OS-level permissions to the secrets directory.
-        ApplySecretPermissions(secretsDir);
-
         // Write the production configuration file from computed defaults.
-        string configFile = PlatformDirectories.ProductionConfigFile;
+        string configFile = portableConfig ?? PlatformDirectories.ProductionConfigFile;
         await EnsureProductionConfigAsync(configFile, dataRoot, secretsDir, masterKeyFile, ct);
 
         return dataRoot;
@@ -256,6 +258,8 @@ public static class LanternSetup
         RandomNumberGenerator.Fill(bytes);
         string key = Convert.ToBase64String(bytes);
         await File.WriteAllTextAsync(masterKeyFile, key, Encoding.ASCII, ct);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(masterKeyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         Console.WriteLine("  Master key: generated");
         return key;
     }
