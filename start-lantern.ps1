@@ -198,16 +198,22 @@ $localConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
 if (-not (Test-Path -LiteralPath $localConfigFile -PathType Leaf)) {
     $localConfigFile = Join-Path $AppDir 'config\appsettings.json'
 }
-foreach ($urlConfigFile in @($localConfigFile, $ConfigFile)) {
+$requireHttps = $false
+foreach ($urlConfigFile in @($ConfigFile, $localConfigFile)) {
     if (-not (Test-Path -LiteralPath $urlConfigFile -PathType Leaf)) { continue }
     try {
-        $cfgUrls = (Get-Content -LiteralPath $urlConfigFile -Raw | ConvertFrom-Json).PSObject.Properties['Urls']
+        $settings = Get-Content -LiteralPath $urlConfigFile -Raw | ConvertFrom-Json
+        $cfgUrls = $settings.PSObject.Properties['Urls']
         if ($cfgUrls -and $cfgUrls.Value) {
             $lanternUrl = $cfgUrls.Value.Split(';')[0].Trim().TrimEnd('/')
-            break
+        }
+        $security = $settings.PSObject.Properties['Security']
+        if ($security -and $security.Value) {
+            $https = $security.Value.PSObject.Properties['RequireHttps']
+            if ($https) { $requireHttps = [bool]::Parse([string]$https.Value) }
         }
     } catch {
-        Write-Warn "Could not read URL from $urlConfigFile"
+        Write-Warn "Could not read transport settings from $urlConfigFile"
     }
 }
 
@@ -239,34 +245,40 @@ Write-OK "Lantern started (PID $($proc.Id))."
 
 # ── Wait for readiness ─────────────────────────────────────────────────────────
 
-Write-Step "Waiting for Lantern to become ready..."
+if (-not $requireHttps) {
+    Write-Step "Waiting for Lantern to become ready..."
 
-$healthUrl  = "$lanternUrl/api/health"
-$deadline   = [DateTime]::UtcNow.AddSeconds(120)
-$ready      = $false
+    $healthUrl  = "$lanternUrl/api/health"
+    $deadline   = [DateTime]::UtcNow.AddSeconds(120)
+    $ready      = $false
 
-while ([DateTime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
-    try {
-        $response = Invoke-RestMethod -Uri $healthUrl -Method GET -ErrorAction Stop
-        if ($response.status -in 'healthy', 'degraded') {
-            $ready = $true
-            break
-        }
-    } catch { }
-    Start-Sleep -Milliseconds 1000
-}
+    while ([DateTime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
+        try {
+            $response = Invoke-RestMethod -Uri $healthUrl -Method GET -ErrorAction Stop
+            if ($response.status -in 'healthy', 'degraded') {
+                $ready = $true
+                break
+            }
+        } catch { }
+        Start-Sleep -Milliseconds 1000
+    }
 
-if ($proc.HasExited) {
-    Fail "Lantern exited unexpectedly during startup (exit code $($proc.ExitCode))."
-}
-if (-not $ready) {
-    Write-Warn "Lantern did not report ready within 120 seconds.  It may still be starting."
+    if ($proc.HasExited) {
+        Fail "Lantern exited unexpectedly during startup (exit code $($proc.ExitCode))."
+    }
+    if (-not $ready) {
+        Write-Warn "Lantern did not report ready within 120 seconds.  It may still be starting."
+    }
 }
 
 # ── Display status ─────────────────────────────────────────────────────────────
 
 Write-Host ""
-Write-Host "  Lantern is running at: $lanternUrl" -ForegroundColor Green
+if ($requireHttps) {
+    Write-Host "  When Lantern is ready, open the configured HTTPS endpoint or proxy URL." -ForegroundColor Green
+} else {
+    Write-Host "  Lantern is running at: $lanternUrl" -ForegroundColor Green
+}
 if ($isFirstRun) {
     Write-Host "  Log in with the administrator account you just created." -ForegroundColor Cyan
 }

@@ -246,8 +246,8 @@ if (Test-Path $releaseScripts) {
 
 # docs/ — copy from repo docs/ (accessible on GitHub and in the release package)
 $docsDir   = Join-Path $stagingDir 'docs'
-$repoDocs  = Join-Path $ToolRoot 'docs'
-$docFiles  = @('INSTALL.md', 'administration.md', 'operations.md', 'backup-recovery.md', 'security.md', 'dependencies.md')
+$repoDocs  = Join-Path $RepoRoot 'docs'
+$docFiles  = @('INSTALL.md', 'administration.md', 'operations.md', 'backup-recovery.md', 'security.md', 'dependencies.md', 'deployment.ja.md')
 New-Item -ItemType Directory -Path $docsDir | Out-Null
 foreach ($f in $docFiles) {
     $src = Join-Path $repoDocs $f

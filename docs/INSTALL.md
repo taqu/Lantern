@@ -19,7 +19,8 @@ account that runs Lantern access to write its configuration under `/etc/lantern`
 and its application data under `/var/lib/lantern`. The first start creates the
 local Meilisearch credentials and prompts for the initial administrator.
 The package includes .NET 10 and Meilisearch. Install the optional Granite GGUF
-model separately to enable hybrid search.
+model separately to enable hybrid search. The native embedding runtime also
+requires the system OpenMP runtime (`libgomp1` on Debian and Ubuntu).
 
 ## Windows x64 System Requirements
 
@@ -206,6 +207,12 @@ Restart-Service -Name Lantern
 
 See the full configuration reference in `docs\administration.md`.
 
+Release builds normally run in `Production`. `Security:RequireHttps` controls
+transport independently of the environment. Leave it `false` for the default
+loopback HTTP listener or an explicitly configured isolated trusted deployment.
+Set it to `true` with a Kestrel HTTPS endpoint or a trusted TLS-terminating proxy
+for network access. [HTTPS deployment instructions](security.md#https-deployment)
+
 ---
 
 ## Signing In
@@ -215,9 +222,9 @@ See the full configuration reference in `docs\administration.md`.
 3. Enter the username and password you created during first-run setup.
 4. The administration interface is at `/admin`.
 
-**Note:** The administration login requires HTTPS or a loopback connection.
-The default `http://127.0.0.1:5000` binding is loopback and is fully supported.
-If you expose Lantern on a network interface, configure HTTPS.
+The default loopback URL supports administration over HTTP with
+`Security:RequireHttps=false`. Use HTTPS for network-accessible installations.
+Keep the release environment in `Production` when troubleshooting sign-in.
 
 ---
 

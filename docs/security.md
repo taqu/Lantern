@@ -8,7 +8,9 @@ Lantern uses ASP.NET Core cookie authentication for the administration interface
   via ASP.NET Core `PasswordHasher<T>` V3 format. Plaintext passwords are never persisted.
 - The initial administrator account is provisioned through a local setup command on first
   run; there is no public registration endpoint.
-- The authentication cookie is named `__Host-Lantern.Admin` with `HttpOnly`, `Secure`, and `SameSite=Strict` attributes.
+- The authentication cookie has `HttpOnly` and `SameSite=Strict`. HTTPS responses
+  add `Secure`. Its name is `__Host-Lantern.Admin` when HTTPS is required and
+  `Lantern.Admin` when both transports are allowed.
 - Sessions expire after **30 minutes**; sliding expiration is **disabled**. A session stamp
   stored in SQLite is validated on every authenticated request; logout and password reset
   rotate the stamp, invalidating all active sessions immediately.
@@ -42,7 +44,70 @@ All HTTP responses include the following headers:
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `X-Permitted-Cross-Domain-Policies` | `none` |
 
-HSTS is enabled in non-development environments via `UseHsts()`.
+HSTS is enabled for HTTPS requests when `Security:RequireHttps=true`, with the
+ASP.NET Core default loopback exclusions.
+
+## HTTPS deployment
+
+Release packages use the `Production` environment by default. Local or isolated
+trusted deployments can use the loopback HTTP configuration. Network-accessible
+deployments should enable `Security:RequireHttps` and serve HTTPS.
+
+For direct TLS, configure a Kestrel endpoint with a certificate trusted by the
+clients. Keep the private key readable only by the service account. An example
+of the endpoint and certificate path configuration follows.
+
+```json
+{
+  "AllowedHosts": "search.example.org",
+  "Security": { "RequireHttps": true, "TrustedProxies": "" },
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://0.0.0.0:5001",
+        "Certificate": { "Path": "/path/to/lantern.pfx" }
+      }
+    }
+  }
+}
+```
+
+For a password-protected certificate, supply the password through the process
+environment as `Kestrel__Endpoints__Https__Certificate__Password`. Use service
+manager logs to confirm the bound endpoint and then access it over HTTPS.
+Lantern checks that Kestrel has bound an HTTPS listener when no proxy is
+configured. Plaintext is rejected with HTTP 400 when HTTPS is required.
+
+### TLS-terminating reverse proxy
+
+Bind Lantern to a private backend listener. For a same-host proxy, use
+`"Urls": "http://127.0.0.1:5000"` and
+`"Security": { "RequireHttps": true, "TrustedProxies": "127.0.0.1" }`.
+Firewall a remote backend so it only accepts traffic from the proxy. Configure
+the public `AllowedHosts` value and preserve the validated public host in the
+upstream request. Keep the framework's automatic forwarded-header settings
+disabled.
+
+In an nginx TLS virtual host, a matching location can use the following
+directives. Define `$connection_upgrade` in the nginx `http` block using
+`map $http_upgrade $connection_upgrade { default upgrade; '' close; }`.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+}
+```
+
+The proxy must overwrite client-supplied forwarding headers and handle any
+public HTTP-to-HTTPS redirects. Set its timeout to allow persistent Blazor
+connections. Verify sign-in using the public HTTPS URL. Only the configured
+immediate peer can supply the forwarded scheme and client IP.
 
 ## Secret Handling
 

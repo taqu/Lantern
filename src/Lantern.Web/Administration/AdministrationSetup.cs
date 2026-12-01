@@ -11,7 +11,7 @@ namespace Lantern.Web.Administration;
 
 public static class AdministrationSetup
 {
-    public static void AddLanternAdministration(this WebApplicationBuilder builder)
+    public static void AddLanternAdministration(this WebApplicationBuilder builder, bool requireHttps)
     {
         string root = builder.Environment.IsDevelopment()
             ? Path.Combine(builder.Environment.ContentRootPath, "AppData")
@@ -35,7 +35,8 @@ public static class AdministrationSetup
         builder.Services.AddScoped<CategoryManagementService>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddCascadingAuthenticationState();
-        bool secureCookies = !builder.Environment.IsDevelopment();
+        CookieSecurePolicy securePolicy = requireHttps ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+        builder.Services.Configure<CookiePolicyOptions>(options => options.Secure = securePolicy);
         IDataProtectionBuilder protection = builder.Services.AddDataProtection().SetApplicationName("Lantern").PersistKeysToFileSystem(new DirectoryInfo(keyPath));
         if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
@@ -43,10 +44,10 @@ public static class AdministrationSetup
             options.LoginPath = "/account/login";
             options.AccessDeniedPath = "/account/denied";
             // The "__Host-" prefix requires the Secure attribute; browsers silently discard such a
-            // cookie when set over plain HTTP, which made sign-in appear to do nothing in development.
-            options.Cookie.Name = secureCookies ? "__Host-Lantern.Admin" : "Lantern.Admin";
+            // cookie when set over plain HTTP.
+            options.Cookie.Name = requireHttps ? "__Host-Lantern.Admin" : "Lantern.Admin";
             options.Cookie.HttpOnly = true;
-            options.Cookie.SecurePolicy = secureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+            options.Cookie.SecurePolicy = securePolicy;
             options.Cookie.SameSite = SameSiteMode.Strict;
             options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
             options.SlidingExpiration = false;
@@ -56,7 +57,7 @@ public static class AdministrationSetup
             policy => policy.RequireAuthenticatedUser().RequireRole(AdministratorAuthentication.Policy)));
         builder.Services.AddAntiforgery(options =>
         {
-            options.Cookie.SecurePolicy = secureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+            options.Cookie.SecurePolicy = securePolicy;
             options.Cookie.SameSite = SameSiteMode.Strict;
         });
         builder.Services.Configure<FormOptions>(options =>

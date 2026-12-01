@@ -70,6 +70,8 @@ if (OperatingSystem.IsWindows())
 if (OperatingSystem.IsLinux())
     builder.Host.UseSystemd();
 
+bool isCommandMode = isDevReset || isAdminReset || subcommand != null;
+
 // Keep integration test hosts isolated from installation settings.
 bool isTesting = builder.Environment.IsEnvironment("Testing");
 if (builder.Environment.IsDevelopment())
@@ -100,10 +102,12 @@ if (!isTesting)
     builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
 }
 
+bool requireHttps = builder.Configuration.GetValue<bool>("Security:RequireHttps");
+var forwarding = isCommandMode ? null : TransportSecurity.Configure(builder, requireHttps);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddLanternInfrastructure(builder.Configuration);
 builder.Services.AddLanternCrawling(builder.Configuration);
-builder.AddLanternAdministration();
+builder.AddLanternAdministration(requireHttps);
 
 // MeilisearchProcessOptions is bound unconditionally so IMasterKeyAccessor
 // can locate the master key file whether or not Lantern owns the process.
@@ -112,7 +116,6 @@ builder.Services.Configure<MeilisearchProcessOptions>(
 builder.Services.AddSingleton<Lantern.Infrastructure.Search.IMasterKeyAccessor, MeilisearchMasterKeyAccessor>();
 
 // Managed Meilisearch process and embedding are not needed in one-shot command modes.
-bool isCommandMode = isDevReset || isAdminReset || subcommand != null;
 if (!isCommandMode)
 {
     MeilisearchProcessOptions meiliProcessOpts =
@@ -256,8 +259,23 @@ if (subcommand == "meilisearch")
 await app.InitializeAdministrationAsync();
 
 if (!app.Environment.IsDevelopment())
-{
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
+
+if (forwarding != null)
+    app.UseWhen(context => context.Connection.RemoteIpAddress != null,
+        branch => branch.UseForwardedHeaders(forwarding));
+if (requireHttps)
+{
+    app.Use(async (context, next) =>
+    {
+        if (!context.Request.IsHttps)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsync("HTTPS is required.");
+            return;
+        }
+        await next();
+    });
     app.UseHsts();
 }
 
@@ -270,7 +288,7 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
     await next();
 });
-app.UseHttpsRedirection();
+app.UseCookiePolicy();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();

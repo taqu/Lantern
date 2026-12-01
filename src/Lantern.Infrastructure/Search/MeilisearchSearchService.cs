@@ -10,6 +10,7 @@ namespace Lantern.Infrastructure.Search;
 public sealed class MeilisearchSearchService : ISearchService
 {
     private const int PageSize = 10;
+    private const int HybridPageSize = 20;
     private const double TaskTimeoutMs = 30_000;
 
     private readonly IMeilisearchClientFactory _clientFactory;
@@ -46,10 +47,17 @@ public sealed class MeilisearchSearchService : ISearchService
     // Phase 1: paginated UI search
     // -----------------------------------------------------------------------
 
-    public async Task<SearchPageResponse> SearchPageAsync(
+    public Task<SearchPageResponse> SearchPageAsync(
         string query,
         int page,
         CancellationToken cancellationToken = default)
+        => SearchPageAsync(query, page, null, cancellationToken);
+
+    public async Task<SearchPageResponse> SearchPageAsync(
+        string query,
+        int page,
+        SearchFilters? filters,
+        CancellationToken cancellationToken)
     {
         if (!SearchQueryValidator.IsValid(query))
             return EmptyResponse(query, page);
@@ -67,6 +75,7 @@ public sealed class MeilisearchSearchService : ISearchService
             {
                 Limit = PageSize,
                 Offset = offset,
+                Filter = BuildFilter(filters),
             };
 
             ISearchable<MeiliDocument> searchable = await index.SearchAsync<MeiliDocument>(query, searchQuery, cancellationToken);
@@ -80,7 +89,8 @@ public sealed class MeilisearchSearchService : ISearchService
                 Snippet: BuildSnippet(h.Content),
                 DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant() ?? h.DocumentType ?? h.SourceType?.ToUpperInvariant(),
                 SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt
+                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
+                CategoryIds: h.CategoryIds
             )).ToList();
 
             long totalHits = results.EstimatedTotalHits;
@@ -127,35 +137,31 @@ public sealed class MeilisearchSearchService : ISearchService
         SearchFilters? filters,
         CancellationToken cancellationToken = default)
     {
-        if (!SearchQueryValidator.IsValid(query))
-            return EmptyResponse(query, page);
+        if (mode == SearchMode.Hybrid && !_hybridOptions.Enabled)
+            throw new SearchException("Hybrid search is disabled.");
+
+        bool hybrid = mode == SearchMode.Hybrid;
+        int pageSize = hybrid ? HybridPageSize : PageSize;
+        page = SearchQueryValidator.NormalizePage(page);
+        long offset = (page - 1L) * pageSize;
+        if (!SearchQueryValidator.IsValid(query) || offset > int.MaxValue)
+            return new SearchPageResponse([], hybrid ? null : 0, page, pageSize, query ?? "", HasNextPage: false);
 
         EnsureClient();
-
-        page = SearchQueryValidator.NormalizePage(page);
-        int offset = SearchQueryValidator.CalculateOffset(page, PageSize);
 
         try
         {
             Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
             SearchQuery searchQuery = new SearchQuery
             {
-                Limit = PageSize,
-                Offset = offset,
+                // The extra distinct hit determines whether the engine can serve another page.
+                Limit = pageSize + 1,
+                Offset = (int)offset,
+                Distinct = "documentId",
+                Filter = BuildFilter(filters, requireDocumentId: true),
             };
 
-            // Build filter expression
-            List<string> filterParts = new List<string>();
-            if (!string.IsNullOrEmpty(filters?.CategoryKey))
-                filterParts.Add($"categoryIds = '{EscapeFilterValue(filters.CategoryKey)}'");
-            if (!string.IsNullOrEmpty(filters?.SourceType))
-                filterParts.Add($"sourceType = '{EscapeFilterValue(filters.SourceType)}'");
-            if (!string.IsNullOrEmpty(filters?.Extension))
-                filterParts.Add($"extension = '{EscapeFilterValue(filters.Extension)}'");
-            if (filterParts.Count > 0)
-                searchQuery.Filter = string.Join(" AND ", filterParts);
-
-            if (mode == SearchMode.Hybrid && _hybridOptions.Enabled)
+            if (hybrid)
             {
                 searchQuery.Hybrid = new HybridSearch
                 {
@@ -179,26 +185,29 @@ public sealed class MeilisearchSearchService : ISearchService
                     "Ensure the embedder is configured and Meilisearch has finished generating document embeddings.");
             }
 
-            List<SearchPageItem> items = results.Hits.Select(h => new SearchPageItem(
-                Id: h.Id,
+            if (results.Hits.Any(hit => string.IsNullOrWhiteSpace(hit.DocumentId)))
+                throw new SearchException("The chunk index returned a hit without a valid document ID. Recrawl the affected source.");
+
+            List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h => new SearchPageItem(
+                Id: h.DocumentId!,
                 Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
                 Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
                 Path: h.SourceType == "file" ? DecodeFileUri(h.Uri) : null,
                 Snippet: BuildSnippet(h.Content),
                 DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant(),
                 SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                MimeType: null, Size: null, ModifiedAt: null, IndexedAt: default,
+                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
                 CategoryIds: h.CategoryIds
             )).ToList();
 
-            long totalHits = results.EstimatedTotalHits;
-
             return new SearchPageResponse(
                 Items: items,
-                TotalHits: totalHits,
+                // Meilisearch 1.57 can count unvisited chunks in Hybrid totals and facets.
+                TotalHits: hybrid ? null : results.EstimatedTotalHits,
                 Page: page,
-                PageSize: PageSize,
-                Query: query);
+                PageSize: pageSize,
+                Query: query,
+                HasNextPage: results.Hits.Count > pageSize);
         }
         catch (MeilisearchApiError ex)
         {
@@ -210,6 +219,20 @@ public sealed class MeilisearchSearchService : ISearchService
             _logger.LogError(ex, "HTTP error contacting Meilisearch during SearchChunksPageAsync for query '{Query}'", query);
             throw new SearchException("Could not reach the Meilisearch server.", ex);
         }
+    }
+
+    private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)
+    {
+        List<string> clauses = [];
+        if (requireDocumentId)
+            clauses.Add("documentId EXISTS AND documentId IS NOT NULL AND documentId IS NOT EMPTY");
+        if (!string.IsNullOrEmpty(filters?.CategoryKey))
+            clauses.Add($"categoryIds = '{EscapeFilterValue(filters.CategoryKey)}'");
+        if (!string.IsNullOrEmpty(filters?.SourceType))
+            clauses.Add($"sourceType = '{EscapeFilterValue(filters.SourceType)}'");
+        if (!string.IsNullOrEmpty(filters?.Extension))
+            clauses.Add($"extension = '{EscapeFilterValue(filters.Extension)}'");
+        return clauses.Count == 0 ? null : string.Join(" AND ", clauses);
     }
 
     private static string EscapeFilterValue(string value) =>
@@ -348,5 +371,9 @@ internal sealed class MeiliChunkDocument
     public string? SectionTitle { get; set; }
     public string? Uri { get; set; }
     public string? Extension { get; set; }
+    public string? MimeType { get; set; }
+    public long? Size { get; set; }
+    public DateTimeOffset? ModifiedAt { get; set; }
+    public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
 }

@@ -1,721 +1,343 @@
-# Lantern — Investigate and Fix Development Administrator Login Failure
+# Fix Production Release Runtime Issues
 
-## Objective
+## 1. Objective
 
-Investigate and fix an administrator authentication failure in Lantern's development environment.
+Fix runtime issues observed when running the Lantern release package in the ASP.NET Core Production environment.
 
-The developer executed:
-
-```powershell
-.\scripts\setup-dev.ps1
-```
-
-The script displayed development administrator credentials:
+The release package must operate correctly without requiring:
 
 ```text
-Development administrator credentials
-  Username : admin
-  Password : <generated-password>
+ASPNETCORE_ENVIRONMENT=Development
 ```
 
-However, attempting to sign in through the Lantern web interface produces:
+The primary issue is an antiforgery cookie configuration failure when accessing the administration UI over HTTP.
 
-```text
-administrator login is failed.
-```
+Additionally, investigate the Meilisearch process crashes and embedding runtime warnings observed in the same release package.
 
-The administrator credentials generated or configured during development setup do not appear to authenticate successfully.
+Do not assume that these issues share a common root cause.
 
-**Your task is to trace the complete development administrator provisioning and authentication workflow, identify the actual failure, and implement a reliable fix.**
+## 2. Investigate the Existing Implementation
 
-Do not assume that the password is incorrect.
+Inspect the following areas:
 
-Do not delete the development database or regenerate credentials as the first troubleshooting step.
+- `src/Lantern.Web/Program.cs`
+- Authentication and authorization service registration
+- Antiforgery service registration
+- Global cookie policy configuration
+- HTTPS redirection and HSTS middleware
+- Kestrel endpoint configuration
+- Production and Development configuration files
+- Release packaging workflows
+- MeilisearchProcessManager
+- Embedding server initialization and inference implementation
 
-Do not expose administrator passwords, hashes, or authentication secrets in diagnostic logs.
+Identify all security and transport settings that depend on `IsDevelopment()` or `IsProduction()`.
 
----
+Pay particular attention to:
 
-## 1. Inspect the Existing Implementation
-
-Before changing code, inspect:
-
-- `scripts/setup-dev.ps1`
-- The development configuration files
-- `Properties/launchSettings.json`
-- `.vscode/launch.json`, if present
-- `Program.cs`
-- Application startup and initialization services
-- Administrator provisioning services
-- Administrator persistence models
-- SQLite database configuration
-- Authentication configuration
-- Password hashing and verification
-- Login endpoints or Blazor components
-- Cookie authentication configuration
-- Authorization policies
-- Existing authentication tests
-
-Also inspect any existing commands or services responsible for:
-
-- Creating an administrator.
-- Checking whether an administrator already exists.
-- Updating administrator credentials.
-- Initializing development databases.
-- Loading development secrets.
-- Restoring persisted configuration.
-
-The repository is the source of truth.
-
-Do not assume the setup script and application use the same credential storage mechanism.
-
-## 2. Reproduce the Failure
-
-Reproduce the issue using the supported development workflow.
-
-Expected sequence:
-
-```text
-Run setup-dev.ps1
-        |
-        v
-Development configuration initialized
-        |
-        v
-Administrator credentials provisioned
-        |
-        v
-Launch Lantern through IDE
-        |
-        v
-Open administrator login page
-        |
-        v
-Submit credentials
-        |
-        v
-Authentication succeeds
-```
-
-Determine exactly where this sequence fails.
-
-### Required investigation
-
-Identify:
-
-1. Where the username is stored.
-2. Where the password or password hash is stored.
-3. Whether the setup script creates an actual administrator record.
-4. Whether provisioning is deferred until application startup.
-5. Whether environment variables are required.
-6. Whether the IDE supplies those environment variables.
-7. Which SQLite database is opened.
-8. Whether the administrator record exists.
-9. Whether password verification succeeds.
-10. Whether authentication cookies are issued.
-11. Whether authorization succeeds after authentication.
-
-Do not modify credentials until the failure point has been identified.
-
-## 3. Trace Credential Provisioning
-
-Inspect how `setup-dev.ps1` handles administrator credentials.
-
-Determine whether it:
-
-- Generates a password.
-- Prompts for a password.
-- Stores credentials in environment variables.
-- Writes ASP.NET Core User Secrets.
-- Writes a development configuration file.
-- Directly initializes a SQLite administrator record.
-- Invokes an application initialization command.
-- Merely prints credentials without persisting them.
-
-### Critical requirement
-
-**Displaying a username and password is not proof that the administrator account was successfully provisioned.**
-
-Verify that the generated credentials are actually registered with the authentication system.
-
-### Setup success criteria
-
-The script must not report successful administrator provisioning unless the relevant initialization operation has completed successfully.
-
-If provisioning is deferred until first application startup, the script must explicitly distinguish:
-
-```text
-Credentials configured for initial provisioning
-```
-
-from:
-
-```text
-Administrator account successfully created
-```
-
-Do not claim successful account creation before it occurs.
-
-## 4. Investigate Development Configuration Loading
-
-Inspect configuration precedence.
-
-Relevant configuration sources may include:
-
-```text
-appsettings.json
-appsettings.Development.json
-Environment Variables
-ASP.NET Core User Secrets
-Command-Line Arguments
-Development Setup Files
-```
-
-Determine the actual precedence used by Lantern.
-
-### Verify
-
-- `ASPNETCORE_ENVIRONMENT` is set to `Development`.
-- The intended development configuration is loaded.
-- The configured data directory is correct.
-- Administrator provisioning settings are available at the correct stage.
-- Settings are not accidentally overridden.
-- The setup script and application use consistent configuration keys.
-
-### IDE startup
-
-Pay particular attention to the difference between:
-
-```text
-setup-dev.ps1 execution process
+```csharp
+CookieSecurePolicy.Always
 ```
 
 and:
 
-```text
-Visual Studio F5 process
+```csharp
+CookieSecurePolicy.SameAsRequest
 ```
 
-PowerShell environment variables created in one process do not automatically persist into unrelated future IDE processes.
+The reported stack trace references `Program.cs:271`. Inspect the middleware at this location, but do not assume that this middleware is the root cause.
 
-If administrator provisioning depends on environment variables that exist only during setup script execution, determine whether this is the root cause.
+## 3. Fix the Antiforgery Configuration
 
-### Required behavior
+### 3.1 Root Cause
 
-The development workflow must not depend on undocumented environment variable propagation between separate processes.
-
-## 5. Verify SQLite Database Identity
-
-Inspect the actual development database path.
-
-For example:
+The following exception occurs during Blazor component rendering and component state persistence:
 
 ```text
-<RepositoryRoot>/.lantern-dev/database/
+System.InvalidOperationException:
+The antiforgery system has the configuration value
+AntiforgeryOptions.Cookie.SecurePolicy = Always,
+but the current request is not an SSL request.
 ```
 
-The exact path must be determined from the implementation.
+The application must not enforce HTTPS-only cookies merely because it runs in the Production environment.
 
-### Important
+### 3.2 Introduce Explicit HTTPS Configuration
 
-The setup script and Lantern application must use the same intended development database.
+Separate transport security configuration from the ASP.NET Core execution environment.
 
-Investigate possible differences caused by:
+Introduce an explicit configuration setting, unless an equivalent setting already exists:
 
-- Current working directory.
-- Application content root.
-- Visual Studio launch configuration.
-- Relative database paths.
-- Environment-specific configuration.
-- Multiple development data directories.
-- Previous initialization.
-- Windows Service configuration.
+```json
+{
+  "Security": {
+    "RequireHttps": false
+  }
+}
+```
 
-### Required verification
+Support the following behavior:
 
-Record the effective database path used by:
+- When `RequireHttps` is `false`, allow HTTP and HTTPS requests using `CookieSecurePolicy.SameAsRequest`.
+- When `RequireHttps` is `true`, require HTTPS and use `CookieSecurePolicy.Always`.
+- Do not allow the environment name alone to determine the transport security policy.
 
-1. Development setup.
-2. IDE startup.
-3. Administrator repository.
-4. Authentication service.
+Reuse the existing configuration architecture rather than introducing redundant configuration classes or settings.
 
-Compare the canonical paths.
+### 3.3 Apply a Consistent Cookie Policy
 
-Do not log database credentials or other secrets.
+Apply the configured transport security policy consistently to:
 
-### Existing database
+- Antiforgery cookies
+- Authentication cookies
+- Session cookies, if applicable
+- Global cookie policy middleware
 
-If an administrator record already exists, determine whether the provisioning process intentionally skips account creation.
+Ensure that no later configuration overrides the selected secure policy.
 
-Do not assume newly generated credentials replace an existing administrator password.
+Preserve existing cookie expiration, SameSite, HttpOnly, authentication, and authorization behavior.
 
-## 6. Investigate Existing Administrator State
+Do not disable antiforgery validation.
 
-Inspect administrator persistence.
+Do not set `CookieSecurePolicy.None` globally as a workaround.
 
-Determine:
+### 3.4 HTTPS Middleware
 
-- Whether an administrator account exists.
-- Whether its normalized username matches the configured username.
-- Whether its password hash is populated.
-- Whether the account is enabled.
-- Whether multiple administrator records exist unexpectedly.
-- Whether the account was created by an earlier development run.
+Ensure that the following middleware is consistent with the configured deployment mode:
 
-### Existing account handling
+- HTTPS redirection
+- HSTS
+- Forwarded headers
 
-If the database already contains an administrator, the setup script must not generate and display a new password while silently leaving the old password unchanged.
+When HTTPS is required, validate that a usable HTTPS endpoint or trusted TLS-terminating reverse proxy is configured.
 
-Choose a clear, consistent behavior.
+Do not redirect users to an unavailable HTTPS endpoint.
 
-Recommended options:
+Do not trust forwarded headers from arbitrary clients.
 
-**Initial provisioning**
+## 4. Verify Administration UI Functionality
 
-Create an administrator only when the account does not exist.
+Verify the administration UI in the Production environment.
 
-**Existing administrator**
+Test the following operations:
 
-Preserve the account and inform the developer that provisioning was skipped.
+- Access the administrator login page.
+- Log in using valid administrator credentials.
+- Navigate to administration pages.
+- Submit forms protected by antiforgery tokens.
+- Modify and save administration settings.
+- Log out and log in again.
+- Refresh administration pages.
+- Establish Blazor interactive server connections.
+- Verify that administrator authorization remains enforced.
 
-**Explicit credential reset**
+There must be no antiforgery exceptions during component rendering or component state persistence.
 
-Provide a separate authenticated or locally authorized development reset operation.
+## 5. Investigate Meilisearch Process Crashes
 
-Do not automatically overwrite existing credentials during every setup execution.
+The release package reports:
 
-## 7. Audit Password Hashing and Verification
+```text
+Meilisearch process exited with code 1.
+Meilisearch has crashed 3 time(s)
+and will not be restarted automatically.
+```
 
-Inspect the password hashing implementation.
+Investigate this independently from the administration UI failure.
+
+### 5.1 Improve Process Diagnostics
+
+Ensure that `MeilisearchProcessManager` captures and logs:
+
+- Executable path
+- Working directory
+- Sanitized startup arguments
+- Database directory
+- Configured listening address and port
+- Standard output
+- Standard error
+- Process exit code
+- Startup duration
+- Restart attempt count
+- Last known health-check result
+
+Never expose the Meilisearch Master Key, API keys, or other credentials in logs.
+
+Ensure that redirected output streams are drained correctly and cannot block the child process.
+
+### 5.2 Investigate Release-Specific Differences
+
+Check:
+
+- Executable packaging and architecture compatibility
+- Working directory resolution
+- Relative and absolute paths
+- Database directory permissions
+- Port conflicts
+- Master Key loading
+- Secret storage compatibility
+- Meilisearch version compatibility
+- Existing database compatibility
+- Production configuration overrides
+- Startup and health-check timing
+
+Compare the behavior of the published release package against the development build.
+
+Do not delete or reset an existing database automatically.
+
+### 5.3 Restart Behavior
+
+Preserve bounded restart behavior.
+
+Do not increase the restart limit merely to hide repeated crashes.
+
+When the restart limit is reached, expose an actionable failure reason through application logs and the administration status page.
+
+## 6. Investigate Embedding Runtime Warnings
+
+Investigate the following warnings:
+
+```text
+decode: cannot decode batches with this context
+(calling encode() instead)
+
+init: embeddings required but some input tokens
+were not marked as outputs -> overriding
+```
+
+Inspect the LlamaPure integration and the embedding model execution path.
 
 Verify:
 
-- A supported password hashing mechanism is used.
-- Passwords are not stored in plaintext.
-- Password hashing and verification use compatible formats.
-- Password normalization is consistent.
-- Input is not accidentally truncated.
-- No extra newline characters are included.
-- No unexpected whitespace is appended.
-- Password verification handles existing stored hashes correctly.
+- Model architecture detection
+- Encoder and decoder capabilities
+- Correct selection of `llama_encode()` and `llama_decode()`
+- Embedding context initialization
+- Batch construction
+- Output-token flags
+- Pooling configuration
+- Embedding dimensions
+- Embedding normalization
 
-### PowerShell considerations
+Do not change the model execution path solely to suppress warnings.
 
-Inspect whether the script introduces:
+Compare generated embeddings against the reference embedding implementation.
 
-- Trailing newlines.
-- Quoting problems.
-- Encoding differences.
-- Incorrect environment variable values.
-- Unexpected string transformations.
+Verify that document indexing and hybrid search continue to work correctly.
 
-### .NET considerations
+Treat these warnings as an independent investigation unless evidence establishes a relationship with another failure.
 
-Inspect whether application code:
+## 7. Release Package Verification
 
-- Hashes the password twice.
-- Compares plaintext with a hash.
-- Uses inconsistent password hashing options.
-- Uses incorrect hash serialization.
-- Accidentally reads a different credential field.
+Test the actual published release package, not only `dotnet run` or IDE debugging.
 
-Do not replace the password hashing implementation without identifying a genuine defect.
+Test on both Windows and Linux.
 
-Preserve compatibility with existing valid administrator records.
+The following deployment configurations must be covered:
 
-## 8. Audit the Login Flow
+| Environment | Transport | RequireHttps | Expected |
+|---|---|---|---|
+| Development | HTTP | false | Success |
+| Development | HTTPS | false | Success |
+| Production | HTTP | false | Success |
+| Production | HTTPS | true | Success |
+| Production | Reverse proxy HTTPS | true | Success |
+| Production | HTTP | true | Rejected or redirected |
 
-Trace the login request through the application.
+For Production HTTP tests:
 
-Conceptually:
+- Remove `ASPNETCORE_ENVIRONMENT` and `DOTNET_ENVIRONMENT` overrides.
+- Confirm that the application actually runs in Production.
+- Use the configuration distributed with the release package.
+- Verify administrator login and authenticated form submissions.
+- Verify Meilisearch startup and indexing.
+- Verify keyword and hybrid search.
 
-```text
-Login Form
-    |
-    v
-Authentication Endpoint / Handler
-    |
-    v
-Administrator Lookup
-    |
-    v
-Password Verification
-    |
-    v
-Authentication Ticket
-    |
-    v
-Cookie Issuance
-    |
-    v
-Authorized Administration Page
-```
+Use isolated test data directories.
 
-Determine whether the failure occurs during:
+## 8. Automated Regression Tests
 
-1. Input validation.
-2. Administrator lookup.
-3. Password verification.
-4. Account state validation.
-5. Authentication ticket creation.
-6. Cookie issuance.
-7. Cookie transmission.
-8. Cookie validation.
-9. Authorization.
+Add automated regression tests covering:
 
-### Important
+- Production HTTP antiforgery token generation.
+- Production HTTP administrator login.
+- Successful authenticated form submission with a valid antiforgery token.
+- Rejection of invalid or missing antiforgery tokens.
+- Secure cookie attributes when using HTTPS.
+- HTTP rejection or redirection when HTTPS is required.
+- Untrusted forwarded-header rejection.
+- Meilisearch startup failure diagnostics.
+- Release package startup without development environment overrides.
 
-Do not treat every authentication or authorization failure as an incorrect password.
+Add a release-package smoke test to GitHub Actions where practical.
 
-Inspect the precise failure location.
+A successful compilation alone is not sufficient.
 
-### Cookie authentication
+## 9. Documentation Updates
 
-Verify:
+Update the English and Japanese documentation, including:
 
-- Authentication scheme.
-- Cookie registration.
-- Login endpoint behavior.
-- `HttpOnly`.
-- `SameSite`.
-- `Secure`.
-- Development HTTP compatibility.
-- Cookie expiration.
-- Correct redirect behavior.
+- Quick Start
+- Installation guide
+- Administrator guide
+- Configuration reference
+- HTTPS deployment guide
+- Reverse proxy configuration
+- Troubleshooting guide
 
-If development uses HTTP on loopback, verify that cookie security configuration is consistent with the intended development workflow.
+Document that:
 
-Do not weaken production cookie security to fix local debugging.
+- Production is the normal release execution environment.
+- Setting Development is not a supported production workaround.
+- HTTP operation is intended for explicitly configured local or isolated trusted deployments.
+- HTTPS is strongly recommended for network-accessible deployments.
+- HTTPS requirements are controlled independently of the execution environment.
 
-### Blazor Interactive Server
+Update the distributed example configuration files.
 
-If login is implemented through an interactive component, verify that authentication state and cookie issuance use a supported ASP.NET Core pattern.
+## 10. Prohibited Workarounds
 
-Cookie sign-in must occur in a valid HTTP response context.
+Do not:
 
-Do not assume that an established Blazor interactive circuit can always issue new authentication cookies.
+- Force `ASPNETCORE_ENVIRONMENT=Development`.
+- Modify release startup scripts to force Development mode.
+- Disable antiforgery protection.
+- Disable authentication or authorization.
+- Globally remove secure cookie attributes.
+- Trust arbitrary reverse proxy headers.
+- Suppress Meilisearch process errors.
+- Introduce unlimited process restart loops.
+- Delete existing databases without explicit authorization.
+- Suppress embedding warnings without investigating their cause.
 
-## 9. Improve Authentication Diagnostics
-
-Add useful development diagnostics.
-
-### Requirements
-
-- Log authentication subsystem failures.
-- Identify whether provisioning occurred.
-- Identify the development database location.
-- Log whether administrator lookup succeeded, where safe.
-- Distinguish password verification failure from cookie or authorization failure in protected diagnostics.
-- Avoid logging sensitive values.
-
-### Never log
-
-- Plaintext passwords.
-- Generated passwords.
-- Password hashes.
-- Authentication cookies.
-- Session tokens.
-- Secret keys.
-- Complete authentication configuration objects.
-
-### User-facing behavior
-
-Keep login failure messages generic.
-
-Do not reveal whether a username exists or whether a password is incorrect.
-
-Detailed diagnostics belong in protected server-side logs.
-
-## 10. Fix Development Administrator Provisioning
-
-Implement the smallest reliable correction based on the identified root cause.
-
-### Preferred behavior
-
-The development setup should:
-
-1. Resolve the intended development data directory.
-2. Initialize development configuration.
-3. Initialize or validate the development database.
-4. Determine whether an administrator exists.
-5. Provision the administrator through the application's established security service when required.
-6. Verify provisioning succeeded.
-7. Report the result accurately.
-
-### Important
-
-Do not duplicate password hashing logic in PowerShell.
-
-Prefer invoking an application-level provisioning operation or reusing the existing credential management service.
-
-### New development installation
-
-Provide a clear, secure one-time administrator initialization workflow.
-
-### Existing development installation
-
-Do not silently overwrite the existing administrator.
-
-If credentials must be reset, require an explicit action.
-
-### Noninteractive IDE startup
-
-Once the account has been provisioned, Visual Studio F5 must work without repeatedly supplying administrator credentials through environment variables.
-
-## 11. Provide a Safe Development Credential Reset
-
-If no supported credential recovery mechanism exists, implement a narrowly scoped development reset command.
-
-Suggested invocation:
-
-```powershell
-.\scripts\setup-dev.ps1 -ResetAdmin
-```
-
-This is illustrative; adapt to existing script conventions.
-
-### Requirements
-
-- Explicit opt-in.
-- Development environment only.
-- Canonical database path validation.
-- Protection against production database access.
-- Reuse of the existing password hashing implementation.
-- No database deletion.
-- No modification of crawler or search data.
-- No modification of unrelated administrator accounts.
-- Clear success and failure messages.
-
-### Security
-
-Do not implement an unauthenticated web-based password reset endpoint.
-
-Do not allow a development reset command to operate on production databases.
-
-Do not introduce a hardcoded fallback password.
-
-Do not print an existing password.
-
-If a generated temporary password must be displayed, show it only in the authorized interactive setup context and avoid writing it to logs.
-
-## 12. Preserve Existing Development Data
-
-Do not solve the issue using:
-
-```text
-Delete .lantern-dev
-Delete SQLite database
-Drop administrator tables
-Recreate database
-Reset all application settings
-```
-
-These are not acceptable default fixes.
-
-### Requirements
-
-- Preserve crawler definitions.
-- Preserve search categories.
-- Preserve job history.
-- Preserve schedules.
-- Preserve indexed documents.
-- Preserve Meilisearch state.
-
-Credential repair must be isolated from unrelated application data.
-
-## 13. Automated Tests
-
-Add targeted regression tests.
-
-### Provisioning tests
-
-1. Fresh development database.
-2. First administrator creation.
-3. Successful password verification.
-4. Repeated setup execution.
-5. Existing administrator preservation.
-6. Explicit password reset.
-7. Invalid password input.
-8. Missing configuration.
-9. Incorrect database path.
-10. Production database protection.
-
-### Authentication tests
-
-1. Valid administrator credentials.
-2. Invalid password.
-3. Unknown username.
-4. Disabled account.
-5. Correct password hash verification.
-6. Successful cookie issuance.
-7. Authorized administration access.
-8. Invalid session.
-9. Logout.
-10. Development HTTP behavior.
-
-### Integration tests
-
-Use real SQLite.
-
-Test the complete provisioning and login flow through the actual application authentication services.
-
-Do not rely exclusively on mocked repositories.
-
-### IDE integration
-
-Verify:
-
-1. Run `setup-dev.ps1`.
-2. Start Lantern using Visual Studio F5.
-3. Open the login page.
-4. Authenticate using the provisioned development administrator.
-5. Access the administrator dashboard.
-6. Restart Lantern.
-7. Authenticate again without rerunning setup.
-
-### Security regression
-
-Verify that:
-
-- Production accounts are unaffected.
-- No plaintext password is persisted.
-- Credential reset requires explicit authorization.
-- Authentication failures do not leak account existence.
-- Existing administrator sessions follow the documented behavior after password reset.
-
-## 14. Documentation Updates
-
-Update the development documentation.
-
-Relevant files may include:
-
-```text
-docs/development.md
-docs/en/development.md
-docs/ja/development.md
-README.md
-```
-
-Follow the existing repository documentation structure.
-
-### Document
-
-- How development administrator provisioning works.
-- Where the development database is stored.
-- Whether credentials are generated or entered.
-- Whether setup must be run once.
-- What happens when an administrator already exists.
-- How to reset development credentials safely.
-- How to start Lantern with Visual Studio.
-- How to sign in to the administrator UI.
-- How to troubleshoot login failures.
-
-### Important
-
-Do not document a reset command until it actually exists and has been tested.
-
-Do not include real passwords in documentation.
-
-## 15. Acceptance Criteria
+## 11. Acceptance Criteria
 
 The task is complete when:
 
-- The root cause of the failed administrator login is identified.
-- Development setup and application startup use the intended configuration.
-- The effective SQLite database is consistent.
-- First-run administrator provisioning works.
-- The provisioned password successfully verifies.
-- Login succeeds through the actual Web UI.
-- Authentication cookies work.
-- Authorized administration pages are accessible.
-- Existing administrator credentials are not silently overwritten.
-- Repeated setup execution is safe.
-- Explicit development credential recovery works if implemented.
-- Production authentication remains secure.
-- Existing development data is preserved.
-- Automated tests pass.
-- Developer documentation is accurate.
+1. The release package starts successfully in Production.
+2. The Admin UI works over HTTP when explicitly permitted.
+3. HTTPS deployments retain secure cookie attributes.
+4. Antiforgery protection remains functional.
+5. Administrator authentication and authorization remain functional.
+6. Meilisearch startup failures provide actionable diagnostic information.
+7. The Meilisearch crash root cause is identified and fixed, or any remaining blocker is explicitly documented.
+8. Embedding warnings are investigated and their impact is verified.
+9. Keyword and hybrid search remain functional.
+10. Regression tests pass.
+11. Windows and Linux release packages are verified.
+12. Documentation accurately describes the supported deployment modes.
 
-Do not declare success based only on database insertion or password verification tests.
+## 12. Implementation Report
 
-Verify actual web authentication.
+Provide a final report containing:
 
-## 16. Required Completion Report
+- Root cause of each reported issue.
+- Modified files.
+- Configuration changes.
+- Security implications.
+- Regression tests added.
+- Windows and Linux verification results.
+- Release package verification results.
+- Remaining limitations or unresolved issues.
 
-After implementation, provide:
-
-### A. Root cause
-
-Explain exactly why the credentials produced by `setup-dev.ps1` failed to authenticate.
-
-### B. Provisioning flow
-
-Describe how the initial administrator is created and where its credentials are stored.
-
-### C. Configuration and database verification
-
-Report the effective configuration sources and development database path.
-
-Do not reveal secrets.
-
-### D. Authentication flow
-
-Explain which stage failed and how it was corrected.
-
-### E. Files changed
-
-List created and modified files.
-
-### F. Credential recovery
-
-Describe any supported development administrator reset mechanism.
-
-### G. Test results
-
-Report actual commands executed and test outcomes.
-
-Distinguish:
-
-- Passed.
-- Failed.
-- Skipped.
-- Not executed.
-
-### H. IDE verification
-
-Describe the actual Visual Studio login test.
-
-Do not claim successful IDE login unless it was tested.
-
-### I. Remaining limitations
-
-Document unresolved authentication or provisioning issues.
-
----
-
-## Final Instructions
-
-Investigate the development administrator login failure in Lantern.
-
-Trace the credentials from `scripts/setup-dev.ps1` through configuration, database provisioning, password hashing, login handling, cookie authentication, and authorization.
-
-Determine whether the setup script actually creates the administrator account or merely configures credentials for later initialization.
-
-Verify that setup and IDE startup reference the same development database.
-
-Check for existing administrator accounts that cause new credentials to be ignored.
-
-Correct configuration propagation, provisioning, password verification, or cookie handling defects as necessary.
-
-Preserve existing development data.
-
-Provide an explicit, safe development-only credential reset procedure if required.
-
-Do not weaken production authentication.
-
-Do not log or expose real credentials.
-
-Update developer documentation and add regression tests.
-
-**The primary success condition is that a developer can run `setup-dev.ps1`, start Lantern using Visual Studio F5, sign in successfully using the configured development administrator credentials, restart the application, and continue using the same account without repeating setup or resetting the database.**
+Clearly distinguish verified fixes from suspected causes.

@@ -32,7 +32,7 @@ On Windows x64 with .NET 10 and PowerShell, after qualification:
 python scripts/validate_release.py --version 0.1.0 --runtime win-x64
 ```
 
-On Linux x64 with .NET 10, Bash, `curl`, `jq`, and Debian's `dpkg-deb`:
+Use .NET 10, Bash, `curl`, `jq`, `patchelf`, and Debian's `dpkg-deb` to build on Linux x64.
 
 ```bash
 bash scripts/Build-Release.sh 0.1.0

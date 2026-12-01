@@ -78,7 +78,21 @@ There is no automated health-check endpoint in v1.0. Manual verification:
 | Limit | Value |
 |-------|-------|
 | Query max length | 500 characters |
-| Results per page | 10 |
+| Results per page | 10 for Keyword, 20 for Hybrid |
+
+Hybrid search groups the ranked chunks by `documentId` in Meilisearch. Lantern
+shows how many documents are on the current page and uses one additional
+distinct hit to decide whether to show Next. The bundled Meilisearch version
+can include ungrouped chunks in its Hybrid totals and facet distributions.
+Lantern does not use those fields for Hybrid counts or page navigation. The
+index's `pagination.maxTotalHits` still bounds the results users can browse.
+
+Existing Lantern chunk indexes already have `documentId` in their filterable
+attributes. The search-time setting needs no index rebuild or data migration.
+For a separately managed chunk index, ensure `documentId` is filterable and
+contains one nonempty canonical document ID per chunk. Lantern excludes chunks
+with absent, null, or empty IDs. Recrawl the affected source from the crawler
+details page to restore those chunks and populate any missing file metadata.
 
 ---
 
@@ -88,12 +102,27 @@ There is no automated health-check endpoint in v1.0. Manual verification:
 
 **Symptom**: Search returns "Search is temporarily unavailable." The admin index status page shows "Could not reach".
 
-**Cause**: Meilisearch process is not running, or the configured URL is wrong.
+For a managed instance, check **System Status** and the startup records for the
+child's stdout and stderr, exit code, last health result, and restart attempt.
+Verify that the pinned binary matches the platform, the configured port is
+available, the service account can access the executable, database and master
+key file, and `Meilisearch:Url` matches the address and port. The bundled process
+uses the executable's directory as its working directory and resolves relative
+process paths from Lantern's binary directory.
 
-**Recovery**:
-1. Start Meilisearch.
-2. Verify `Meilisearch:Url` in configuration matches the binding address.
-3. Crawler jobs that failed during the outage can be retried from the Jobs admin page.
+If the child reports an incompatible database version, preserve the database
+and follow the version-specific Meilisearch migration or backup recovery
+procedure. After correcting the error, restart Lantern if the bounded attempts
+are exhausted. Retry failed crawler jobs from the Jobs administration page.
+
+### Administration sign-in fails over HTTP
+
+Confirm the release runs in `Production` and check the effective
+`Security:RequireHttps` setting. Plain HTTP with `true` returns HTTP 400. Use
+the public HTTPS URL and, for a reverse proxy, verify both forwarded headers are
+overwritten and the immediate peer IP is in `Security:TrustedProxies`. Local
+isolated installations can enable HTTP with `false`. Check that cookies are
+enabled and reload the sign-in form after changing the transport policy.
 
 ### Embedding server unavailable
 

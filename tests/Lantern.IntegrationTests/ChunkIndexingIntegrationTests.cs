@@ -120,6 +120,16 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
                 Title = "Old Title",
                 Content = "Old content.",
                 ChunkIndex = 0
+            },
+            new SearchChunk
+            {
+                Id = ChunkIdentity.Generate(docId, 1),
+                DocumentId = docId,
+                SourceId = "test-source",
+                SourceType = "test",
+                Title = "Old Title",
+                Content = "Obsolete content.",
+                ChunkIndex = 1
             }
         };
         SearchChunk[] newChunks = new[]
@@ -136,10 +146,25 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
             }
         };
 
-        await _service.UpsertChunksAsync(oldChunks);
-        await _service.ReplaceDocumentChunksAsync(docId, newChunks);
+        var index = Client.Index(_chunkIndex);
+        var initial = await _service.ReplaceDocumentChunksAsync(docId, oldChunks);
+        Assert.Equal(TaskInfoStatus.Succeeded, (await Client.WaitForTaskAsync(initial!.Value)).Status);
+        Assert.Equal(2, (await index.GetStatsAsync()).NumberOfDocuments);
 
-        // No exception = success
-        Assert.True(true);
+        // Repeated indexing replaces existing IDs rather than appending chunks.
+        var repeat = await _service.ReplaceDocumentChunksAsync(docId, oldChunks);
+        Assert.Equal(TaskInfoStatus.Succeeded, (await Client.WaitForTaskAsync(repeat!.Value)).Status);
+        Assert.Equal(2, (await index.GetStatsAsync()).NumberOfDocuments);
+
+        var replacement = await _service.ReplaceDocumentChunksAsync(docId, newChunks);
+        Assert.Equal(TaskInfoStatus.Succeeded, (await Client.WaitForTaskAsync(replacement!.Value)).Status);
+        Assert.Equal(1, (await index.GetStatsAsync()).NumberOfDocuments);
+        Assert.Equal("New content.", (await index.GetDocumentAsync<SearchChunk>(newChunks[0].Id)).Content);
+        await Assert.ThrowsAsync<MeilisearchApiError>(() => index.GetDocumentAsync<SearchChunk>(oldChunks[1].Id));
+
+        await _service.DeleteChunksByDocumentAsync(docId);
+        // Wait for a following task on the same index before verifying the async delete.
+        await _session.WaitForSuccessAsync(await index.UpdatePaginationAsync(new Pagination { MaxTotalHits = 1000 }));
+        Assert.Equal(0, (await index.GetStatsAsync()).NumberOfDocuments);
     }
 }

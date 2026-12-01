@@ -157,12 +157,33 @@ jobs:
       - name: Publish and package Linux x64
         if: matrix.runtime == 'linux-x64'
         shell: bash
-        run: bash scripts/Build-Release.sh "$RELEASE_VERSION" source artifacts/release
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf
+          bash scripts/Build-Release.sh "$RELEASE_VERSION" source artifacts/release
 
       - name: Validate package and checksum
         run: >-
           python scripts/validate_release.py --version "${{ env.RELEASE_VERSION }}"
           --runtime "${{ matrix.runtime }}" --commit "${{ env.RELEASE_COMMIT }}"
+
+      - name: Smoke test the extracted Production release
+        shell: bash
+        run: |
+          mkdir -p artifacts/release-smoke
+          archive="artifacts/release/Lantern-${RELEASE_VERSION}-${{ matrix.runtime }}.${{ matrix.extension }}"
+          case "${{ matrix.extension }}" in
+            zip) python -m zipfile -e "$archive" artifacts/release-smoke ;;
+            tar.gz) tar -xzf "$archive" -C artifacts/release-smoke ;;
+          esac
+          tls=()
+          if [[ "${{ matrix.runtime }}" == linux-x64 ]]; then
+            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
+              -addext subjectAltName=IP:127.0.0.1 \
+              -keyout artifacts/transport-key.pem -out artifacts/transport-cert.pem
+            tls=(--cert artifacts/transport-cert.pem --cert-key artifacts/transport-key.pem)
+          fi
+          python source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}"
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4

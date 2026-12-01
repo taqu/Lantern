@@ -36,7 +36,11 @@ local AI-powered semantic search — entirely offline, with no cloud dependencie
 
 5. Open the URL displayed by Lantern in your browser.
 
+Release packages run in `Production` by default. The default loopback HTTP
+listener is for local use. Configure HTTPS before opening network access.
+
 See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service setup, and advanced configuration.
+[日本語のクイックスタートと運用ガイド](docs/deployment.ja.md)
 
 ---
 
@@ -50,6 +54,7 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service
 | [operations.md](docs/operations.md) | Operations reference |
 | [backup-recovery.md](docs/backup-recovery.md) | Backup and restore |
 | [security.md](docs/security.md) | Security model |
+| [deployment.ja.md](docs/deployment.ja.md) | インストール、管理、HTTPS、トラブルシューティング |
 | [dependencies.md](docs/dependencies.md) | Third-party components and licenses |
 | [Release](docs/release.md) / [日本語](docs/release.ja.md) | Building and verifying release packages |
 

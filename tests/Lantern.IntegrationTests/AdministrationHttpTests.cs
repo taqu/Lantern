@@ -27,6 +27,8 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         _client.Dispose();
         await _factory.DisposeAsync();
         OfflineLanternHost.ClearDatabasePool(_directory);
+        OfflineLanternHost.ClearDatabasePool(Path.Combine(_directory, "transport"));
+        OfflineLanternHost.ClearDatabasePool(Path.Combine(_directory, "proxy"));
         Directory.Delete(_directory, true);
     }
 
@@ -69,7 +71,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
     public async Task SettingsAccountAndAuthenticationKeysSurviveHostRestart()
     {
         HttpResponseMessage login = await LoginAsync();
-        string cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("__Host-Lantern.Admin="));
+        string cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("Lantern.Admin="));
         await PostAsync("/admin/actions/settings", await TokenAsync("/admin/settings"), ("displayName", "Persistent Portal"));
         _client.Dispose();
         await _factory.DisposeAsync();
@@ -112,7 +114,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         Assert.Equal("/account/login?invalid=true", (await LoginAsync("wrong")).Headers.Location!.ToString());
         HttpResponseMessage login = await LoginAsync();
         Assert.Equal("/admin", login.Headers.Location!.ToString());
-        string cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("__Host-Lantern.Admin="));
+        string cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("Lantern.Admin="));
         Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
@@ -124,6 +126,7 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         Assert.DoesNotContain(OfflineLanternHost.ApiKey, settingsHtml, StringComparison.Ordinal);
         HttpResponseMessage noCsrf = await _client.PostAsync("/admin/actions/settings", new FormUrlEncodedContent(new Dictionary<string, string> { ["displayName"] = "CSRF" }));
         Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/admin/actions/settings", "invalid", ("displayName", "CSRF"))).StatusCode);
         Assert.Equal("/admin/settings?saved=true", (await PostAsync("/admin/actions/settings", await TokenAsync("/admin/settings"), ("displayName", "社内 Portal"))).Headers.Location!.ToString());
         Assert.Contains("社内 Portal", WebUtility.HtmlDecode(await _client.GetStringAsync("/search")));
         HttpResponseMessage invalid = await PostAsync("/admin/actions/settings", await TokenAsync("/admin/settings"), ("displayName", " "));
@@ -136,6 +139,73 @@ public sealed class AdministrationHttpTests : IAsyncLifetime
         using HttpClient replay = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), HandleCookies = false, AllowAutoRedirect = false });
         replay.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
         Assert.Equal(HttpStatusCode.Redirect, (await replay.GetAsync("/admin/settings")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("http", false)]
+    [InlineData("https", false)]
+    [InlineData("https", true)]
+    public async Task AdminCookiesAndFormsFollowTransport(string scheme, bool requireHttps)
+    {
+        await using var host = new OfflineLanternHost(
+            Path.Combine(_directory, "transport"), requireHttps: requireHttps,
+            trustedProxy: requireHttps ? "192.0.2.10" : null);
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri($"{scheme}://lantern.example"),
+            AllowAutoRedirect = false
+        });
+        await host.Services.GetRequiredService<AdministratorAuthentication>().ProvisionAsync("admin", "http-test-long-password");
+        using var anonymous = await client.GetAsync("/admin/settings");
+        Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+        using var page = await client.GetAsync("/account/login");
+        page.EnsureSuccessStatusCode();
+        Assert.Equal(requireHttps, page.Headers.Contains("Strict-Transport-Security"));
+        Assert.Equal(scheme == "https", page.Headers.GetValues("Set-Cookie").Single(c =>
+            c.StartsWith(".AspNetCore.Antiforgery", StringComparison.Ordinal)).Contains("; secure", StringComparison.OrdinalIgnoreCase));
+
+        async Task<HttpResponseMessage> SubmitAsync(HttpResponseMessage form, string path, params (string, string)[] fields)
+        {
+            string html = await form.Content.ReadAsStringAsync();
+            string token = WebUtility.HtmlDecode(Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value);
+            Assert.NotEmpty(token);
+            return await client.PostAsync(path, new FormUrlEncodedContent(fields.Select(f => new KeyValuePair<string, string>(f.Item1, f.Item2))
+                .Append(new("__RequestVerificationToken", token))));
+        }
+
+        using var login = await SubmitAsync(page, "/account/sign-in", ("username", "admin"), ("password", "http-test-long-password"));
+        Assert.Equal("/admin", login.Headers.Location?.OriginalString);
+        string name = requireHttps ? "__Host-Lantern.Admin=" : "Lantern.Admin=";
+        Assert.Equal(scheme == "https", login.Headers.GetValues("Set-Cookie").Single(c =>
+            c.StartsWith(name, StringComparison.Ordinal)).Contains("; secure", StringComparison.OrdinalIgnoreCase));
+        using var settings = await client.GetAsync("/admin/settings");
+        settings.EnsureSuccessStatusCode();
+        using var saved = await SubmitAsync(settings, "/admin/actions/settings", ("displayName", "Transport Verification"));
+        Assert.Equal("/admin/settings?saved=true", saved.Headers.Location?.OriginalString);
+        Assert.Contains("Transport Verification", await client.GetStringAsync("/admin/settings"));
+    }
+
+    [Theory]
+    [InlineData("192.0.2.10", "https", 200)]
+    [InlineData("192.0.2.10", "http", 400)]
+    [InlineData("192.0.2.11", "https", 400)]
+    [InlineData(null, "https", 400)]
+    public async Task HttpsRequiredTrustsOnlyTheConfiguredProxy(string? remoteAddress, string forwardedScheme, int expected)
+    {
+        string directory = Path.Combine(_directory, "proxy");
+        await using var host = new OfflineLanternHost(directory, requireHttps: true, trustedProxy: "192.0.2.10");
+        var response = await host.Server.SendAsync(context =>
+        {
+            context.Connection.RemoteIpAddress = remoteAddress == null ? null : IPAddress.Parse(remoteAddress);
+            context.Request.Scheme = "http";
+            context.Request.Host = new("lantern.example");
+            context.Request.Path = "/account/login";
+            context.Request.Headers["X-Forwarded-For"] = "198.51.100.12";
+            context.Request.Headers["X-Forwarded-Proto"] = forwardedScheme;
+        });
+        Assert.Equal(expected, response.Response.StatusCode);
+        if (expected == 200)
+            Assert.Contains("; secure", response.Response.Headers.SetCookie.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

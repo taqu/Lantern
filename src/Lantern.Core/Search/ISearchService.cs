@@ -11,6 +11,12 @@ public interface ISearchService
         int page,
         CancellationToken cancellationToken = default);
 
+    Task<SearchPageResponse> SearchPageAsync(
+        string query,
+        int page,
+        SearchFilters? filters,
+        CancellationToken cancellationToken);
+
     // Phase 3.5: hybrid search over chunk index
     Task<SearchPageResponse> SearchChunksPageAsync(string query, int page, SearchMode mode, CancellationToken cancellationToken = default);
 
