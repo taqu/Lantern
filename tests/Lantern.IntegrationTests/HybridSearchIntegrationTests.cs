@@ -344,7 +344,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.False(last.HasNextPage);
         Assert.Null(first.TotalHits);
 
-        SearchPageItem[] results = [..first.Items, ..second.Items, ..last.Items];
+        SearchPageItem[] results = [.. first.Items, .. second.Items, .. last.Items];
         Assert.Equal(matchingDocuments, results.Select(item => item.Id).Distinct().Count());
         Assert.Equal(matchingDocuments, results.Select(item => item.Path).Distinct().Count());
         Assert.Equal(rankedDocuments.Select(chunk => chunk.DocumentId), results.Select(item => item.Id));
