@@ -202,7 +202,7 @@ def verify_transport(executable, env, log, config_path, config, cert, key, token
     assert "Security:RequireHttps needs a bound Kestrel HTTPS endpoint" in log.read_text(encoding="utf-8")
 
 
-def smoke(package, work, model, cert, key):
+def smoke(package, work, model, cert, key, browser=None):
     suffix = ".exe" if os.name == "nt" else ""
     executable = package / "app" / f"Lantern.Web{suffix}"
     if os.name != "nt":
@@ -243,6 +243,7 @@ def smoke(package, work, model, cert, key):
            if k.upper() not in {"ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LANTERN_DEV_RESET_ADMIN"}}
     env.update(LANTERN_ADMIN_USERNAME="admin", LANTERN_ADMIN_PASSWORD=password)
     client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()))
+    public_client = build_opener(ProxyHandler({}), NoRedirect())
     log = work / "lantern.log"
     failure_log = work / "meili-failure.log"
     transport_log = work / "transport.log"
@@ -272,6 +273,22 @@ def smoke(package, work, model, cert, key):
                                   headers={"Authorization": f"Bearer {master_key}"})
         assert status in {200, 202}, (path, status)
         return json.loads(body)
+
+    def public_search(path, expected_mode=None):
+        status, _, html = request(public_client, web_url + path)
+        assert status == 200, (path, status)
+        modes = re.findall(r'<input\b[^>]*name="search-mode"[^>]*>', html)
+        assert len(modes) == (2 if model else 0), path
+        if model:
+            checked = [mode for mode in modes if re.search(r"\schecked(?:\s|=|>)", mode)]
+            assert len(checked) == 1 and f'value="{expected_mode}"' in checked[0], path
+        return html
+
+    def verify_search_browser(environment):
+        print(f"Checking interactive search in {environment}.", flush=True)
+        subprocess.run(["node", str(Path(__file__).with_name("smoke_search_ui.mjs")),
+                        str(browser), str(work / f"chrome-{environment}"), web_url],
+                       check=True, timeout=120)
 
     try:
         with config_path.open("x", encoding="utf-8") as stream:
@@ -327,7 +344,10 @@ def smoke(package, work, model, cert, key):
 
             eventually(task_finished, process)
             assert meili(f"/indexes/{index}/search", {"q": "quokka"})["hits"][0]["id"] == sample["id"]
-            assert "Quokka rendering" in get("/search?q=quokka")[2]
+            assert request(public_client, web_url + "/admin/settings")[0] == 302
+            public_search("/search", "Keyword")
+            assert "Quokka rendering" in public_search("/search?q=quokka", "Keyword")
+            assert "No documents matched" in public_search("/search?q=nomatch123456", "Keyword")
             if model:
                 chunk_index = config["HybridSearch"]["ChunkIndexName"]
                 uid = meili(f"/indexes/{chunk_index}/documents?primaryKey=id",
@@ -336,12 +356,22 @@ def smoke(package, work, model, cert, key):
                 hybrid = meili(f"/indexes/{chunk_index}/search", {"q": "GPU performance", "hybrid": {
                     "embedder": config["HybridSearch"]["EmbedderName"], "semanticRatio": 1.0}})
                 assert hybrid["hits"][0]["id"] == sample["id"] and hybrid["semanticHitCount"] == 1
-                assert "Quokka rendering" in get("/search?q=GPU%20performance&mode=hybrid")[2]
+                assert "Quokka rendering" in public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid")
                 status, _, body = request(client, embedding_url, payload={"text": "Hello world."})
                 assert status == 200
                 vector = json.loads(body)["embedding"]
                 assert len(vector) == 384 and abs(sum(value * value for value in vector) - 1) < 0.001
                 (work / "embedding.json").write_text(json.dumps(vector), encoding="utf-8")
+                if browser:
+                    fixtures = [dict(sample, id=f"search-ui-{i}", title=f"Smoke category {i} quokka rendering",
+                                     categoryIds=["release-smoke"]) for i in range(12)]
+                    uid = meili(f"/indexes/{index}/documents", fixtures)["taskUid"]
+                    eventually(task_finished, process)
+                    uid = meili(f"/indexes/{chunk_index}/documents",
+                                [dict(fixture, documentId=fixture["id"], sectionTitle="Optimization")
+                                 for fixture in fixtures])["taskUid"]
+                    eventually(task_finished, process)
+                    verify_search_browser("Production")
             if cert:
                 verify_transport(executable, env, transport_log, config_path, config, cert, key, token, password)
                 assert get("/admin/settings")[0] == 302
@@ -361,6 +391,12 @@ def smoke(package, work, model, cert, key):
                 key_path.write_text(master_key, encoding="utf-8")
             diagnostic = log.read_text(encoding="utf-8", errors="replace")
             assert "attempt 3/3" in diagnostic and "attempt 4/3" not in diagnostic
+
+        if browser:
+            dev_env = env | {"ASPNETCORE_ENVIRONMENT": "Development"}
+            with launch(executable, dev_env, work / "lantern-development.log") as process:
+                eventually(ready, process, timeout=120)
+                verify_search_browser("Development")
 
         with socket.socket() as occupied:
             occupied.bind(("127.0.0.1", 0))
@@ -397,15 +433,19 @@ if __name__ == "__main__":
     parser.add_argument("--work-dir", type=Path, help="Create this work directory and retain logs/results")
     parser.add_argument("--cert", type=Path, help="PEM certificate trusted by this test, with SAN IP 127.0.0.1")
     parser.add_argument("--cert-key", type=Path, help="PEM private key for the test certificate")
+    parser.add_argument("--browser", type=Path, help="Chromium executable for interactive search checks (requires Node 22+ and --model)")
     args = parser.parse_args()
     model_path = args.model.resolve(strict=True) if args.model else None
     if bool(args.cert) != bool(args.cert_key):
         parser.error("--cert and --cert-key must be used together")
+    if args.browser and not model_path:
+        parser.error("--browser requires --model")
+    browser_path = args.browser.resolve(strict=True) if args.browser else None
     cert_path = args.cert.resolve(strict=True) if args.cert else None
     key_path = args.cert_key.resolve(strict=True) if args.cert_key else None
     if args.work_dir:
         args.work_dir.mkdir()
-        smoke(args.package.resolve(), args.work_dir.resolve(), model_path, cert_path, key_path)
+        smoke(args.package.resolve(), args.work_dir.resolve(), model_path, cert_path, key_path, browser_path)
     else:
         with tempfile.TemporaryDirectory(prefix="lantern-release-smoke-") as temporary:
-            smoke(args.package.resolve(), Path(temporary), model_path, cert_path, key_path)
+            smoke(args.package.resolve(), Path(temporary), model_path, cert_path, key_path, browser_path)

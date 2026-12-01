@@ -46,10 +46,17 @@ public sealed class MeilisearchSearchService : ISearchService
     // Phase 1: paginated UI search
     // -----------------------------------------------------------------------
 
-    public async Task<SearchPageResponse> SearchPageAsync(
+    public Task<SearchPageResponse> SearchPageAsync(
         string query,
         int page,
         CancellationToken cancellationToken = default)
+        => SearchPageAsync(query, page, null, cancellationToken);
+
+    public async Task<SearchPageResponse> SearchPageAsync(
+        string query,
+        int page,
+        SearchFilters? filters,
+        CancellationToken cancellationToken)
     {
         if (!SearchQueryValidator.IsValid(query))
             return EmptyResponse(query, page);
@@ -67,6 +74,7 @@ public sealed class MeilisearchSearchService : ISearchService
             {
                 Limit = PageSize,
                 Offset = offset,
+                Filter = BuildFilter(filters),
             };
 
             ISearchable<MeiliDocument> searchable = await index.SearchAsync<MeiliDocument>(query, searchQuery, cancellationToken);
@@ -80,7 +88,8 @@ public sealed class MeilisearchSearchService : ISearchService
                 Snippet: BuildSnippet(h.Content),
                 DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant() ?? h.DocumentType ?? h.SourceType?.ToUpperInvariant(),
                 SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt
+                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
+                CategoryIds: h.CategoryIds
             )).ToList();
 
             long totalHits = results.EstimatedTotalHits;
@@ -127,6 +136,9 @@ public sealed class MeilisearchSearchService : ISearchService
         SearchFilters? filters,
         CancellationToken cancellationToken = default)
     {
+        if (mode == SearchMode.Hybrid && !_hybridOptions.Enabled)
+            throw new SearchException("Hybrid search is disabled.");
+
         if (!SearchQueryValidator.IsValid(query))
             return EmptyResponse(query, page);
 
@@ -142,20 +154,10 @@ public sealed class MeilisearchSearchService : ISearchService
             {
                 Limit = PageSize,
                 Offset = offset,
+                Filter = BuildFilter(filters),
             };
 
-            // Build filter expression
-            List<string> filterParts = new List<string>();
-            if (!string.IsNullOrEmpty(filters?.CategoryKey))
-                filterParts.Add($"categoryIds = '{EscapeFilterValue(filters.CategoryKey)}'");
-            if (!string.IsNullOrEmpty(filters?.SourceType))
-                filterParts.Add($"sourceType = '{EscapeFilterValue(filters.SourceType)}'");
-            if (!string.IsNullOrEmpty(filters?.Extension))
-                filterParts.Add($"extension = '{EscapeFilterValue(filters.Extension)}'");
-            if (filterParts.Count > 0)
-                searchQuery.Filter = string.Join(" AND ", filterParts);
-
-            if (mode == SearchMode.Hybrid && _hybridOptions.Enabled)
+            if (mode == SearchMode.Hybrid)
             {
                 searchQuery.Hybrid = new HybridSearch
                 {
@@ -210,6 +212,18 @@ public sealed class MeilisearchSearchService : ISearchService
             _logger.LogError(ex, "HTTP error contacting Meilisearch during SearchChunksPageAsync for query '{Query}'", query);
             throw new SearchException("Could not reach the Meilisearch server.", ex);
         }
+    }
+
+    private static string? BuildFilter(SearchFilters? filters)
+    {
+        List<string> clauses = [];
+        if (!string.IsNullOrEmpty(filters?.CategoryKey))
+            clauses.Add($"categoryIds = '{EscapeFilterValue(filters.CategoryKey)}'");
+        if (!string.IsNullOrEmpty(filters?.SourceType))
+            clauses.Add($"sourceType = '{EscapeFilterValue(filters.SourceType)}'");
+        if (!string.IsNullOrEmpty(filters?.Extension))
+            clauses.Add($"extension = '{EscapeFilterValue(filters.Extension)}'");
+        return clauses.Count == 0 ? null : string.Join(" AND ", clauses);
     }
 
     private static string EscapeFilterValue(string value) =>
