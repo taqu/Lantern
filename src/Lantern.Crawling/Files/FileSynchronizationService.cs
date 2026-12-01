@@ -121,29 +121,7 @@ public sealed class FileSynchronizationService(
             return (FileSyncOutcome.Failed, ex.Message);
         }
 
-        IReadOnlyList<SearchChunk> chunks = categoryIds.Length > 0
-            ? (result.Chunks ?? []).Select(c => new SearchChunk
-            {
-                Id = c.Id,
-                DocumentId = c.DocumentId,
-                SourceId = c.SourceId,
-                SourceType = c.SourceType,
-                Title = c.Title,
-                Content = c.Content,
-                ChunkIndex = c.ChunkIndex,
-                SectionTitle = c.SectionTitle,
-                PageNumber = c.PageNumber,
-                SlideNumber = c.SlideNumber,
-                SheetName = c.SheetName,
-                StartOffset = c.StartOffset,
-                EndOffset = c.EndOffset,
-                Uri = c.Uri,
-                Extension = c.Extension,
-                StartLine = c.StartLine,
-                EndLine = c.EndLine,
-                CategoryIds = categoryIds
-            }).ToList()
-            : result.Chunks ?? [];
+        var chunks = (result.Chunks ?? []).Select(chunk => chunk.WithDocumentMetadata(doc));
 
         int parentTaskUid;
         try

@@ -5,7 +5,8 @@ namespace Lantern.Core.Search;
 /// </summary>
 public sealed record SearchPageResponse(
     IReadOnlyList<SearchPageItem> Items,
-    long TotalHits,
+    long? TotalHits,
     int Page,
     int PageSize,
-    string Query);
+    string Query,
+    bool? HasNextPage = null);

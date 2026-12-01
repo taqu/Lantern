@@ -78,7 +78,21 @@ There is no automated health-check endpoint in v1.0. Manual verification:
 | Limit | Value |
 |-------|-------|
 | Query max length | 500 characters |
-| Results per page | 10 |
+| Results per page | 10 for Keyword, 20 for Hybrid |
+
+Hybrid search groups the ranked chunks by `documentId` in Meilisearch. Lantern
+shows how many documents are on the current page and uses one additional
+distinct hit to decide whether to show Next. The bundled Meilisearch version
+can include ungrouped chunks in its Hybrid totals and facet distributions.
+Lantern does not use those fields for Hybrid counts or page navigation. The
+index's `pagination.maxTotalHits` still bounds the results users can browse.
+
+Existing Lantern chunk indexes already have `documentId` in their filterable
+attributes. The search-time setting needs no index rebuild or data migration.
+For a separately managed chunk index, ensure `documentId` is filterable and
+contains one nonempty canonical document ID per chunk. Lantern excludes chunks
+with absent, null, or empty IDs. Recrawl the affected source from the crawler
+details page to restore those chunks and populate any missing file metadata.
 
 ---
 

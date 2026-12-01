@@ -115,6 +115,8 @@ try {
     })()`);
     const subsequent = { ...hybrid, query: "rendering" };
     await checkPage(subsequent);
+    await evaluate('document.querySelector("#search-input").form.requestSubmit()');
+    await checkPage(subsequent);
     await click(".pagination a:last-child");
     const paginated = { ...subsequent, page: 2 };
     await checkPage(paginated);

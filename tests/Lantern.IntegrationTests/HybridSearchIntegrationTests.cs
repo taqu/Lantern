@@ -129,7 +129,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
         Assert.NotNull(response);
         Assert.True(response.TotalHits > 0, "Expected at least one hit on the chunk index.");
-        Assert.Contains(response.Items, i => i.Id == ChunkIdentity.Generate(docId, 0));
+        Assert.Contains(response.Items, i => i.Id == docId);
     }
 
     // ── Keyword search on chunk index ─────────────────────────────────────────
@@ -150,7 +150,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.NotNull(response);
         Assert.NotNull(response.Items);
         Assert.True(response.TotalHits > 0, "Expected hits for 'lightweight' in chunk content.");
-        Assert.Contains(response.Items, i => i.Id == ChunkIdentity.Generate(docId, 0));
+        Assert.Contains(response.Items, i => i.Id == docId);
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         SearchPageResponse response = await _service.SearchChunksPageAsync("filemapping", 1, SearchMode.Keyword);
 
         Assert.True(response.TotalHits > 0, "Expected hits.");
-        SearchPageItem item = response.Items.First(i => i.Id == ChunkIdentity.Generate(docId, 0));
+        SearchPageItem item = response.Items.First(i => i.Id == docId);
         Assert.Null(item.Url);
         Assert.NotNull(item.Path);
     }
@@ -199,7 +199,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         SearchPageResponse response = await _service.SearchChunksPageAsync("webmapping", 1, SearchMode.Keyword);
 
         Assert.True(response.TotalHits > 0, "Expected hits.");
-        SearchPageItem item = response.Items.First(i => i.Id == ChunkIdentity.Generate(docId, 0));
+        SearchPageItem item = response.Items.First(i => i.Id == docId);
         Assert.NotNull(item.Url);
         Assert.Null(item.Path);
     }
@@ -240,8 +240,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
         Assert.NotNull(response);
         Assert.NotNull(response.Items);
-        Assert.True(response.TotalHits > 0, "Expected hybrid search to return hits for パフォーマンス計測.");
-        Assert.Contains(response.Items, i => i.Id == ChunkIdentity.Generate(docId, 0));
+        Assert.Null(response.TotalHits);
+        Assert.Contains(response.Items, i => i.Id == docId);
     }
 
     // ── Hybrid search with working embedder (requires live embedder) ──────────
@@ -262,7 +262,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
         Assert.NotNull(response);
         Assert.NotNull(response.Items);
-        Assert.True(response.TotalHits > 0, "Hybrid search must return hits.");
+        Assert.NotEmpty(response.Items);
+        Assert.Null(response.TotalHits);
         Assert.All(response.Items, item => Assert.NotNull(item.Id));
     }
 
@@ -276,7 +277,95 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
         SearchPageResponse response = await _service.SearchChunksPageAsync("zzzxxx_nomatch_token_9q8r7", 1, SearchMode.Hybrid);
 
-        Assert.Equal(0, response.TotalHits);
+        Assert.Null(response.TotalHits);
+        Assert.False(response.HasNextPage);
         Assert.Empty(response.Items);
+    }
+
+    [Fact]
+    [Trait("Category", "EmbeddingIntegration")]
+    public async Task HybridPagesContainRankedDocumentsAndStopAtTheEngineLimit()
+    {
+        const string query = "gpu rendering performance";
+        const string title = "report.txt";
+        const string bestPassage = "GPU rendering performance";
+        const int matchingDocuments = 43;
+        var chunks = new List<SearchChunk>();
+        for (int document = 0; document <= matchingDocuments; document++)
+        {
+            // Same filename, different source paths. One long document dominates the raw chunk hits.
+            int chunkCount = document == 0 ? 30 : 3;
+            for (int chunk = 0; chunk < chunkCount; chunk++)
+            {
+                string content = document == 0 && chunk == 0 ? bestPassage
+                    : document < 22 ? $"A note on GPU rendering performance, section {chunk}."
+                    : $"Measure graphics frame rates and shader efficiency, section {chunk}.";
+                chunks.Add(MakeChunk($"report-{document}", chunk, title, content) with
+                {
+                    Uri = $"file:///C:/fixtures/{document}/report.txt",
+                    CategoryIds = [document < matchingDocuments ? "graphics" : "other"],
+                });
+            }
+        }
+
+        await EnsureChunkIndexWithDocumentsAsync(chunks);
+        var index = Client.Index(_chunkIndex);
+        await _session.WaitForSuccessAsync(await index.AddDocumentsAsync(new[]
+        {
+            new { id = "missing-id", title, content = bestPassage, sectionTitle = "", categoryIds = new[] { "graphics" } }
+        }));
+        await _session.WaitForSuccessAsync(await index.AddDocumentsAsync(new[]
+        {
+            new { id = "empty-id", documentId = "", title, content = bestPassage, sectionTitle = "", categoryIds = new[] { "graphics" } }
+        }));
+        await ConfigureEmbedderAsync();
+
+        const string validGraphics = "categoryIds = 'graphics' AND documentId EXISTS AND documentId IS NOT NULL AND documentId IS NOT EMPTY";
+        var raw = (Meilisearch.SearchResult<SearchChunk>)await index.SearchAsync<SearchChunk>(query, new SearchQuery
+        {
+            Filter = validGraphics,
+            Limit = chunks.Count,
+            Hybrid = new HybridSearch { Embedder = _hybridOptions.EmbedderName, SemanticRatio = _hybridOptions.SemanticRatio }
+        });
+        Assert.True(raw.Hits.Count > matchingDocuments);
+        var rankedDocuments = raw.Hits.DistinctBy(chunk => chunk.DocumentId).ToArray();
+        Assert.Equal(matchingDocuments, rankedDocuments.Length);
+
+        var filters = new SearchFilters(CategoryKey: "graphics");
+        var first = await _service.SearchChunksPageAsync(query, 1, SearchMode.Hybrid, filters);
+        var second = await _service.SearchChunksPageAsync(query, 2, SearchMode.Hybrid, filters);
+        var last = await _service.SearchChunksPageAsync(query, 3, SearchMode.Hybrid, filters);
+        Assert.Equal(20, first.PageSize);
+        Assert.Equal(20, first.Items.Count);
+        Assert.Equal(20, second.Items.Count);
+        Assert.Equal(3, last.Items.Count);
+        Assert.True(first.HasNextPage);
+        Assert.True(second.HasNextPage);
+        Assert.False(last.HasNextPage);
+        Assert.Null(first.TotalHits);
+
+        SearchPageItem[] results = [..first.Items, ..second.Items, ..last.Items];
+        Assert.Equal(matchingDocuments, results.Select(item => item.Id).Distinct().Count());
+        Assert.Equal(matchingDocuments, results.Select(item => item.Path).Distinct().Count());
+        Assert.Equal(rankedDocuments.Select(chunk => chunk.DocumentId), results.Select(item => item.Id));
+        var repeated = await _service.SearchChunksPageAsync(query, 1, SearchMode.Hybrid, filters);
+        Assert.Equal(first.Items.Select(item => item.Id), repeated.Items.Select(item => item.Id));
+        Assert.All(results, item =>
+        {
+            Assert.Equal(title, item.Title);
+            Assert.Equal("graphics", Assert.Single(Assert.IsType<string[]>(item.CategoryIds)));
+        });
+        // Compare the snippet for every shown document to a native-ranked chunk from the same source.
+        foreach (var item in results)
+            Assert.Equal(rankedDocuments.Single(chunk => chunk.DocumentId == item.Id).Content, item.Snippet);
+        Assert.Equal(bestPassage, results.Single(item => item.Id == "report-0").Snippet);
+
+        await _session.WaitForSuccessAsync(await index.UpdatePaginationAsync(new Pagination { MaxTotalHits = 40 }));
+        second = await _service.SearchChunksPageAsync(query, 2, SearchMode.Hybrid, filters);
+        Assert.Equal(20, second.Items.Count);
+        Assert.False(second.HasNextPage);
+        var unreachable = await _service.SearchChunksPageAsync(query, 3, SearchMode.Hybrid, filters);
+        Assert.Empty(unreachable.Items);
+        Assert.False(unreachable.HasNextPage);
     }
 }

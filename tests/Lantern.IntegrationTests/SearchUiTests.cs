@@ -54,11 +54,15 @@ public sealed class SearchUiTests
         string filtered = await site.GetAsync(category);
         AssertSelector(filtered, mode);
         Assert.Equal(("rendering", 1, mode, "reports"), site.Search.Requests.Last());
+        Assert.Contains(mode == SearchMode.Hybrid ? "Showing 1 document on this page" : "About 20 results", filtered);
         Assert.Contains($"href=\"/search?q=rendering&page=1&mode={modeParam}\"", WebUtility.HtmlDecode(filtered));
 
         string next = $"/search?q=rendering&page=2&mode={modeParam}&category=reports";
         Assert.Contains(next, WebUtility.HtmlDecode(filtered));
-        AssertSelector(await site.GetAsync(next), mode);
+        string lastPage = await site.GetAsync(next);
+        AssertSelector(lastPage, mode);
+        Assert.DoesNotContain($"/search?q=rendering&page=3&mode={modeParam}", WebUtility.HtmlDecode(lastPage));
+        Assert.Contains(mode == SearchMode.Hybrid ? "Page 2</span>" : "Page 2 of 2</span>", lastPage);
         Assert.Equal(("rendering", 2, mode, "reports"), site.Search.Requests.Last());
     }
 
@@ -168,9 +172,15 @@ public sealed class SearchUiTests
             Requests.Add((query, page, mode, filters?.CategoryKey));
             if (mode == SearchMode.Hybrid && FailHybrid)
                 throw new SearchException("Simulated embedding failure.");
+            var hits = query == "missing"
+                ? Array.Empty<SearchPageItem>()
+                : new SearchPageItem[] { new("result", $"{mode} result", null, null, null, null) };
+            if (mode == SearchMode.Hybrid)
+                return Task.FromResult(new SearchPageResponse(hits, null, page, 20, query,
+                    HasNextPage: hits.Length > 0 && page == 1));
             return Task.FromResult(query == "missing"
-                ? new SearchPageResponse([], 0, page, 10, query)
-                : new SearchPageResponse([new("result", $"{mode} result", null, null, null, null)], 20, page, 10, query));
+                ? new SearchPageResponse(hits, 0, page, 10, query)
+                : new SearchPageResponse(hits, 20, page, 10, query));
         }
 
         public Task<SearchResult> SearchAsync(string indexUid, string query, CancellationToken ct = default) => throw new NotSupportedException();

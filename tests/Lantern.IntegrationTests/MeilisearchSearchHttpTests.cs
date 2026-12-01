@@ -23,13 +23,15 @@ public sealed class MeilisearchSearchHttpTests
             using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             JsonElement body = payload.RootElement;
             Assert.Equal("描画", body.GetProperty("q").GetString());
-            Assert.Equal("extension = '.pdf'", body.GetProperty("filter").GetString());
-            Assert.Equal(10, body.GetProperty("offset").GetInt32());
-            Assert.Equal(10, body.GetProperty("limit").GetInt32());
+            Assert.Equal("documentId EXISTS AND documentId IS NOT NULL AND documentId IS NOT EMPTY AND extension = '.pdf'",
+                body.GetProperty("filter").GetString());
+            Assert.Equal("documentId", body.GetProperty("distinct").GetString());
+            Assert.Equal(20, body.GetProperty("offset").GetInt32());
+            Assert.Equal(21, body.GetProperty("limit").GetInt32());
             Assert.Equal("test-embedder", body.GetProperty("hybrid").GetProperty("embedder").GetString());
             Assert.Equal(0.5, body.GetProperty("hybrid").GetProperty("semanticRatio").GetDouble());
             return Json(HttpStatusCode.OK, """
-                {"hits":[{"id":"test-hit","title":"Rendering","sourceType":"web","uri":"https://example.test/report"}],"estimatedTotalHits":11}
+                {"hits":[{"id":"test-chunk","documentId":"test-document","title":"Rendering","content":"Representative passage","sourceType":"web","uri":"https://example.test/report","modifiedAt":"2026-01-02T00:00:00Z","categoryIds":["guides"]}],"estimatedTotalHits":75}
                 """);
         }))
         { BaseAddress = new Uri("https://search.test") };
@@ -37,17 +39,23 @@ public sealed class MeilisearchSearchHttpTests
         SearchPageResponse response = await CreateSearchService(http).SearchChunksPageAsync("描画", 2, SearchMode.Hybrid,
             new SearchFilters { Extension = ".pdf" });
 
-        Assert.Equal(11, response.TotalHits);
+        Assert.Null(response.TotalHits);
+        Assert.False(response.HasNextPage);
         Assert.Equal(2, response.Page);
         SearchPageItem hit = Assert.Single(response.Items);
-        Assert.Equal("test-hit", hit.Id);
+        Assert.Equal("test-document", hit.Id);
         Assert.Equal("Rendering", hit.Title);
         Assert.Equal("https://example.test/report", hit.Url);
+        Assert.Equal("Representative passage", hit.Snippet);
+        Assert.Equal(DateTimeOffset.Parse("2026-01-02T00:00:00Z"), hit.ModifiedAt);
+        Assert.Equal("guides", Assert.Single(Assert.IsType<string[]>(hit.CategoryIds)));
     }
 
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, """{"message":"Invalid filter","code":"invalid_search_filter","type":"invalid_request","link":""}""")]
     [InlineData(HttpStatusCode.OK, """{"hits":null,"estimatedTotalHits":0}""")]
+    [InlineData(HttpStatusCode.OK, """{"hits":[{"id":"missing-document-id"}],"estimatedTotalHits":1}""")]
+    [InlineData(HttpStatusCode.OK, """{"hits":[{"id":"blank-document-id","documentId":" "}],"estimatedTotalHits":1}""")]
     public async Task InvalidResponseSurfacesSearchError(HttpStatusCode status, string body)
     {
         using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(status, body))))

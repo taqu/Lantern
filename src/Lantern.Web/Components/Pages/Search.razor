@@ -85,13 +85,21 @@
     else if (_response != null)
     {
         <section class="search-results" aria-label="Search results">
-            @if (_response.TotalHits == 0)
+            @if (_response.Items.Count == 0)
             {
-                <p class="search-noresults">No documents matched your search.</p>
+                <p class="search-noresults">@(_response.Page > 1 && _response.HasNextPage.HasValue
+                    ? "No documents on this page." : "No documents matched your search.")</p>
             }
             else
             {
-                <p class="search-count">About @_response.TotalHits result@(_response.TotalHits == 1 ? "" : "s")</p>
+                @if (_response.TotalHits is long totalHits)
+                {
+                    <p class="search-count">About @totalHits result@(totalHits == 1 ? "" : "s")</p>
+                }
+                else
+                {
+                    <p class="search-count">Showing @_response.Items.Count document@(_response.Items.Count == 1 ? "" : "s") on this page</p>
+                }
                 <ol class="result-list">
                     @foreach (var item in _response.Items)
                     {
@@ -145,7 +153,10 @@
                         </li>
                     }
                 </ol>
+            }
 
+            @if (_response.Items.Count > 0 || (_response.Page > 1 && _response.HasNextPage.HasValue))
+            {
                 <nav class="pagination" aria-label="Pagination">
                     @if (_response.Page > 1)
                     {
@@ -156,9 +167,9 @@
                         <span class="page-link disabled" aria-disabled="true">Previous</span>
                     }
 
-                    <span class="page-current">Page @_response.Page of @TotalPages</span>
+                    <span class="page-current">Page @_response.Page@(TotalPages is int totalPages ? $" of {totalPages}" : "")</span>
 
-                    @if (_response.Page < TotalPages)
+                    @if (_response.HasNextPage ?? _response.Page < TotalPages)
                     {
                         <a class="page-link" href="@BuildUrl(_submittedQuery, _response.Page + 1, _searchMode, _activeCategory)">Next</a>
                     }
@@ -205,9 +216,9 @@
     private bool _toastIsError;
     private CancellationTokenSource? _toastCts;
 
-    private int TotalPages => _response is null || _response.PageSize == 0
-        ? 1
-        : (int)Math.Ceiling((double)_response.TotalHits / _response.PageSize);
+    private int? TotalPages => _response is { TotalHits: long totalHits, PageSize: > 0 }
+        ? (int)Math.Ceiling((double)totalHits / _response.PageSize)
+        : null;
 
     protected override async Task OnInitializedAsync()
     {

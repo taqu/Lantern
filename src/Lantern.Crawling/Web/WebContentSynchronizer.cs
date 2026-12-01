@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Lantern.Core.Administration;
@@ -102,6 +103,8 @@ public sealed class WebContentSynchronizer(
                 Extension = string.IsNullOrEmpty(extension) ? null : extension,
                 MimeType = contentType,
                 Size = body.Length,
+                ModifiedAt = DateTimeOffset.TryParse(lastModified, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var timestamp) ? timestamp : result.Document?.Metadata.ModifiedAt,
                 IndexedAt = DateTimeOffset.UtcNow,
                 CategoryIds = categoryIds
             });
@@ -113,29 +116,7 @@ public sealed class WebContentSynchronizer(
             return (WebSyncOutcome.Failed, ex.Message);
         }
 
-        IReadOnlyList<SearchChunk> chunks = categoryIds.Length > 0
-            ? (result.Chunks ?? []).Select(c => new SearchChunk
-            {
-                Id = c.Id,
-                DocumentId = c.DocumentId,
-                SourceId = c.SourceId,
-                SourceType = c.SourceType,
-                Title = c.Title,
-                Content = c.Content,
-                ChunkIndex = c.ChunkIndex,
-                SectionTitle = c.SectionTitle,
-                PageNumber = c.PageNumber,
-                SlideNumber = c.SlideNumber,
-                SheetName = c.SheetName,
-                StartOffset = c.StartOffset,
-                EndOffset = c.EndOffset,
-                Uri = c.Uri,
-                Extension = c.Extension,
-                StartLine = c.StartLine,
-                EndLine = c.EndLine,
-                CategoryIds = categoryIds
-            }).ToList()
-            : result.Chunks ?? [];
+        var chunks = (result.Chunks ?? []).Select(chunk => chunk.WithDocumentMetadata(doc));
 
         try
         {

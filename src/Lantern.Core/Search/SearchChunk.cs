@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Lantern.Core.Search;
 
-public sealed class SearchChunk
+public sealed record SearchChunk
 {
     [JsonPropertyName("id")] public string Id { get; init; } = "";
     [JsonPropertyName("documentId")] public string DocumentId { get; init; } = "";
@@ -19,7 +19,23 @@ public sealed class SearchChunk
     [JsonPropertyName("endOffset")] public int? EndOffset { get; init; }
     [JsonPropertyName("uri")] public string Uri { get; init; } = "";
     [JsonPropertyName("extension")] public string? Extension { get; init; }
+    [JsonPropertyName("mimeType")] public string? MimeType { get; init; }
+    [JsonPropertyName("size")] public long? Size { get; init; }
+    [JsonPropertyName("modifiedAt")] public DateTimeOffset? ModifiedAt { get; init; }
+    [JsonPropertyName("indexedAt")] public DateTimeOffset? IndexedAt { get; init; }
     [JsonPropertyName("startLine")] public int? StartLine { get; init; }
     [JsonPropertyName("endLine")] public int? EndLine { get; init; }
     [JsonPropertyName("categoryIds")] public string[] CategoryIds { get; init; } = [];
+
+    public SearchChunk WithDocumentMetadata(SearchDocument document) => this with
+    {
+        Title = document.Title,
+        Uri = document.Uri,
+        Extension = document.Extension,
+        MimeType = document.MimeType,
+        Size = document.Size,
+        ModifiedAt = document.ModifiedAt,
+        IndexedAt = document.IndexedAt,
+        CategoryIds = document.CategoryIds
+    };
 }

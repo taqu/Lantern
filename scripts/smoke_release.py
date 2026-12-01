@@ -362,15 +362,37 @@ def smoke(package, work, model, cert, key, browser=None):
                 vector = json.loads(body)["embedding"]
                 assert len(vector) == 384 and abs(sum(value * value for value in vector) - 1) < 0.001
                 (work / "embedding.json").write_text(json.dumps(vector), encoding="utf-8")
+                fixtures = [dict(sample, id=f"search-ui-{i}", title="Smoke category report.txt", sourceType="file",
+                                 path=f"/fixtures/search-ui/{i}/report.txt", categoryIds=["release-smoke"],
+                                 content="Quokka rendering performance. GPU shader and frame rate optimization.")
+                            for i in range(24)]
+                uid = meili(f"/indexes/{index}/documents", fixtures)["taskUid"]
+                eventually(task_finished, process)
+                chunks = [
+                    dict(fixture, id=f"{fixture['id']}-chunk-{part}", documentId=fixture["id"],
+                         uri="file://" + fixture["path"], sectionTitle="Optimization",
+                         content=f"{fixture['content']} Chapter {part}: Rendering and shader efficiency.")
+                    for i, fixture in enumerate(fixtures) for part in range(24 if i == 0 else 3)
+                ]
+                uid = meili(f"/indexes/{chunk_index}/documents", chunks)["taskUid"]
+                eventually(task_finished, process)
+
+                def paths(html):
+                    return re.findall(r'<div class="result-path"[^>]*>([^<]+)</div>', html)
+
+                search = "/search?q=quokka&category=release-smoke"
+                keyword_paths = [path for page in (1, 2, 3)
+                                 for path in paths(public_search(f"{search}&mode=keyword&page={page}", "Keyword"))]
+                first_hybrid = public_search(f"{search}&mode=hybrid&page=1", "Hybrid")
+                last_hybrid = public_search(f"{search}&mode=hybrid&page=2", "Hybrid")
+                assert len(paths(first_hybrid)) == 20 and len(paths(last_hybrid)) == 4
+                assert "Showing 20 documents on this page" in first_hybrid and "Showing 4 documents on this page" in last_hybrid
+                assert "Copy Path" in first_hybrid and "Copy Dir" in first_hybrid
+                assert len(set(keyword_paths)) == len(keyword_paths) == 24
+                hybrid_paths = paths(first_hybrid) + paths(last_hybrid)
+                assert len(set(hybrid_paths)) == len(hybrid_paths) == 24
+                assert set(hybrid_paths) == set(keyword_paths)
                 if browser:
-                    fixtures = [dict(sample, id=f"search-ui-{i}", title=f"Smoke category {i} quokka rendering",
-                                     categoryIds=["release-smoke"]) for i in range(12)]
-                    uid = meili(f"/indexes/{index}/documents", fixtures)["taskUid"]
-                    eventually(task_finished, process)
-                    uid = meili(f"/indexes/{chunk_index}/documents",
-                                [dict(fixture, documentId=fixture["id"], sectionTitle="Optimization")
-                                 for fixture in fixtures])["taskUid"]
-                    eventually(task_finished, process)
                     verify_search_browser("Production")
             if cert:
                 verify_transport(executable, env, transport_log, config_path, config, cert, key, token, password)

@@ -43,4 +43,41 @@ public sealed class ChunkIdentityTests
         string id = ChunkIdentity.Generate("", 0);
         Assert.Equal(64, id.Length);
     }
+
+    [Fact]
+    public void WithDocumentMetadataKeepsChunkIdentityAndRepresentativeContent()
+    {
+        var chunk = new SearchChunk
+        {
+            Id = ChunkIdentity.Generate("canonical-id", 3),
+            DocumentId = "canonical-id",
+            ChunkIndex = 3,
+            Title = "report.txt",
+            Content = "Relevant paragraph",
+            SectionTitle = "Rendering"
+        };
+        var document = new SearchDocument
+        {
+            Id = chunk.DocumentId,
+            Title = "Rendering Report",
+            Content = "Full document",
+            Uri = "file:///C:/source/report.txt",
+            Extension = ".txt",
+            ModifiedAt = DateTimeOffset.UnixEpoch,
+            CategoryIds = ["graphics"]
+        };
+
+        SearchChunk result = chunk.WithDocumentMetadata(document);
+
+        Assert.Equal(chunk.Id, result.Id);
+        Assert.Equal(chunk.DocumentId, result.DocumentId);
+        Assert.Equal(chunk.ChunkIndex, result.ChunkIndex);
+        Assert.Equal(chunk.Content, result.Content);
+        Assert.Equal(chunk.SectionTitle, result.SectionTitle);
+        Assert.Equal(document.Title, result.Title);
+        Assert.Equal(document.Uri, result.Uri);
+        Assert.Equal(document.Extension, result.Extension);
+        Assert.Equal(document.ModifiedAt, result.ModifiedAt);
+        Assert.Equal(document.CategoryIds, result.CategoryIds);
+    }
 }
