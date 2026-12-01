@@ -57,9 +57,9 @@ See the [Password Recovery](#password-recovery) section below.
 
 ## Login and Sessions
 
-Administration uses secure-only cookies.
-HTTP is not a supported login transport unless the connection is to loopback
-(`127.0.0.1` / `[::1]`).
+HTTP administration is supported for explicitly configured local or isolated
+trusted deployments with `Security:RequireHttps=false`. Use HTTPS for
+network-accessible deployments.
 
 Login failures use a generic message to prevent account enumeration. Five consecutive
 failed attempts lock the account for 15 minutes, persisted in SQLite. Login requests
@@ -68,7 +68,7 @@ are rate-limited to 10 per minute per connecting IP.
 ## Sessions and authorization
 
 Authentication uses ASP.NET Core cookie authentication and Data Protection. The cookie
-is HttpOnly, Secure, SameSite Strict, scoped to the host, nonpersistent, and expires
+is HttpOnly, SameSite Strict, scoped to the host, nonpersistent, and expires
 after 30 minutes without sliding renewal. A server-side session stamp is checked on
 every authenticated request. Signing in rotates the stamp; only one active administrator
 session is supported. Signing out rotates it again, so replaying the old cookie is
@@ -81,10 +81,22 @@ Privileged HTTP forms manually validate ASP.NET Core antiforgery tokens before a
 login is protected as well. Login redirects only to the fixed local `/admin` destination.
 No supplied return URL is followed. GET requests do not change settings or log out.
 
-Deployment requires HTTPS at Lantern. TLS termination/forwarding must be configured
-explicitly for a trusted proxy before deploying behind one; forwarded headers are not
-blindly trusted. The IP limiter sees the connecting proxy if forwarding is not configured.
-Do not use the Development environment on a deployed server.
+Authentication and antiforgery cookies carry `Secure` on HTTPS. With
+`Security:RequireHttps=true`, Lantern requires HTTPS and uses the
+`__Host-Lantern.Admin` authentication cookie. With `false`, it uses
+`Lantern.Admin`. When changing modes, sign in again to obtain the cookie for the
+new policy. [HTTPS and reverse proxy setup](security.md#https-deployment)
+
+## Transport configuration
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `Security:RequireHttps` | `false` | Allows HTTP and HTTPS and sets `Secure` according to the request scheme. When `true`, rejects plaintext requests and enables HTTPS-only cookies and HSTS. |
+| `Security:TrustedProxies` | `""` | Comma-separated IP addresses of immediate TLS-terminating proxies. Lantern accepts one hop of `X-Forwarded-For` and `X-Forwarded-Proto` from those peers. |
+| `Urls` | `http://127.0.0.1:5000` in the installation template | Listener URLs for Kestrel when explicit `Kestrel:Endpoints` are absent. |
+
+Keep `Production` for release operation. Switching to `Development` as a
+production workaround is unsupported.
 
 ## Data paths and migrations
 

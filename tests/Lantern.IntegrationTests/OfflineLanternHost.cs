@@ -10,7 +10,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Lantern.IntegrationTests;
 
-internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false) : WebApplicationFactory<Program>
+internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false,
+    bool requireHttps = false, string? trustedProxy = null) : WebApplicationFactory<Program>
 {
     public const string ApiKey = "test-meilisearch-key";
 
@@ -19,6 +20,9 @@ internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyPr
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Security:RequireHttps", requireHttps.ToString());
+        if (trustedProxy != null)
+            builder.UseSetting("Security:TrustedProxies", trustedProxy);
         builder.UseSetting("Embedding:Enabled", "false");
         builder.UseSetting("MeilisearchProcess:Managed", "false");
         builder.UseSetting("Storage:DatabasePath", DatabasePath(directory));

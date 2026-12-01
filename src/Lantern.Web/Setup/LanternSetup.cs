@@ -331,6 +331,12 @@ public static class LanternSetup
 
         JsonObject config = new JsonObject
         {
+            ["Urls"] = "http://127.0.0.1:5000",
+            ["Security"] = new JsonObject
+            {
+                ["RequireHttps"] = false,
+                ["TrustedProxies"] = "",
+            },
             ["Meilisearch"] = new JsonObject
             {
                 ["Url"] = "http://127.0.0.1:7700",

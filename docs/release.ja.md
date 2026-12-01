@@ -1,5 +1,7 @@
 # Lantern のリリース作成
 
+リリースの利用者向け手順は [インストールと運用](deployment.ja.md) を参照してください。
+
 [English](release.md)
 
 `vMAJOR.MINOR.PATCH` 形式のタグを push すると Release ワークフローが起動します。
@@ -31,7 +33,7 @@ Windows x64 では .NET 10 と PowerShell を用意し、リリース判定が�
 python scripts/validate_release.py --version 0.1.0 --runtime win-x64
 ```
 
-Linux x64 では .NET 10、Bash、`curl`、`jq`、`dpkg-deb` を用意します。
+Linux x64 では .NET 10、Bash、`curl`、`jq`、`patchelf`、`dpkg-deb` を用意します。
 
 ```bash
 bash scripts/Build-Release.sh 0.1.0

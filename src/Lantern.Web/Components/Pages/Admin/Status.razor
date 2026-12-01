@@ -7,6 +7,7 @@
 @inject NavigationManager Navigation
 @inject IWebHostEnvironment Environment
 @inject ILogger<Status> Logger
+@inject IServiceProvider Services
 
 <PageTitle>@Title · Lantern Administration</PageTitle>
 <h1>@Title</h1>
@@ -21,6 +22,11 @@ else if (_health != null)
         <dt class="col-sm-3">Status</dt><dd class="col-sm-9">@_health.Message</dd>
         <dt class="col-sm-3">Active index</dt><dd class="col-sm-9">@_health.IndexName</dd>
         <dt class="col-sm-3">Indexed documents</dt><dd class="col-sm-9">@(_health.DocumentCount?.ToString("N0") ?? "Unavailable")</dd>
+        @if (Services.GetService<MeilisearchProcessManager>() is { } managed)
+        {
+            <dt class="col-sm-3">Managed process</dt>
+            <dd class="col-sm-9">@(managed.LastFailure ?? (managed.IsRunning ? "Running" : "Stopped"))</dd>
+        }
     </dl>
     <form method="post" action="/admin/actions/test-connection" data-enhance="false">
         <AntiforgeryToken />

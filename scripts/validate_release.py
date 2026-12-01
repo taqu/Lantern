@@ -21,7 +21,8 @@ LINUX_EXECUTABLES = {"app/Lantern.Web", "bin/meilisearch/meilisearch", "start-la
 PLATFORM_FILES = {
     "win-x64": {"app/Lantern.Web.exe", "start-lantern.ps1", "reset-admin.ps1",
                 "bin/meilisearch/meilisearch.exe", "app/hostfxr.dll", "app/llama.dll", "app/ggml.dll"},
-    "linux-x64": LINUX_EXECUTABLES | {"app/libhostfxr.so", "app/libllama.so", "app/libggml.so"},
+    "linux-x64": LINUX_EXECUTABLES | {"app/libhostfxr.so", "app/libllama.so", "app/libggml.so",
+                                    "app/libggml.so.1", "app/libggml-base.so.1", "app/libggml-cpu.so.1"},
 }
 
 

@@ -17,8 +17,9 @@ public sealed class MeilisearchMasterKeyAccessor(
     public async Task<string?> TryReadAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(_options.MasterKeyFile)) return null;
-        if (!File.Exists(_options.MasterKeyFile)) return null;
-        string content = await File.ReadAllTextAsync(_options.MasterKeyFile, cancellationToken);
-        return content.Trim();
+        string path = Path.GetFullPath(_options.MasterKeyFile, AppContext.BaseDirectory);
+        try { return (await File.ReadAllTextAsync(path, cancellationToken)).Trim(); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 }

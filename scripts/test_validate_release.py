@@ -82,6 +82,11 @@ class ReleaseValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing executable permission"):
             self.validate("linux-x64")
 
+    def test_missing_versioned_linux_dependency(self):
+        self.make_package("linux-x64", remove={"app/libggml-cpu.so.1"})
+        with self.assertRaisesRegex(ValueError, r"app/libggml-cpu\.so\.1"):
+            self.validate("linux-x64")
+
     def test_checksum_mismatch(self):
         _, checksum = self.make_package()
         checksum.write_text("wrong  Lantern-0.1.0-win-x64.zip\n", encoding="ascii")

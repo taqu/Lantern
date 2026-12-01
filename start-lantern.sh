@@ -49,7 +49,7 @@ if [[ ! -f "$MASTER_KEY_FILE" ]]; then
     if [[ -n "$DATA_ROOT" ]]; then
         SETUP_ARGS+=(--data-dir "$DATA_ROOT")
     fi
-    "$APP_EXE" "${SETUP_ARGS[@]}"
+    (cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${SETUP_ARGS[@]}")
     echo
 fi
 
@@ -60,12 +60,16 @@ LOCAL_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
 if [[ ! -f "$LOCAL_CONFIG_FILE" ]]; then
     LOCAL_CONFIG_FILE="$PWD/config/appsettings.json"
 fi
-for url_config_file in "$LOCAL_CONFIG_FILE" "$CONFIG_FILE"; do
+REQUIRE_HTTPS=false
+for url_config_file in "$CONFIG_FILE" "$LOCAL_CONFIG_FILE"; do
     [[ -f "$url_config_file" ]] || continue
     URL_VALUE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("Urls","").split(";")[0].strip().rstrip("/"))' "$url_config_file" 2>/dev/null || true)
     if [[ -n "$URL_VALUE" ]]; then
         LANTERN_URL="$URL_VALUE"
-        break
+    fi
+    HTTPS_VALUE=$(python3 -c 'import json,sys; value=json.load(open(sys.argv[1])).get("Security",{}).get("RequireHttps",""); print(str(value).lower())' "$url_config_file" 2>/dev/null || true)
+    if [[ "$HTTPS_VALUE" =~ ^(true|false)$ ]]; then
+        REQUIRE_HTTPS="$HTTPS_VALUE"
     fi
 done
 
@@ -76,7 +80,7 @@ if [[ -n "$DATA_ROOT" ]]; then
     START_ARGS+=(--data-dir "$DATA_ROOT")
 fi
 
-"$APP_EXE" "${START_ARGS[@]+"${START_ARGS[@]}"}" &
+(cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${START_ARGS[@]+"${START_ARGS[@]}"}") &
 LANTERN_PID=$!
 
 # ── Graceful shutdown on SIGTERM/SIGINT ──────────────────────────────────────
@@ -94,7 +98,7 @@ HEALTH_URL="$LANTERN_URL/api/health"
 DEADLINE=$(( $(date +%s) + 120 ))
 READY=false
 
-while [[ $(date +%s) -lt $DEADLINE ]]; do
+while ! $REQUIRE_HTTPS && [[ $(date +%s) -lt $DEADLINE ]]; do
     if ! kill -0 "$LANTERN_PID" 2>/dev/null; then
         echo "ERROR: Lantern process exited unexpectedly." >&2
         exit 1
@@ -107,9 +111,13 @@ while [[ $(date +%s) -lt $DEADLINE ]]; do
     sleep 1
 done
 
-echo "    OK   Lantern running at: $LANTERN_URL"
-if ! $READY; then
-    echo "    WARN Did not confirm health endpoint within 120 s. Lantern may still be starting."
+if $REQUIRE_HTTPS; then
+    echo "    When Lantern is ready, open the configured HTTPS endpoint or proxy URL."
+else
+    echo "    OK   Lantern running at: $LANTERN_URL"
+    if ! $READY; then
+        echo "    WARN Did not confirm health endpoint within 120 s. Lantern may still be starting."
+    fi
 fi
 echo "    Press Ctrl+C to stop."
 echo

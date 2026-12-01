@@ -341,7 +341,7 @@ All services use structured logging with named categories (e.g., `Lantern.Web.Me
 | `Could not initialize Lantern administration` | AppData directory permissions or missing migrations | Check `AppData\database\` exists and is writable |
 | `Meilisearch executable not found` | Setup not run or Meilisearch not downloaded | Run `download-meilisearch.ps1` then `setup-dev.ps1` |
 | `appsettings.Development.Local.json not found warning` (startup) | Setup not run | Run `.\scripts\setup-dev.ps1` |
-| Login page accepts credentials but doesn't authenticate | Cookie requires HTTPS | Use `https://localhost:7108` not `http://localhost:5271` |
+| Login page fails or sign-in does not persist | Transport policy or stale cookies | Check `Security:RequireHttps` and the URL. Use `https://localhost:7108` when HTTPS is required. Reload the login form after a policy change. |
 | `No valid administrator account` | No account created yet | Verify setup-dev.ps1 ran; check `DevAdmin:*` User Secrets |
 | Login fails after re-running setup-dev.ps1 | setup-dev.ps1 preserved old credentials correctly; previous password still applies | Use `.\scripts\setup-dev.ps1 -ResetAdmin` to generate a new password |
 | Native DllNotFoundException | Build not restored | Run `dotnet build src\Lantern.Web` |
