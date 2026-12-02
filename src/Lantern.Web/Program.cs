@@ -152,6 +152,22 @@ if (!isCommandMode)
     // live before EnsureCredentialsAsync is called.
     builder.Services.AddHostedService<Lantern.Infrastructure.Search.MeilisearchCredentialBootstrapper>();
 
+    string? hybridError;
+    try
+    {
+        var hybridOpts = builder.Configuration.GetSection(HybridSearchOptions.SectionName).Get<HybridSearchOptions>()!;
+        hybridError = hybridOpts.GetValidationError();
+    }
+    catch (InvalidOperationException ex)
+    {
+        hybridError = ex.Message;
+    }
+    if (hybridError != null)
+    {
+        Console.Error.WriteLine($"Invalid HybridSearch configuration: {hybridError}");
+        return 1;
+    }
+
     if (builder.Configuration.GetValue<bool>("Embedding:Enabled"))
     {
         bool hybridEnabled = builder.Configuration.GetValue<bool>("HybridSearch:Enabled");

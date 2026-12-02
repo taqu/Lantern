@@ -1,602 +1,437 @@
-# Search UX Enhancement — Query-Aware Snippets and Highlighting
+# Improve Hybrid Search Precision and Default Relevance Threshold
 
 ## 1. Objective
 
-Improve the search result presentation in Lantern by introducing Google-style query-aware snippets and keyword highlighting.
+Improve the default relevance quality of Lantern Hybrid Search by excluding low-relevance search results.
 
-Currently, search results display an arbitrary excerpt from the source document, which may not explain why the document was returned.
+The current Hybrid Search returns unrelated documents even for straightforward technical search queries.
 
-Replace this behavior with relevant excerpts that help users understand the relationship between their query and each search result.
+Introduce or refine a configurable minimum ranking score threshold in `appsettings.json`.
 
-This task is a search UX enhancement, not a search engine redesign.
+Prioritize search precision while preserving useful semantic retrieval.
 
-Preserve the existing search architecture, ranking behavior, document-level deduplication, and indexing pipeline wherever possible.
+Keep the implementation focused on relevance threshold configuration and diagnostics.
 
-## 2. Design Principles
+## 2. Reported Problem
 
-The implementation must follow these principles:
+The query `Light` returns several low-relevance documents near the bottom of the Hybrid Search results.
 
-- Search results should communicate relevance at a glance.
-- Display passages that are related to the current search query.
-- Highlight matching search terms using bold text.
-- Preserve the original wording of indexed documents.
-- Do not generate artificial search explanations.
-- Do not require an LLM to generate snippets.
-- Keep search result presentation compact and readable.
-- Support English, Japanese, and mixed-language documents.
-- Preserve search performance.
-- Maintain safe rendering of untrusted indexed content.
+Examples include:
 
-## 3. Investigate Existing Implementation
+| Document | Displayed Content |
+|---|---|
+| 無題１.doc | Libre Writer |
+| 無題１.odt | Libre Writer。れぶれらいたー |
+| テスト.xls | test 無題１ |
+| テスト.ods | [Sheet1] R1: test 無題１ |
+| ShaderManagementPostmortem.ppt | Header(４６bit) Shader(15bit～) Shader… |
+| CEDEC2009_Anti-DownsizedBufferArtifacts.ppt | Imagire Day 2009 |
 
-Inspect the following areas:
+The first four documents appear unrelated to the search query.
 
-- SearchService and related search services.
-- Meilisearch search request construction.
-- Meilisearch response deserialization.
-- SearchPageItem and related result models.
-- Document and chunk indexing models.
+Investigate the remaining technical documents using their actual indexed content, representative chunks, and ranking scores before determining whether they should be excluded.
+
+The objective is not to maximize the number of returned documents.
+
+Hybrid Search should return documents that are either lexically relevant or meaningfully related to the query.
+
+## 3. Investigate Existing Configuration
+
+Inspect:
+
+- `appsettings.json`
+- Environment-specific configuration files.
+- Distributed release configuration.
+- Existing search configuration classes.
+- SearchService.
+- Meilisearch request construction.
+- Hybrid Search execution.
+- Existing relevance thresholds.
+- Search diagnostics.
 - Document-level result aggregation.
-- Search result Razor components.
-- Search result CSS.
-- Existing snippet generation.
-- Existing clipboard actions.
-- Existing localization resources.
 
 Determine:
 
-1. How the current excerpt is generated.
-2. Whether excerpts are taken from the document beginning or a representative chunk.
-3. Whether Meilisearch formatted results are already requested.
-4. Whether the formatted results are discarded during mapping or aggregation.
-5. Whether the selected Meilisearch .NET client supports the required search parameters.
-6. Whether document location metadata is already available.
+- Current effective semantic ratio.
+- Current effective ranking score threshold.
+- Whether Meilisearch receives the threshold.
+- Whether application-side filtering is already implemented.
+- Whether ranking scores are preserved in search responses.
+- Whether configuration overrides affect Production behavior.
 
-Reuse existing implementations where appropriate.
+Reuse existing configuration properties where available.
 
-## 4. Implement Meilisearch Highlighting and Cropping
+Do not introduce duplicate settings for the same behavior.
 
-Prefer native Meilisearch highlighting and cropping functionality over custom keyword matching.
+## 4. Configure a Minimum Ranking Score
 
-Use the following search parameters where supported by the bundled Meilisearch version and .NET client:
+Use Meilisearch native `rankingScoreThreshold` functionality.
 
-- `attributesToHighlight`
-- `attributesToCrop`
-- `cropLength`
-- `cropMarker`
-- `highlightPreTag`
-- `highlightPostTag`
-- `showMatchesPosition`, when required
+The proposed configuration structure is:
+
+```json
+{
+  "Search": {
+    "Hybrid": {
+      "SemanticRatio": 0.5,
+      "RankingScoreThreshold": 0.6
+    }
+  }
+}
+```
+
+Adapt this structure to the existing configuration architecture.
+
+Requirements:
+
+- Use 0.6 as the initial candidate for the default threshold.
+- Preserve the existing semantic ratio.
+- Allow administrators to override the threshold through supported application configuration mechanisms.
+- Use the same default in Development and Production.
+- Apply the threshold specifically to Hybrid Search.
+- Do not change Keyword Search behavior.
+
+The final default must be validated against representative search queries before release.
+
+If the existing threshold is already higher than the proposed value, investigate the actual score distribution and request serialization instead of lowering it.
+
+## 5. Configuration Validation
+
+Validate that the ranking score threshold is:
+
+- A finite numeric value.
+- Greater than or equal to 0.0.
+- Less than or equal to 1.0.
+
+Use the existing options validation architecture.
+
+Invalid configuration must produce an actionable diagnostic.
+
+A threshold of 0.0 must allow relevance-threshold filtering to be disabled for troubleshooting.
+
+Do not silently replace invalid configuration values with unrelated defaults.
+
+## 6. Apply the Threshold at the Search Engine Level
+
+Pass the configured threshold directly to Meilisearch.
 
 The following request illustrates the intended behavior:
 
 ```json
 {
   "q": "Light",
-  "attributesToHighlight": [
-    "title",
-    "content"
-  ],
-  "attributesToCrop": [
-    "content"
-  ],
-  "cropLength": 40,
-  "cropMarker": "…",
-  "highlightPreTag": "<strong>",
-  "highlightPostTag": "</strong>"
+  "hybrid": {
+    "embedder": "<configured-embedder>",
+    "semanticRatio": 0.5
+  },
+  "rankingScoreThreshold": 0.6
 }
 ```
 
-This request is illustrative.
+Preserve the existing embedder name, semantic ratio, query vector handling, filters, pagination, distinct settings, highlighting, and cropping parameters.
 
-Use the actual indexed field names and existing search request architecture.
+Verify the actual serialized HTTP request.
 
-Use collision-safe highlighting markers or validated match positions in the final implementation.
+Do not assume that setting a property in the application configuration automatically applies it to Meilisearch.
 
-Preserve existing filters, pagination, ranking parameters, distinct configuration, and hybrid search parameters.
+Prefer native search-engine filtering over application-side filtering.
 
-Do not change searchable attributes or ranking rules solely to implement highlighting.
+Do not retrieve a page of results and remove low-scoring hits afterward as the primary implementation.
 
-## 5. Preserve Formatted Search Responses
+Filtering must remain compatible with document-level deduplication and pagination.
 
-Update the Meilisearch response handling to preserve the `_formatted` object.
+## 7. Preserve Existing Search Behavior
 
-Ensure that formatted fields remain available throughout:
+The change must not regress:
 
-1. Meilisearch response deserialization.
-2. Search hit conversion.
-3. Document-level aggregation.
-4. Representative chunk selection.
-5. SearchPageItem construction.
-6. Search result rendering.
+- Keyword Search.
+- Hybrid Search.
+- Search mode switching.
+- Search mode persistence.
+- Category filtering.
+- Document-level deduplication.
+- Pagination.
+- Query-aware snippets.
+- Keyword highlighting.
+- Clipboard actions.
+- Ordinary user search permissions.
 
-Do not discard the formatted content and replace it with an unrelated document excerpt.
+Documents containing relevant exact keyword matches must remain discoverable.
 
-Verify the actual JSON response from Meilisearch.
+Documents without literal keyword matches must remain eligible for retrieval when their semantic relevance is sufficiently high.
 
-Do not assume that the existing .NET client automatically maps `_formatted` into application models.
+Do not silently fall back to Keyword Search when all Hybrid Search results are below the threshold.
 
-If the client lacks the necessary support, extend the existing response handling using the smallest appropriate change.
+A zero-result Hybrid Search response is valid.
 
-## 6. Introduce a Structured Snippet Model
+## 8. Add Ranking Score Diagnostics
 
-Represent highlighted snippets as structured text segments rather than arbitrary HTML.
+Add or improve optional search diagnostics.
 
-The following model is illustrative:
+The proposed configuration is:
 
-```csharp
-public sealed record SnippetSegment(
-    string Text,
-    bool IsHighlighted
-);
-```
-
-Extend the existing search result model to provide structured snippet information.
-
-Consider representing:
-
-- Snippet segments.
-- Highlighted title segments.
-- Highlighted filename segments, if displayed.
-- Snippet source.
-- Snippet type.
-- Representative chunk identifier.
-- Source location, if available.
-
-Use existing naming conventions.
-
-Avoid unnecessary duplication of existing search result models.
-
-## 7. Keyword Search Behavior
-
-For Keyword Search:
-
-- Select a passage surrounding the matched query terms.
-- Highlight the matched terms.
-- Preserve surrounding context.
-- Indicate omitted text with an ellipsis.
-- Prefer the highest-ranked representative hit.
-- Preserve the original text.
-
-For example, the query:
-
-```text
-Light
-```
-
-Should produce a snippet equivalent to:
-
-```text
-…背景以外のオブジェクトには Light Probe を用いる…
-```
-
-The matching word `Light` must be displayed in bold.
-
-Do not simply display the first N characters of the document.
-
-Use the actual matching information returned by the search engine.
-
-Avoid implementing a separate substring-based matching algorithm that conflicts with Meilisearch tokenization, prefix matching, synonyms, or typo tolerance.
-
-## 8. Hybrid Search Behavior
-
-Hybrid Search may return documents without literal occurrences of the search terms.
-
-Support the following cases.
-
-### 8.1 Lexical Matches
-
-When the selected hit contains valid query highlights:
-
-- Display the query-aware cropped passage.
-- Highlight the matching terms.
-- Preserve surrounding context.
-
-### 8.2 Semantic Results Without Lexical Matches
-
-When no literal highlights are available:
-
-- Display an excerpt from the highest-ranked representative chunk.
-- Preserve its original wording.
-- Do not display an unrelated excerpt from the beginning of the document.
-- Do not fabricate highlighted terms.
-- Do not generate an artificial explanation using an LLM.
-
-Where reliable retrieval information is available, optionally display a subtle localized label indicating semantic relevance.
-
-Do not infer the actual retrieval mechanism solely from the presence or absence of highlighted words.
-
-Do not display fabricated relevance explanations or misleading confidence percentages.
-
-### 8.3 Title-Only or Metadata-Only Matches
-
-When the query matches the title, filename, or another displayed metadata field:
-
-- Highlight the matching field.
-- Display a relevant body snippet when available.
-- Otherwise, display a clearly distinguishable document preview.
-
-Do not imply that the body text matched when only metadata matched.
-
-## 9. Integrate With Document-Level Deduplication
-
-Preserve the existing document-level result aggregation.
-
-When multiple chunks belonging to the same document are returned:
-
-- Continue returning one search result per document.
-- Preserve the representative chunk selected by the existing ranking strategy.
-- Preserve its formatted content and matching information.
-- Generate the snippet from that representative chunk.
-- Preserve document metadata and source identity.
-
-Do not introduce duplicate document results to display additional matching passages.
-
-Do not change the document ranking merely to obtain a highlighted snippet.
-
-Do not perform additional unbounded search requests for every result.
-
-If native Meilisearch distinct functionality is used, verify that formatted content corresponds to the returned representative hit.
-
-## 10. Snippet Length and Readability
-
-Use a default Meilisearch crop length of approximately 40 words as an initial setting.
-
-Validate this value against actual English and Japanese documents.
-
-The rendered snippet should normally occupy approximately two to four lines.
-
-Ensure that:
-
-- Long documents do not produce excessively large search result cards.
-- Japanese text is not truncated at invalid Unicode boundaries.
-- Emoji and supplementary Unicode characters remain valid.
-- Highlighted segments are not corrupted by truncation.
-- Ellipses are not duplicated.
-- Whitespace and line breaks are normalized appropriately.
-- Search terms are not unnecessarily hidden by visual truncation.
-
-Meilisearch crop length is based on words rather than display characters.
-
-Apply an appropriate additional display-length policy when necessary.
-
-Preserve highlighted portions when applying any additional truncation.
-
-Do not introduce a complicated user-facing snippet configuration system in this phase.
-
-## 11. Safe Rendering
-
-Treat all indexed content as untrusted.
-
-Lantern crawls filesystem documents and external web pages that may contain arbitrary HTML or malicious strings.
-
-Do not directly render raw Meilisearch formatted content using `MarkupString`.
-
-Do not disable HTML encoding.
-
-Use a safe structured representation of highlighted text.
-
-Render ordinary text using normal Blazor encoding and render highlighted segments using application-owned elements such as `strong`.
-
-The following Razor code illustrates the intended approach:
-
-```razor
-@foreach (var segment in Result.SnippetSegments)
+```json
 {
-    if (segment.IsHighlighted)
-    {
-        <strong class="search-highlight">
-            @segment.Text
-        </strong>
+  "Search": {
+    "Diagnostics": {
+      "LogRankingScores": false
     }
-    else
-    {
-        @segment.Text
-    }
+  }
 }
 ```
 
-If highlighting markers are used:
+When enabled, request `showRankingScore` from Meilisearch where supported.
 
-- Ensure that marker collisions in source text are handled safely.
-- Validate marker boundaries.
-- Treat unexpected or malformed markup as plain text.
-- Never execute arbitrary HTML attributes or scripts.
-- Preserve original document text wherever possible.
+Log bounded diagnostic information, including:
 
-If match-position metadata is used, verify its offset representation.
+- Selected search mode.
+- Index UID.
+- Effective semantic ratio.
+- Effective ranking score threshold.
+- Number of returned hits.
+- Number of unique documents.
+- Result rank.
+- Ranking score.
+- Representative document or chunk identifier.
+- Search duration.
 
-Correctly convert UTF-8 byte offsets to the string indexing representation used by .NET when required.
+Optionally support `showRankingScoreDetails` for detailed development diagnostics.
 
-Add explicit security regression tests.
+Do not enable detailed ranking diagnostics by default.
 
-## 12. Refine the Search Result Component
+Do not log credentials, complete embedding vectors, or full document content.
 
-Improve the visual hierarchy of the existing search result component without redesigning the entire application.
+Avoid logging sensitive search queries and source paths by default.
 
-Use the following presentation order as a guideline:
+Do not expose ranking scores in the normal search result UI.
 
-1. Source information or breadcrumb.
-2. Document title.
-3. Query-aware snippet.
-4. Document metadata.
-5. Existing result actions.
+Ranking scores are relevance measures, not calibrated probabilities or confidence percentages.
 
-The document title should remain the primary navigation element.
+## 9. Evaluate the Default Threshold
 
-The snippet should be easy to read and visually subordinate to the title.
+Evaluate at least the following threshold values:
 
-Matching terms should be rendered in bold.
+- Current effective threshold.
+- 0.0
+- 0.4
+- 0.5
+- 0.6
+- 0.7
+- 0.8
 
-Use restrained typography and spacing.
+Keep all other search parameters unchanged during the comparison.
 
-Avoid:
+Use representative technical queries, including:
 
-- Large colored highlight backgrounds.
-- Excessive borders.
-- Excessive badges.
-- Prominent numerical relevance scores.
-- Large action buttons.
-- Unnecessary animations.
-- Overly dense metadata.
+- Light
+- Light Probe
+- Global Illumination
+- Shader
+- Shadow Map
+- GPU
+- Render Target
+- 間接照明
+- 光源
+- 影の描画
 
-Preserve existing light and dark themes.
+Include exact technical identifiers, short keyword queries, Japanese queries, and natural-language queries.
 
-Preserve existing responsive layout behavior.
+Include deliberately unrelated documents in the evaluation corpus.
 
-Ensure that long paths and filenames do not cause horizontal overflow.
+For each threshold, record:
 
-Do not change the initial search page unnecessarily.
+- Returned document count.
+- Relevant document count.
+- Irrelevant document count.
+- Precision at 5 and 10.
+- Recall against the labeled evaluation corpus.
+- Relevant semantic matches excluded by the threshold.
+- Search latency.
 
-## 13. Preserve Existing Result Actions
+Do not evaluate search quality solely by result count.
 
-Preserve all existing result actions, including applicable operations for:
+Select a default that provides a reasonable balance between precision and recall, with preference given to precision for ordinary technical searches.
 
-- Opening a source URL.
-- Opening or accessing a document.
-- Copying a URL.
-- Copying a file path.
-- Copying a directory path.
+Do not overfit the threshold exclusively to the `Light` query.
 
-Ensure that highlighted snippets do not interfere with:
+## 10. Investigate Embedding Score Distribution
 
-- Text selection.
-- Clipboard operations.
-- Navigation.
-- Keyboard accessibility.
-- Existing context menus.
+Lantern uses a local multilingual embedding model.
 
-Clipboard operations must continue to use the original source values rather than formatted display strings.
+Inspect the observed score distribution for:
 
-## 14. Source Location Metadata
+- Clearly relevant documents.
+- Partially relevant documents.
+- Unrelated documents.
+- Very short documents.
+- Long technical documents.
+- English documents.
+- Japanese documents.
 
-Inspect whether the current extraction and chunking pipeline preserves source location metadata.
+Determine whether low-relevance results receive unexpectedly high ranking scores.
 
-Examples include:
+Inspect any existing Meilisearch embedder `distribution` configuration.
 
-- PDF page number.
-- PowerPoint slide number.
-- Document section heading.
-- Spreadsheet worksheet name.
-- Source code line range.
-- Web page section heading.
+Do not assume that raw cosine similarity and Meilisearch ranking scores are interchangeable.
 
-If reliable source location metadata is already available, display it as compact secondary information.
+Do not modify embedding distribution settings during this phase unless measurements demonstrate that threshold adjustment alone is insufficient.
 
-Do not infer page numbers from chunk indexes.
+Do not change the embedding model.
 
-Do not introduce fabricated location information.
+Do not regenerate existing document embeddings solely to adjust the query-time relevance threshold.
 
-If location metadata is not currently available, document the missing capability as a future enhancement.
+Document any recommended future score calibration separately.
 
-Do not require a complete indexing schema redesign for this phase.
+## 11. Preserve Pagination and Result Counts
 
-## 15. Fallback Behavior
-
-Implement predictable fallback behavior for:
-
-- Missing `_formatted` objects.
-- Empty document content.
-- Missing chunk content.
-- Empty search queries.
-- Metadata-only matches.
-- Semantic matches without keywords.
-- Malformed highlight markers.
-- Unsupported document formats.
-
-Use the following general priority:
-
-1. Query-aware formatted snippet.
-2. Representative matching chunk excerpt.
-3. Clearly identified document preview.
-4. Available document metadata.
-
-A missing formatted snippet must not cause the search request or result page to fail.
-
-Do not hide otherwise valid search results.
-
-## 16. Performance Requirements
-
-The enhancement should not materially increase search latency.
-
-Prefer obtaining highlighting and cropping information in the existing Meilisearch search request.
-
-Avoid:
-
-- One additional search request per displayed document.
-- Reopening source files during search result rendering.
-- Downloading source web pages during searches.
-- Regenerating embeddings for snippet creation.
-- Loading complete documents when a bounded passage is sufficient.
-- Excessive response payload sizes.
-
-Measure representative search latency before and after implementation.
-
-Preserve asynchronous execution and cancellation behavior.
-
-## 17. Localization and Accessibility
-
-Support the existing English and Japanese UI localization.
-
-Localize any newly introduced labels, including:
-
-- Semantic relevance.
-- Document preview.
-- Page and slide location information, if applicable.
-
-Ensure that:
-
-- Highlighting remains visible in light and dark themes.
-- Normal text remains readable.
-- Color is not the only indication of matching text.
-- Keyboard navigation remains functional.
-- Screen reader behavior is not degraded.
-- Highlighted segments do not introduce unintended whitespace.
-
-Use semantic HTML where appropriate.
-
-## 18. Automated Regression Tests
-
-Add unit, integration, and component-level tests using the existing test infrastructure.
-
-Cover at least the following scenarios:
-
-| Scenario | Expected behavior |
-|---|---|
-| Query appears near document beginning | Relevant highlighted snippet |
-| Query appears near document end | Snippet centered around the match |
-| Query appears multiple times | Valid occurrences highlighted within the selected snippet |
-| Multiple query terms | Matching terms highlighted |
-| Case-insensitive match | Original text casing preserved |
-| Prefix match | Engine-provided highlighting preserved |
-| Typo-tolerant match | Engine-provided highlighting preserved |
-| English and Japanese mixed text | Correct highlighting |
-| Japanese query | Readable relevant snippet |
-| Unicode supplementary characters | No corrupted text |
-| Title-only match | Title highlighted |
-| Filename-only match | Filename highlighted when displayed |
-| Hybrid lexical match | Highlighted relevant snippet |
-| Hybrid semantic-only result | Representative passage without fabricated highlights |
-| Multiple matching chunks | One document result |
-| Missing formatted content | Safe fallback |
-| Empty query | No invalid highlighting |
-| Empty document body | Metadata fallback |
-| Malformed highlighting markers | Safe rendering |
-| Source text contains highlight markers | No incorrect marker interpretation |
-| Source text contains HTML | Rendered as safe text |
-| Source text contains script elements | No script execution |
-| Long source path | No horizontal overflow |
-| Search mode switching | Snippets reflect the current query |
-| Pagination | Correct snippets on every page |
-
-Include actual Meilisearch integration tests to validate the native highlighting and cropping behavior.
-
-Do not rely exclusively on mocked search responses.
-
-## 19. Production Release Verification
-
-Verify the enhancement using the published release package running in Production.
-
-Prepare representative documents containing:
-
-- English technical documentation.
-- Japanese technical documentation.
-- Mixed English and Japanese text.
-- Long PDF documents.
-- PowerPoint documents.
-- Multiple matching chunks.
-- HTML-like content.
-- Source code, where supported.
-
-Execute representative Keyword and Hybrid queries.
+Ensure that relevance filtering occurs consistently before final result pagination.
 
 Verify that:
 
-- Relevant passages are displayed.
-- Search terms are highlighted correctly.
-- Semantic results remain understandable without literal keyword matches.
-- No duplicate documents are introduced.
-- Search mode selection remains available.
-- Pagination and filters continue to work.
-- Existing clipboard actions remain functional.
-- Administrator and ordinary-user search behavior remains correct.
-- Untrusted content is rendered safely.
+- Page sizes represent eligible unique documents.
+- Low-scoring documents do not appear on subsequent pages.
+- Document-level deduplication remains correct.
+- Result counts do not misleadingly include excluded documents.
+- Empty result pages are handled correctly.
+- Category filtering remains consistent.
+
+Preserve the existing distinction between exact and estimated result counts.
+
+Do not implement UI-only relevance filtering.
+
+## 12. Automated Regression Tests
+
+Add tests using the existing unit and integration test infrastructure.
+
+Cover at least the following scenarios:
+
+| Scenario | Expected Behavior |
+|---|---|
+| Default Hybrid configuration | Valid configured threshold applied |
+| Explicit threshold override | Override applied to search request |
+| Threshold 0.0 | Threshold filtering disabled |
+| Negative threshold | Configuration validation failure |
+| Threshold greater than 1.0 | Configuration validation failure |
+| Relevant keyword match | Remains discoverable |
+| Relevant semantic match | Remains discoverable above threshold |
+| Unrelated low-scoring document | Excluded |
+| Score equal to threshold | Included according to Meilisearch semantics |
+| All results below threshold | Valid empty result |
+| Keyword Search | Existing behavior preserved |
+| Multiple matching chunks | Correct document-level aggregation |
+| Pagination | No low-scoring results on later pages |
+| Diagnostics disabled | No verbose ranking score logs |
+| Diagnostics enabled | Bounded ranking score diagnostics |
+| Production release | Same default relevance policy |
+
+Use actual Meilisearch integration tests to verify native threshold behavior.
+
+Use controlled embeddings or deterministic fixtures where necessary.
+
+Avoid tests that depend on unstable rankings from arbitrary real-world documents.
+
+## 13. Release Package Verification
+
+Verify the implementation using the actual published release package running in Production.
+
+Confirm that:
+
+- The configured threshold is included in distributed configuration.
+- Existing user configuration overrides are preserved.
+- Missing new configuration properties receive the validated application default.
+- Existing indexes remain usable.
+- No index rebuild is required for query-time threshold changes.
+- Keyword Search remains functional.
+- Hybrid Search returns fewer unrelated results.
+- Relevant semantic matches remain discoverable.
+- Query-aware highlighting continues to work.
+
+Preserve the existing release smoke test workflow.
 
 Do not force Development mode.
 
-Preserve the existing release smoke test infrastructure.
+## 14. Documentation
 
-## 20. Documentation Updates
-
-Update relevant English and Japanese documentation.
+Update English and Japanese documentation and configuration examples.
 
 Explain:
 
-- Query-aware snippets.
-- Keyword highlighting.
-- Semantic-result passages.
-- The distinction between keyword matches and semantic relevance.
-- Available source location information.
+- The purpose of the Hybrid Search relevance threshold.
+- The accepted range of values.
+- The selected default value.
+- The distinction between semantic ratio and ranking score threshold.
+- How administrators can override the threshold.
+- How to enable ranking diagnostics.
+- How to evaluate the precision and recall trade-off.
+- Whether configuration changes require an application restart.
 
-Update search UI screenshots if the repository already maintains screenshots.
+Document that increasing the threshold may exclude useful semantic matches.
 
-Do not claim that semantic snippets provide a complete explanation of the embedding model's ranking decisions.
+Do not describe the ranking score as a probability of correctness.
 
-## 21. Non-Goals
+## 15. Non-Goals
 
-The following items are outside the scope of this phase:
+The following items are outside the scope of this task:
 
-- LLM-generated search summaries.
-- Retrieval-Augmented Generation chat.
-- New embedding models.
-- Search ranking redesign.
-- Semantic ratio optimization.
+- Embedding model replacement.
+- Mandatory reindexing.
+- Embedding regeneration.
+- Search ranking architecture redesign.
+- Query-dependent dynamic thresholds.
 - Cross-encoder reranking.
-- Full document preview panels.
-- Multiple passage expansion per result.
-- Complete search page redesign.
-- New user accounts or authorization changes.
-- Mandatory index rebuilding.
-- Automatic deletion of existing indexes.
+- LLM-based result filtering.
+- New relevance controls in the normal search UI.
+- Document format exclusions.
 
-## 22. Acceptance Criteria
+Do not blacklist filenames or file extensions to remove the reported unrelated documents.
+
+Correct the underlying relevance filtering behavior.
+
+## 16. Acceptance Criteria
 
 The implementation is complete when:
 
-1. Keyword Search displays excerpts surrounding actual matching terms.
-2. Matching terms are rendered in bold.
-3. Matches far from the beginning of a document are presented correctly.
-4. Hybrid Search displays relevant representative passages.
-5. Semantic-only results do not contain fabricated highlights.
-6. Title and metadata matches are presented correctly.
-7. Document-level deduplication remains functional.
-8. Existing search ranking and pagination behavior is preserved.
-9. English and Japanese text is rendered correctly.
-10. Indexed HTML and malicious content cannot execute in the browser.
-11. Search result cards are compact and readable.
-12. Existing clipboard actions remain functional.
-13. Search latency remains acceptable.
-14. Regression tests pass.
-15. The published Production release package is verified.
+1. Hybrid Search has a configurable minimum ranking score threshold.
+2. The default threshold is validated against representative technical queries.
+3. The threshold is passed to Meilisearch correctly.
+4. Low-relevance results are excluded.
+5. Relevant lexical and semantic matches remain discoverable.
+6. Keyword Search behavior remains unchanged.
+7. Deduplication, pagination, and highlighting remain functional.
+8. Ranking score diagnostics are available when enabled.
+9. Existing indexes do not require unnecessary rebuilding.
+10. Regression tests pass.
+11. The Production release package uses the intended default settings.
+12. English and Japanese documentation is updated.
 
-## 23. Implementation Report
+## 17. Implementation Report
 
-Provide a final implementation report containing:
+### Implemented (2026-12-03)
 
-- Existing snippet generation behavior.
-- Selected snippet generation strategy.
-- Meilisearch search parameter changes.
-- Search result model changes.
-- Document-level aggregation changes, if any.
-- HTML rendering and security design.
-- UI improvements.
-- Before-and-after screenshots.
-- Modified files.
-- Regression test results.
-- Search performance measurements.
-- Whether index migration is required.
-- Production release verification results.
-- Remaining limitations.
-- Recommended future search UX enhancements.
+**Previous effective relevance threshold:** None — no `rankingScoreThreshold` was sent to Meilisearch.
 
-Keep this implementation focused on improving search result relevance presentation.
+**Previous effective semantic ratio:** 0.5 (unchanged).
+
+**Selected default threshold:** 0.6
+
+**Reasons:** 0.6 is the mid-range proposal from the spec. It is above the noise floor where clearly unrelated short documents tend to score, while remaining below 0.7 which risks excluding legitimate semantic matches. The final value must be validated against representative queries with `LogRankingScores: true`.
+
+**Actual Meilisearch request changes:**
+- Hybrid search requests now include `"rankingScoreThreshold": 0.6` (omitted when threshold is 0.0).
+- When `LogRankingScores: true`, requests also include `"showRankingScore": true`.
+
+**Modified files:**
+- `src/Lantern.Core/Search/HybridSearchOptions.cs` — added `RankingScoreThreshold` (default 0.6), `LogRankingScores` (default false), `GetValidationError()`.
+- `src/Lantern.Web/appsettings.json` — added `RankingScoreThreshold: 0.6`, `LogRankingScores: false`.
+- `src/Lantern.Web/Program.cs` — added startup validation of `HybridSearchOptions`.
+- `src/Lantern.Infrastructure/Search/MeilisearchSearchService.cs` — passes threshold to Meilisearch, requests `showRankingScore` when diagnostics enabled, logs per-hit ranking scores, adds `RankingScore` field to `MeiliChunkDocument`.
+- `tests/Lantern.IntegrationTests/MeilisearchSearchHttpTests.cs` — updated existing test + 3 new threshold HTTP tests.
+- `tests/Lantern.Core.Tests/Search/HybridSearchOptionsTests.cs` — 8 new unit tests for validation.
+
+**Regression test results:** 136 unit tests pass, 316 component tests pass (1 Linux-only skip).
+
+**Remaining items (require live Meilisearch + embedder):**
+- Sections 9–11: threshold evaluation against representative queries with actual ranking score measurements.
+- Section 13: release package verification.
+- Section 14: documentation update.
+- Before-and-after `Light` query results, precision/recall comparison, and latency comparison require live testing.

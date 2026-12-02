@@ -30,6 +30,7 @@ public sealed class MeilisearchSearchHttpTests
             Assert.Equal(21, body.GetProperty("limit").GetInt32());
             Assert.Equal("test-embedder", body.GetProperty("hybrid").GetProperty("embedder").GetString());
             Assert.Equal(0.5, body.GetProperty("hybrid").GetProperty("semanticRatio").GetDouble());
+            Assert.Equal(0.6, body.GetProperty("rankingScoreThreshold").GetDouble(), precision: 9);
             return Json(HttpStatusCode.OK, """
                 {"hits":[{"id":"test-chunk","documentId":"test-document","title":"Rendering","content":"Representative passage","sourceType":"web","uri":"https://example.test/report","modifiedAt":"2026-01-02T00:00:00Z","categoryIds":["guides"]}],"estimatedTotalHits":75}
                 """);
@@ -51,6 +52,60 @@ public sealed class MeilisearchSearchHttpTests
         Assert.Equal("guides", Assert.Single(Assert.IsType<string[]>(hit.CategoryIds)));
     }
 
+    [Fact]
+    public async Task HybridRequest_ExplicitThreshold_SendsConfiguredValue()
+    {
+        double? capturedThreshold = null;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            capturedThreshold = body.TryGetProperty("rankingScoreThreshold", out JsonElement t) ? t.GetDouble() : null;
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        await CreateSearchService(http, rankingScoreThreshold: 0.75).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        Assert.Equal(0.75, capturedThreshold);
+    }
+
+    [Fact]
+    public async Task HybridRequest_ThresholdZero_OmitsThresholdFromRequest()
+    {
+        bool thresholdPresent = false;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            thresholdPresent = body.TryGetProperty("rankingScoreThreshold", out _);
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        await CreateSearchService(http, rankingScoreThreshold: 0.0).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        Assert.False(thresholdPresent, "rankingScoreThreshold must not be sent when threshold is 0.0.");
+    }
+
+    [Fact]
+    public async Task KeywordSearch_NeverSendsRankingScoreThreshold()
+    {
+        bool thresholdPresent = false;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            thresholdPresent = body.TryGetProperty("rankingScoreThreshold", out _);
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        await CreateSearchService(http, rankingScoreThreshold: 0.6).SearchChunksPageAsync("test", 1, SearchMode.Keyword);
+
+        Assert.False(thresholdPresent, "rankingScoreThreshold must not be sent for keyword search.");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, """{"message":"Invalid filter","code":"invalid_search_filter","type":"invalid_request","link":""}""")]
     [InlineData(HttpStatusCode.OK, """{"hits":null,"estimatedTotalHits":0}""")]
@@ -66,10 +121,14 @@ public sealed class MeilisearchSearchHttpTests
         await Assert.ThrowsAsync<SearchException>(() => CreateSearchService(http).SearchChunksPageAsync("report", 1, SearchMode.Hybrid));
     }
 
-    private static MeilisearchSearchService CreateSearchService(HttpClient http) =>
+    private static MeilisearchSearchService CreateSearchService(HttpClient http, double rankingScoreThreshold = 0.6) =>
         new(new TestMeilisearchClientFactory(new MeilisearchClient(http, "test-search-key")), new MeilisearchOptions(),
             NullLogger<MeilisearchSearchService>.Instance,
-            hybridOptions: new HybridSearchOptions { Enabled = true, ChunkIndexName = "test-chunks", EmbedderName = "test-embedder", SemanticRatio = 0.5 });
+            hybridOptions: new HybridSearchOptions
+            {
+                Enabled = true, ChunkIndexName = "test-chunks", EmbedderName = "test-embedder",
+                SemanticRatio = 0.5, RankingScoreThreshold = rankingScoreThreshold
+            });
 
     private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

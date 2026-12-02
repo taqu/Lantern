@@ -117,8 +117,8 @@ public sealed class MeilisearchSearchService : ISearchService
             }).ToList();
 
             long totalHits = results.EstimatedTotalHits;
-            LogSearch(SearchMode.Keyword, _indexName, 0, MeilisearchIndexingService.SearchableAttributes,
-                searchQuery, results.Hits.Count, results.Hits.Count, items.Count, started);
+            LogSearch(SearchMode.Keyword, _indexName, 0, null, MeilisearchIndexingService.SearchableAttributes,
+                searchQuery, results.Hits.Count, items.Count, started);
 
             return new SearchPageResponse(
                 Items: items,
@@ -199,6 +199,10 @@ public sealed class MeilisearchSearchService : ISearchService
                     Embedder = _hybridOptions.EmbedderName,
                     SemanticRatio = _hybridOptions.SemanticRatio
                 };
+                if (_hybridOptions.RankingScoreThreshold > 0.0)
+                    searchQuery.RankingScoreThreshold = (decimal?)_hybridOptions.RankingScoreThreshold;
+                if (_hybridOptions.LogRankingScores)
+                    searchQuery.ShowRankingScore = true;
             }
 
             long started = Stopwatch.GetTimestamp();
@@ -233,8 +237,10 @@ public sealed class MeilisearchSearchService : ISearchService
             }).ToList();
 
             LogSearch(mode, _hybridOptions.ChunkIndexName, searchQuery.Hybrid?.SemanticRatio ?? 0,
-                MeilisearchChunkIndexingService.SearchableAttributes, searchQuery, results.Hits.Count,
-                results.Hits.Count, items.Count, started);
+                searchQuery.RankingScoreThreshold, MeilisearchChunkIndexingService.SearchableAttributes,
+                searchQuery, results.Hits.Count, items.Count, started);
+            if (_hybridOptions.LogRankingScores && hybrid)
+                LogChunkRankingScores(results.Hits);
 
             return new SearchPageResponse(
                 Items: items,
@@ -257,17 +263,30 @@ public sealed class MeilisearchSearchService : ISearchService
         }
     }
 
-    private void LogSearch(SearchMode mode, string indexName, double semanticRatio, string[] searchableAttributes,
-        SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started)
+    private void LogSearch(SearchMode mode, string indexName, double semanticRatio, decimal? rankingScoreThreshold,
+        string[] searchableAttributes, SearchQuery request, int rawHitCount, int returnedPageCount, long started)
     {
         if (!_logger.IsEnabled(LogLevel.Debug)) return;
 
         _logger.LogDebug(
-            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} searched {SearchableAttributes} with filter {Filter} " +
-            "and distinct {Distinct}. Meilisearch returned {RawHitCount} hits and {UniqueDocumentCount} unique documents. " +
+            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} threshold {Threshold} searched {SearchableAttributes} " +
+            "with filter {Filter} and distinct {Distinct}. Meilisearch returned {RawHitCount} hits. " +
             "Page contains {ReturnedPageCount} documents. Duration {ElapsedMs} ms.",
-            mode, indexName, semanticRatio, string.Join(", ", searchableAttributes), (string?)request.Filter, request.Distinct,
-            rawHitCount, uniqueDocumentCount, returnedPageCount, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            mode, indexName, semanticRatio, rankingScoreThreshold, string.Join(", ", searchableAttributes),
+            (string?)request.Filter, request.Distinct, rawHitCount, returnedPageCount,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+    }
+
+    private void LogChunkRankingScores(IEnumerable<MeiliChunkDocument> hits)
+    {
+        if (!_logger.IsEnabled(LogLevel.Debug)) return;
+        int rank = 0;
+        foreach (MeiliChunkDocument hit in hits)
+        {
+            _logger.LogDebug(
+                "  Rank {Rank}: score {Score:F4} doc {DocumentId}",
+                ++rank, hit.RankingScore, hit.DocumentId);
+        }
     }
 
     private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)
@@ -485,6 +504,7 @@ internal sealed class MeiliChunkDocument
     public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
     [JsonPropertyName("_formatted")] public FormattedChunkDocument? Formatted { get; set; }
+    [JsonPropertyName("_rankingScore")] public double? RankingScore { get; set; }
 }
 
 internal sealed class FormattedChunkDocument
