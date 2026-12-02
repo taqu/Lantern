@@ -1,16 +1,45 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <base href="/" />
+    <script>
+        (function () {
+            var KEY = 'lantern-theme';
+            function applyTheme(pref) {
+                var h = document.documentElement;
+                var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                h.setAttribute('data-theme', dark ? 'dark' : 'light');
+                h.setAttribute('data-theme-pref', pref);
+                h.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+                document.querySelectorAll('[data-theme-value]').forEach(function (btn) {
+                    btn.setAttribute('aria-pressed', btn.dataset.themeValue === pref ? 'true' : 'false');
+                });
+            }
+            var t = localStorage.getItem(KEY) || 'system';
+            applyTheme(t);
+            window.lanternTheme = {
+                set: function (pref) {
+                    localStorage.setItem(KEY, pref);
+                    applyTheme(pref);
+                },
+                get: function () { return localStorage.getItem(KEY) || 'system'; }
+            };
+            window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+                var pref = localStorage.getItem(KEY) || 'system';
+                if (pref === 'system') applyTheme('system');
+            });
+        })();
+    </script>
     <ResourcePreloader />
     <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["Lantern.Web.styles.css"]" />
     <ImportMap />
-    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="/branding/favicon.svg" />
     <HeadOutlet />
 </head>
 

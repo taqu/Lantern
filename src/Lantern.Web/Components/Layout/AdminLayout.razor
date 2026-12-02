@@ -1,22 +1,87 @@
 @inherits LayoutComponentBase
 
-<div class="container py-4">
-    <header class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3">
-        <a class="h4 text-decoration-none" href="/admin">Lantern Administration</a>
-        <form method="post" action="/admin/actions/logout" data-enhance="false">
-            <AntiforgeryToken />
-            <a href="/search" class="me-3">Public search</a>
-            <button class="btn btn-outline-secondary" type="submit">Sign out</button>
-        </form>
-    </header>
-    <nav class="nav nav-pills gap-2 mb-4" aria-label="Administration">
-        <NavLink class="nav-link" href="/admin" Match="NavLinkMatch.All">Overview</NavLink>
-        <NavLink class="nav-link" href="/admin/crawlers">Crawlers</NavLink>
-        <NavLink class="nav-link" href="/admin/categories">Categories</NavLink>
-        <NavLink class="nav-link" href="/admin/jobs">Jobs</NavLink>
-        <NavLink class="nav-link" href="/admin/index">Search Index</NavLink>
-        <NavLink class="nav-link" href="/admin/settings">Settings</NavLink>
-        <NavLink class="nav-link" href="/admin/system">System Status</NavLink>
-    </nav>
-    <main>@Body</main>
+<div class="admin-shell">
+    <aside class="admin-nav">
+        <div class="admin-brand">
+            <a href="/admin" class="admin-brand-link">
+                <img src="/branding/lantern-symbol.svg" class="admin-brand-symbol" alt="" aria-hidden="true" width="22" height="22" />
+                <span class="admin-brand-text">Lantern</span>
+            </a>
+            <span class="admin-brand-label">Administration</span>
+        </div>
+
+        <nav class="admin-navlist" aria-label="Administration navigation">
+            <NavLink class="admin-navlink" href="/admin" Match="NavLinkMatch.All">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                    <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+                Overview
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/crawlers">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="2" x2="22" y1="12" y2="12"/>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                </svg>
+                Crawlers
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/categories">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/>
+                    <path d="M7 7h.01"/>
+                </svg>
+                Categories
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/jobs">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <polyline points="12 6 12 12 16 14"/>
+                </svg>
+                Jobs
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/index">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <ellipse cx="12" cy="5" rx="9" ry="3"/>
+                    <path d="M3 5v14a9 3 0 0 0 18 0V5"/>
+                    <path d="M3 12a9 3 0 0 0 18 0"/>
+                </svg>
+                Search Index
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/settings">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                </svg>
+                Settings
+            </NavLink>
+            <NavLink class="admin-navlink" href="/admin/system">
+                <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                </svg>
+                System Status
+            </NavLink>
+        </nav>
+
+        <div class="admin-nav-footer">
+            <ThemeToggle />
+            <div class="admin-nav-actions">
+                <a href="/search" class="admin-nav-action">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="14" height="14">
+                        <circle cx="11" cy="11" r="8"/>
+                        <path d="m21 21-4.35-4.35"/>
+                    </svg>
+                    Public search
+                </a>
+                <form method="post" action="/admin/actions/logout" data-enhance="false">
+                    <AntiforgeryToken />
+                    <button class="admin-nav-action" type="submit">Sign out</button>
+                </form>
+            </div>
+        </div>
+    </aside>
+
+    <div class="admin-content">
+        <main class="admin-main">@Body</main>
+    </div>
 </div>
