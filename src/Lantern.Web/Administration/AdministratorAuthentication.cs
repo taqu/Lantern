@@ -9,6 +9,9 @@ namespace Lantern.Web.Administration;
 
 public sealed class AdministratorAuthentication(IDbContextFactory<LanternDbContext> factory)
 {
+    public const int MaxUsernameLength = 80;
+    public const int MinPasswordLength = 5;
+    public const int MaxPasswordLength = 128;
     public const string Policy = "Administrator";
     private readonly PasswordHasher<AdministratorAccount> _hasher = new(
         Microsoft.Extensions.Options.Options.Create(new PasswordHasherOptions { IterationCount = 210_000 }));
@@ -21,9 +24,9 @@ public sealed class AdministratorAuthentication(IDbContextFactory<LanternDbConte
         await using LanternDbContext db = await factory.CreateDbContextAsync(ct);
         if (await db.AdministratorAccounts.AnyAsync(ct)) return;
         if (username == null && password == null) return;
-        if (string.IsNullOrWhiteSpace(username) || username.Length > 80 || username.Any(char.IsControl) ||
-            password == null || password.Length < 14 || password.Length > 128)
-            throw new InvalidOperationException("Initial administrator provisioning requires a username and a password of 14–128 characters.");
+        if (string.IsNullOrWhiteSpace(username) || username.Length > MaxUsernameLength || username.Any(char.IsControl) ||
+            password == null || password.Length < MinPasswordLength || password.Length > MaxPasswordLength)
+            throw new InvalidOperationException($"Initial administrator provisioning requires a username and a password of {MinPasswordLength}–{MaxPasswordLength} characters.");
         AdministratorAccount account = new AdministratorAccount { Username = username.Trim() };
         account.PasswordHash = _hasher.HashPassword(account, password);
         db.AdministratorAccounts.Add(account);
@@ -32,7 +35,7 @@ public sealed class AdministratorAuthentication(IDbContextFactory<LanternDbConte
 
     public async Task<ClaimsPrincipal?> ValidateAsync(string username, string password, CancellationToken ct = default)
     {
-        if (username.Length > 80 || password.Length > 128 || password.Length == 0) return null;
+        if (username.Length > MaxUsernameLength || password.Length > MaxPasswordLength || password.Length == 0) return null;
         await _gate.WaitAsync(ct);
         try
         {
@@ -90,8 +93,8 @@ public sealed class AdministratorAuthentication(IDbContextFactory<LanternDbConte
 
     public async Task ResetPasswordAsync(string password, CancellationToken ct = default)
     {
-        if (password.Length < 14 || password.Length > 128)
-            throw new InvalidOperationException("Password must be 14–128 characters.");
+        if (password.Length < MinPasswordLength || password.Length > MaxPasswordLength)
+            throw new InvalidOperationException($"Password must be {MinPasswordLength}–{MaxPasswordLength} characters.");
         await _gate.WaitAsync(ct);
         try
         {

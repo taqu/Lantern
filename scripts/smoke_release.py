@@ -1,6 +1,7 @@
 """Exercise an extracted Lantern release with isolated data and bundled Meilisearch."""
 
 import argparse
+import base64
 import ctypes
 from ctypes import CDLL, wintypes
 from contextlib import contextmanager
@@ -77,6 +78,46 @@ def require(condition, message):
 
 def scenario(name, expectation):
     print(f"[SMOKE] {name} | expected {expectation}", flush=True)
+
+
+def windows_dpapi(value, *, protect):
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
+
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    transform = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    transform.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                          ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    transform.restype = wintypes.BOOL
+    free = ctypes.WinDLL("kernel32").LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = ctypes.c_void_p
+    buffer = ctypes.create_string_buffer(value)
+    source = Blob(len(value), ctypes.addressof(buffer))
+    result = Blob()
+    try:
+        if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(result.data, result.size)
+    finally:
+        ctypes.memset(buffer, 0, len(buffer))
+        if result.data:
+            ctypes.memset(result.data, 0, result.size)
+            free(result.data)
+
+
+def read_secret(path):
+    content = path.read_text(encoding="utf-8").strip()
+    if os.name == "nt":
+        require(content.startswith("dpapi:"), "Expected a Windows DPAPI secret file")
+        return windows_dpapi(base64.b64decode(content[6:], validate=True), protect=False).decode().strip()
+    return content
+
+
+def key_fixture(value):
+    if os.name == "nt":
+        return b"dpapi:" + base64.b64encode(windows_dpapi(value, protect=True))
+    return value
 
 
 class WindowsJob:
@@ -273,14 +314,19 @@ def initialize(executable, env, work, config_path, name, credentials):
 
     key_path = data / "secrets" / "meili-master-key.txt"
     require(key_path.is_file(), f"{name} setup did not generate the master key")
-    credentials.add(key_path.read_text(encoding="ascii").strip())
+    master_key = read_secret(key_path)
+    require(len(master_key) >= 16, f"{name} setup generated an invalid master key")
+    credentials.add(master_key)
     if os.name != "nt":
         require(key_path.stat().st_mode & 0o777 == 0o600, "Unexpected master key permissions")
         require(key_path.parent.stat().st_mode & 0o777 == 0o700, "Unexpected secrets directory permissions")
 
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    config["Logging"] = {"LogLevel": {"Default": "Information", "Microsoft.AspNetCore": "Warning",
-                                     "Microsoft.EntityFrameworkCore.Database.Command": "Warning"}}
+    config["Logging"] = {
+        "LogLevel": {"Default": "Information", "Microsoft.AspNetCore": "Warning",
+                     "Microsoft.EntityFrameworkCore.Database.Command": "Warning"},
+        "EventLog": {"LogLevel": {"Default": "None"}},
+    }
     web_port = port()
     meili_port = port()
     while meili_port == web_port:
@@ -316,33 +362,34 @@ def verify_transport(executable, env, work, config_path, cert, key, token, passw
                         "--portable") as process:
                 if trusted_proxy:
                     def backend_ready():
-                        assert request(client, http + "/account/login")[0] == 400
+                        require(request(client, http + "/account/login")[0] == 400, "Direct HTTP was accepted behind the TLS proxy")
                         return True
 
                     eventually(backend_ready, process)
 
                 def login_page():
                     result = request(client, base_url + "/account/login")
-                    assert result[0] == 200, result[0]
+                    require(result[0] == 200, f"Transport login page returned HTTP {result[0]}")
                     return result
 
                 page = eventually(login_page, process)
                 secure = base_url.startswith("https:")
                 cookie = next(c for c in page[1].get_all("Set-Cookie") if c.startswith(".AspNetCore.Antiforgery"))
-                assert ("; secure" in cookie.lower()) == secure
+                require(("; secure" in cookie.lower()) == secure, "Unexpected transport antiforgery cookie policy")
                 response = request(client, base_url + "/account/sign-in", form={
                     "username": "admin", "password": password, "__RequestVerificationToken": token(page)})
                 require(response[0] == 302 and response[1]["Location"] == "/admin", f"{name} login failed")
-                name = "__Host-Lantern.Admin=" if require_https else "Lantern.Admin="
-                cookie = next(c for c in response[1].get_all("Set-Cookie") if c.startswith(name))
-                assert ("; secure" in cookie.lower()) == secure
+                cookie_name = "__Host-Lantern.Admin=" if require_https else "Lantern.Admin="
+                cookie = next(c for c in response[1].get_all("Set-Cookie") if c.startswith(cookie_name))
+                require(("; secure" in cookie.lower()) == secure, "Unexpected transport administrator cookie policy")
                 status, _, body = request(client, base_url + "/admin/system")
                 require(status == 200 and re.search(r">\s*Production\s*</dd>", body), f"{name} was not running in Production")
                 if require_https:
-                    assert request(client, http + "/account/login")[0] == 400
+                    require(request(client, http + "/account/login")[0] == 400, "HTTPS-required endpoint accepted HTTP")
                     if not trusted_proxy:
-                        assert request(client, http + "/account/login", headers={
-                            "X-Forwarded-For": "192.0.2.11", "X-Forwarded-Proto": "https"})[0] == 400
+                        require(request(client, http + "/account/login", headers={
+                            "X-Forwarded-For": "192.0.2.11", "X-Forwarded-Proto": "https"})[0] == 400,
+                            "HTTPS-required endpoint trusted a spoofed forwarding header")
     name = "transport-missing-https"
     isolated, _ = initialize(executable, env, work, config_path, name, credentials)
     isolated["Security"]["RequireHttps"] = True
@@ -353,11 +400,20 @@ def verify_transport(executable, env, work, config_path, cert, key, token, passw
 
 
 def verify_startup_failures(executable, env, work, config_path, credentials):
-    for name, content, reason in (
+    cases = [
         ("missing-master-key", None, "Meilisearch master key file is missing"),
-        ("invalid-master-key", b"short", "Meilisearch master key file must contain at least 16 characters"),
-        ("unreadable-master-key-format", b"\xff\x80" * 16, "Meilisearch master key file could not be read"),
-    ):
+        ("invalid-master-key", key_fixture(b"short"), "Meilisearch master key file must contain at least 16 characters"),
+    ]
+    format_error = "Meilisearch master key file could not be read"
+    if os.name == "nt":
+        cases += [
+            ("corrupt-dpapi-master-key", b"dpapi:" + base64.b64encode(os.urandom(64)), format_error),
+            ("plaintext-master-key", secrets.token_urlsafe(24).encode("ascii"), format_error),
+        ]
+        credentials.add(cases[-1][1].decode("ascii"))
+    else:
+        cases.append(("unreadable-master-key-format", b"\xff\x80" * 16, format_error))
+    for name, content, reason in cases:
         config, key_path = initialize(executable, env, work, config_path, name, credentials)
         if content is None:
             key_path.unlink()
@@ -384,11 +440,29 @@ def verify_startup_failures(executable, env, work, config_path, credentials):
         config_path.write_text(json.dumps(config), encoding="utf-8")
         log = work / f"{name}.log"
         with launch(executable, env, log, name, "fatal port conflict with one startup attempt", "--portable") as process:
-            output = expected_failure(process, log, "A port conflict", 45)
+            output = expected_failure(process, log, "A port conflict", 15)
             require(output.count("Meilisearch startup failed after") == 1 and "classification configuration" in output,
                     "Meilisearch retried a confirmed port conflict")
             require(f"127.0.0.1:{conflict_port}" in output and "Working directory:" in output,
                     "Port conflict diagnostic did not identify the configured listen address and working directory")
+
+
+def verify_windows_secret_migration(executable, env, work, config_path, credentials):
+    name = "windows-secret-migration"
+    config, key_path = initialize(executable, env, work, config_path, name, credentials)
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    legacy_keys = {key_path: read_secret(key_path)}
+    for role in ("search", "indexing", "admin", "api"):
+        legacy_keys[key_path.with_name(f"meili-{role}-key.txt")] = secrets.token_urlsafe(24)
+    credentials.update(legacy_keys.values())
+    for path, value in legacy_keys.items():
+        path.write_text(value, encoding="ascii")
+
+    with launch(executable, env, work / f"{name}.log", name, "setup protects existing keys without changing them",
+                "setup", "--portable", "--data-dir", str(key_path.parent.parent), "--migrate-windows-secrets") as process:
+        require(process.wait(timeout=30) == 0, "Windows secret migration failed")
+        for path, value in legacy_keys.items():
+            require(read_secret(path) == value, f"Windows secret migration changed {path.name}")
 
 
 def verify_runtime_failure(executable, env, work, config_path, password, token, credentials, *, invalid_key):
@@ -417,7 +491,7 @@ def verify_runtime_failure(executable, env, work, config_path, password, token, 
         require(status == 302, "Degraded-state scenario could not sign in")
 
         if invalid_key:
-            key_path.write_text("short", encoding="ascii")
+            key_path.write_bytes(key_fixture(b"short"))
         else:
             for attempt in range(budget):
                 os.kill(pid, signal.SIGTERM)
@@ -481,33 +555,61 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
                         __RequestVerificationToken=token(page))
         require(response[0] == 302 and response[1]["Location"] == "/admin", "Administrator login failed")
         cookie = next(value for value in response[1].get_all("Set-Cookie", []) if value.startswith("Lantern.Admin="))
-        assert "; secure" not in cookie.lower() and "; httponly" in cookie.lower() and "samesite=strict" in cookie.lower()
+        cookie = cookie.lower()
+        require("; secure" not in cookie and "; httponly" in cookie and "samesite=strict" in cookie,
+                "Unexpected administrator cookie policy for HTTP")
 
     def meili(path, payload=None):
         status, _, body = request(client, meili_url + path, payload=payload,
                                   headers={"Authorization": f"Bearer {master_key}"})
-        assert status in {200, 202}, (path, status)
+        require(status in {200, 202}, f"Meilisearch {path} returned HTTP {status}")
         return json.loads(body)
 
     def public_search(path, expected_mode=None):
         status, _, html = request(public_client, web_url + path)
-        assert status == 200, (path, status)
+        require(status == 200, f"Search {path} returned HTTP {status}")
         modes = re.findall(r'<input\b[^>]*name="search-mode"[^>]*>', html)
-        assert len(modes) == (2 if model else 0), path
+        require(len(modes) == (2 if model else 0), f"Unexpected search mode controls on {path}")
         if model:
             checked = [mode for mode in modes if re.search(r"\schecked(?:\s|=|>)", mode)]
-            assert len(checked) == 1 and f'value="{expected_mode}"' in checked[0], path
+            require(len(checked) == 1 and f'value="{expected_mode}"' in checked[0],
+                    f"Search {path} did not select {expected_mode}")
         return html
 
     def verify_search_browser():
         scenario("Interactive search", "Production search works in Chromium")
-        subprocess.run(["node", str(Path(__file__).with_name("smoke_search_ui.mjs")),
-                        str(browser), str(work / "chrome-Production"), web_url],
-                       check=True, timeout=120)
+        # On Windows, Python's private temporary directory prevents Chromium from
+        # opening the profile. An anonymous browser can use a sibling directory.
+        profile = work.with_name(work.name + "-chrome") if os.name == "nt" else work / "chrome-Production"
+        profile.mkdir()
+        try:
+            subprocess.run(["node", str(Path(__file__).with_name("smoke_search_ui.mjs")),
+                            str(browser), str(profile), web_url],
+                           check=True, timeout=120)
+        finally:
+            if os.name == "nt" and profile.resolve().parent == work.parent.resolve():
+                shutil.rmtree(profile, ignore_errors=True)
+
+    def verify_light_search():
+        documents = meili(f"/indexes/{config['Meilisearch']['IndexName']}/settings")
+        require(documents["searchableAttributes"] == ["title", "fileName", "sectionTitles", "content"],
+                "Published document index did not enable the expected searchable attributes")
+        keyword = public_search("/search?q=Light&mode=keyword&category=release-light", "Keyword")
+        require(keyword.count('class="result-item"') == 2,
+                "Keyword search did not return two distinct Light documents")
+        require("Light Probe" in keyword and "Rendering Architecture" in keyword and "light probes" in keyword,
+                "Keyword search did not render the mixed-language and body-only matches")
+        if model:
+            chunks = meili(f"/indexes/{config['HybridSearch']['ChunkIndexName']}/settings")
+            require(chunks["searchableAttributes"] == ["title", "fileName", "sectionTitle", "content"],
+                    "Published chunk index did not enable the expected searchable attributes")
+            hybrid = public_search("/search?q=Light&mode=hybrid&category=release-light", "Hybrid")
+            require(hybrid.count("Rendering Architecture") == 1 and hybrid.count("Global Illumination") == 1,
+                    "Hybrid search did not render distinct body-only and semantic matches")
 
     try:
         config, key_path = initialize(executable, env, work, config_path, "production", credentials)
-        master_key = key_path.read_text(encoding="ascii").strip()
+        master_key = read_secret(key_path)
         web_url, meili_url = config["Urls"], config["Meilisearch"]["Url"]
         if model:
             embedding_port = port()
@@ -532,33 +634,37 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             print(f"[SMOKE] Production HTTP startup | PID {process.pid} | ready and Meilisearch healthy "
                   f"in {time.monotonic() - start:.2f}s", flush=True)
             scenario("Administrator login", "Production login and administration work")
-            assert get("/admin/settings")[0] == 302
+            require(get("/admin/settings")[0] == 302, "Administrator settings did not require authentication")
             page = get("/account/login")
-            assert any(".AspNetCore.Antiforgery" in cookie and "; secure" not in cookie.lower()
-                       for cookie in page[1].get_all("Set-Cookie", []))
+            require(any(".AspNetCore.Antiforgery" in cookie and "; secure" not in cookie.lower()
+                        for cookie in page[1].get_all("Set-Cookie", [])),
+                    "Login page did not issue an antiforgery cookie usable over HTTP")
             login()
             for path in ("/admin", "/admin/crawlers", "/admin/jobs", "/admin/index", "/admin/settings", "/admin/system"):
-                assert get(path)[0] == 200, path
+                require(get(path)[0] == 200, f"Administrator page {path} was unavailable after login")
             require(re.search(r">\s*Production\s*</dd>", get("/admin/system")[2]), "Lantern is not running in Production")
             action = "/admin/actions/settings"
-            assert post(action, displayName="invalid")[0] == 400
-            assert post(action, displayName="invalid", __RequestVerificationToken="invalid")[0] == 400
+            require(post(action, displayName="invalid")[0] == 400, "Settings accepted a POST without an antiforgery token")
+            require(post(action, displayName="invalid", __RequestVerificationToken="invalid")[0] == 400,
+                    "Settings accepted an invalid antiforgery token")
             result = post(action, displayName="Release Smoke",
                           __RequestVerificationToken=token(get("/admin/settings")))
-            assert result[0] == 302 and result[1]["Location"] == "/admin/settings?saved=true"
-            assert "Release Smoke" in get("/admin/settings")[2]
+            require(result[0] == 302 and result[1]["Location"] == "/admin/settings?saved=true",
+                    "Settings save did not complete")
+            require("Release Smoke" in get("/admin/settings")[2], "Settings change was not persisted")
 
             status, _, body = request(client, web_url + "/_blazor/negotiate?negotiateVersion=1", method="POST")
-            assert status == 200
+            require(status == 200, "Blazor negotiation failed")
             connection = web_url + "/_blazor?" + urlencode({"id": json.loads(body)["connectionToken"]})
-            assert request(client, connection)[0] == 200
+            require(request(client, connection)[0] == 200, "Blazor connection failed")
             with client.open(Request(connection, b'{"protocol":"blazorpack","version":1}\x1e'), timeout=10) as response:
-                assert response.status == 200
-            assert request(client, connection)[2] == "{}\x1e"
-            assert request(client, connection, method="DELETE")[0] == 202
+                require(response.status == 200, "Blazor handshake POST failed")
+            require(request(client, connection)[2] == "{}\x1e", "Blazor handshake response was invalid")
+            require(request(client, connection, method="DELETE")[0] == 202, "Blazor connection cleanup failed")
 
-            assert post("/admin/actions/logout", __RequestVerificationToken=token(get("/admin/settings")))[0] == 302
-            assert get("/admin/settings")[0] == 302
+            require(post("/admin/actions/logout", __RequestVerificationToken=token(get("/admin/settings")))[0] == 302,
+                    "Administrator logout failed")
+            require(get("/admin/settings")[0] == 302, "Administrator settings remained accessible after logout")
             login()
 
             scenario("Keyword search", "indexed document is found")
@@ -569,15 +675,30 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
 
             def task_finished():
                 task = meili(f"/tasks/{uid}")
-                assert task["status"] not in {"failed", "canceled"}, task.get("error")
+                require(task["status"] not in {"failed", "canceled"}, f"Meilisearch indexing task {uid} {task['status']}")
                 return task["status"] == "succeeded"
 
             eventually(task_finished, process)
-            assert meili(f"/indexes/{index}/search", {"q": "quokka"})["hits"][0]["id"] == sample["id"]
-            assert request(public_client, web_url + "/admin/settings")[0] == 302
+            hits = meili(f"/indexes/{index}/search", {"q": "quokka"})["hits"]
+            require(hits and hits[0]["id"] == sample["id"], "Meilisearch did not return the indexed keyword fixture")
+            require(request(public_client, web_url + "/admin/settings")[0] == 302,
+                    "Anonymous search client had administrator access")
             public_search("/search", "Keyword")
             require("Quokka rendering" in public_search("/search?q=quokka", "Keyword"), "Keyword search did not find the indexed document")
-            assert "No documents matched" in public_search("/search?q=nomatch123456", "Keyword")
+            require("No documents matched" in public_search("/search?q=nomatch123456", "Keyword"),
+                    "Keyword search did not display its empty-results state")
+            light_fixtures = [
+                ("light-a", "Light Probe", "Light Light Probe 背景以外のオブジェクトには Light Probe を用いる"),
+                ("light-b", "Rendering Architecture", "Indirect illumination is calculated using light probes."),
+                ("light-c", "Global Illumination", "間接照明の計算には環境光の情報を使用する。"),
+                ("light-d", "Physics Simulation", "Collision detection and rigid body simulation."),
+            ]
+            light_documents = [dict(sample, id=uid, title=title, sourceType="file", categoryIds=["release-light"],
+                                    path=f"/fixtures/graphics/{i}.txt", content=content)
+                               for i, (uid, title, content) in enumerate(light_fixtures)]
+            light_documents[1]["content"] = "Rendering pipeline notes. " * 200 + "\n" + light_documents[1]["content"]
+            uid = meili(f"/indexes/{index}/documents", light_documents)["taskUid"]
+            eventually(task_finished, process)
             if model:
                 scenario("Hybrid search", "semantic hit and normalized embedding are available")
                 chunk_index = config["HybridSearch"]["ChunkIndexName"]
@@ -591,9 +712,10 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
                 require("Quokka rendering" in public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid"),
                         "Production Hybrid Search did not render the semantic hit")
                 status, _, body = request(client, embedding_url, payload={"text": "Hello world."})
-                assert status == 200
+                require(status == 200, f"Embedding endpoint returned HTTP {status}")
                 vector = json.loads(body)["embedding"]
-                assert len(vector) == 384 and abs(sum(value * value for value in vector) - 1) < 0.001
+                require(len(vector) == 384 and abs(sum(value * value for value in vector) - 1) < 0.001,
+                        "Embedding did not return a normalized 384-dimensional vector")
                 (work / "embedding.json").write_text(json.dumps(vector), encoding="utf-8")
                 fixtures = [dict(sample, id=f"search-ui-{i}", title="Smoke category report.txt", sourceType="file",
                                  path=f"/fixtures/search-ui/{i}/report.txt", categoryIds=["release-smoke"],
@@ -618,15 +740,29 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
                                  for path in paths(public_search(f"{search}&mode=keyword&page={page}", "Keyword"))]
                 first_hybrid = public_search(f"{search}&mode=hybrid&page=1", "Hybrid")
                 last_hybrid = public_search(f"{search}&mode=hybrid&page=2", "Hybrid")
-                assert len(paths(first_hybrid)) == 20 and len(paths(last_hybrid)) == 4
-                assert "Showing 20 documents on this page" in first_hybrid and "Showing 4 documents on this page" in last_hybrid
-                assert "Copy Path" in first_hybrid and "Copy Dir" in first_hybrid
-                assert len(set(keyword_paths)) == len(keyword_paths) == 24
+                require(len(paths(first_hybrid)) == 20 and len(paths(last_hybrid)) == 4,
+                        "Hybrid search pages did not contain the expected document counts")
+                require("Showing 20 documents on this page" in first_hybrid and "Showing 4 documents on this page" in last_hybrid,
+                        "Hybrid search displayed incorrect page counts")
+                require("Copy Path" in first_hybrid and "Copy Dir" in first_hybrid,
+                        "Hybrid search did not offer file path actions")
+                require(len(set(keyword_paths)) == len(keyword_paths) == 24,
+                        "Keyword search did not return 24 distinct documents")
                 hybrid_paths = paths(first_hybrid) + paths(last_hybrid)
-                assert len(set(hybrid_paths)) == len(hybrid_paths) == 24
-                assert set(hybrid_paths) == set(keyword_paths)
-                if browser:
-                    verify_search_browser()
+                require(len(set(hybrid_paths)) == len(hybrid_paths) == 24,
+                        "Hybrid search did not return 24 distinct documents")
+                require(set(hybrid_paths) == set(keyword_paths), "Keyword and hybrid results did not contain the same documents")
+                light_chunks = [
+                    dict(light_documents[i], id=f"{document_id}-{part}", documentId=document_id,
+                         uri="file://" + light_documents[i]["path"], sectionTitle="", content=content)
+                    for i, (document_id, _, content) in enumerate(light_fixtures)
+                    for part in range(2 if i == 1 else 1)
+                ]
+                uid = meili(f"/indexes/{chunk_index}/documents", light_chunks)["taskUid"]
+                eventually(task_finished, process)
+            verify_light_search()
+            if browser:
+                verify_search_browser()
 
         if os.name == "nt":
             key_ring = Path(config["Storage"]["DataProtectionKeysPath"])
@@ -636,6 +772,13 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
                         "same user can decrypt the persisted administrator session after restart", "--portable") as process:
                 eventually(ready, process, timeout=120 if model else 60)
                 require(get("/admin/settings")[0] == 200, "The administrator session did not survive restart")
+                verify_light_search()
+            verify_windows_secret_migration(executable, env, work, config_path, credentials)
+        else:
+            with launch(executable, env, work / "production-search-restart.log", "Production search restart",
+                        "indexed Light matches remain searchable", "--portable") as process:
+                eventually(ready, process, timeout=120 if model else 60)
+                verify_light_search()
 
         verify_startup_failures(executable, env, work, config_path, credentials)
         verify_runtime_failure(executable, env, work, config_path, password, token, credentials, invalid_key=True)
@@ -649,8 +792,8 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
 def save_diagnostics(work, destination, credentials, failed):
     for secret in work.glob("*/secrets/*.txt"):
         try:
-            value = secret.read_text(encoding="utf-8").strip()
-        except UnicodeError:
+            value = read_secret(secret)
+        except (OSError, ValueError, RuntimeError):
             continue
         if len(value) >= 16:
             credentials.add(value)

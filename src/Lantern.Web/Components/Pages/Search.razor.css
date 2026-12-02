@@ -116,6 +116,11 @@
     line-height: 1.5;
 }
 
+.search-highlight {
+    font-weight: 700;
+    font-style: normal;
+}
+
 .result-type {
     display: inline-block;
     font-size: 0.75rem;

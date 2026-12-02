@@ -14,6 +14,8 @@ Lantern starts the bundled Meilisearch when `MeilisearchProcess:Managed` is `tru
 
 Run first-run setup before starting a fresh installation. For an isolated extracted package, run `Lantern.Web setup --portable` and then `Lantern.Web --portable` from the package's `app` directory. Portable setup writes `config/appsettings.json` and uses the package's `data` directory by default. Pass `--data-dir` to setup to store the database, key ring and secrets elsewhere.
 
+On Windows, run setup and Lantern under the same Windows account. The Meilisearch master key and cached API keys use user-scoped DPAPI. To upgrade an installation that has plaintext key files, stop Lantern and run `Lantern.Web.exe setup --migrate-windows-secrets` under the Lantern account. Include `--portable` for a portable installation and reuse its `--data-dir` if configured. Migration preserves the key values. On Linux, secret files use mode `0600` inside the `0700` secrets directory created by setup.
+
 Managed startup retries transient failures within `MeilisearchProcess:MaxRestartAttempts`, with a deadline of `StartupTimeoutSeconds` per attempt. During runtime, Lantern uses a separate restart budget. If a configuration error prevents recovery or the restart budget runs out, Lantern remains available with search degraded. Check the administrator system page for the failure reason and `/api/health` for component status. `FailOnStartupError: false` disables the process manager's startup exit policy. Credential initialization still applies.
 
 ### Recommended startup order
@@ -32,6 +34,18 @@ Managed startup retries transient failures within `MeilisearchProcess:MaxRestart
 - Pending jobs remain eligible and are resumed automatically.
 - SQLite data persists correctly across restarts when `Storage:DataProtectionKeysPath` is configured.
 - Authentication sessions survive restarts when Data Protection keys are persisted (see `Security.md`).
+
+### Refreshing existing search records after upgrade
+
+The upgrade marks previously indexed crawler records for refresh. Existing
+records remain searchable while each crawler waits for its next run. Use the
+crawler's **Run Now** action to refresh a source sooner. Check the crawler job
+and its Meilisearch tasks before verifying a result that was previously missing.
+
+The refresh keeps the existing index names and document IDs. Older documents
+need to be read again to recover text that was never stored on the document
+record. Hybrid-enabled crawlers also regenerate their chunk embeddings during
+the refresh.
 
 ---
 

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
 using Lantern.Core.Extraction;
@@ -85,9 +84,9 @@ public sealed class WebContentSynchronizer(
             return (WebSyncOutcome.Failed, result.FailureMessage);
         }
 
-        string extractedTitle = result.Document?.Metadata.Title ?? "";
+        ExtractedDocument extracted = result.Document!;
+        string? extractedTitle = extracted.Metadata.Title;
         string title = !string.IsNullOrWhiteSpace(extractedTitle) ? extractedTitle : fileName;
-        string content = BuildContent(result.Document);
         string[] categoryIds = await GetCategoryIdsAsync(crawlerId, ct);
 
         SearchDocument doc;
@@ -99,12 +98,13 @@ public sealed class WebContentSynchronizer(
                 SourceId = crawlerId.ToString(),
                 Uri = canonicalUrl,
                 Title = title,
-                Content = content,
+                Content = extracted.GetSearchableText(),
+                SectionTitles = (result.Chunks ?? []).Select(chunk => chunk.SectionTitle).OfType<string>().Distinct().ToArray(),
                 Extension = string.IsNullOrEmpty(extension) ? null : extension,
                 MimeType = contentType,
                 Size = body.Length,
                 ModifiedAt = DateTimeOffset.TryParse(lastModified, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var timestamp) ? timestamp : result.Document?.Metadata.ModifiedAt,
+                    DateTimeStyles.AssumeUniversal, out var timestamp) ? timestamp : extracted.Metadata.ModifiedAt,
                 IndexedAt = DateTimeOffset.UtcNow,
                 CategoryIds = categoryIds
             });
@@ -176,19 +176,6 @@ public sealed class WebContentSynchronizer(
     {
         byte[] hash = SHA256.HashData(data);
         return Convert.ToHexStringLower(hash[..8]);
-    }
-
-    private static string BuildContent(Core.Extraction.ExtractedDocument? doc)
-    {
-        if (doc == null || doc.Blocks.Count == 0) return "";
-        StringBuilder sb = new StringBuilder();
-        foreach (var block in doc.Blocks)
-        {
-            sb.Append(block.Text);
-            if (sb.Length >= 4096) break;
-            sb.Append(' ');
-        }
-        return sb.ToString().Trim();
     }
 
     private static string GetExtension(string url, string? contentType)

@@ -69,6 +69,17 @@ try {
 
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const select = mode => click(`input[name="search-mode"][value="${mode}"]`);
+    async function switchToHybrid() {
+        // Prerendered controls can appear before the server circuit attaches their events.
+        await waitFor(async () => {
+            if (await evaluate("location.search.includes('mode=hybrid')")) return true;
+            await evaluate(`(() => {
+                const radio = document.querySelector('input[value="Hybrid"]');
+                if (radio.checked) radio.dispatchEvent(new Event("change", { bubbles: true }));
+                else radio.click();
+            })()`);
+        }, "the interactive Hybrid switch");
+    }
     async function checkPage({ mode, query, page, category = null, result }) {
         await waitFor(() => evaluate(`(() => {
             const params = new URLSearchParams(location.search);
@@ -87,15 +98,7 @@ try {
     await command("Page.navigate", { url: baseUrl + path });
     const keyword = { mode: "Keyword", query: "quokka", page: 2, category: "release-smoke", result: "Smoke category" };
     await checkPage(keyword);
-    // Prerendered controls can appear before the server circuit has attached their events.
-    await waitFor(async () => {
-        if (await evaluate("location.search.includes('mode=hybrid')")) return true;
-        await evaluate(`(() => {
-            const radio = document.querySelector('input[value="Hybrid"]');
-            if (radio.checked) radio.dispatchEvent(new Event("change", { bubbles: true }));
-            else radio.click();
-        })()`);
-    }, "the interactive Hybrid switch");
+    await switchToHybrid();
     const hybrid = { ...keyword, mode: "Hybrid", page: 1 };
     await checkPage(hybrid);
     await select("Keyword");
@@ -123,6 +126,11 @@ try {
     await command("Page.reload");
     await checkPage(paginated);
     assert.equal(await evaluate("document.querySelector('#search-input').value"), "rendering");
+    await command("Page.navigate", { url: baseUrl + "/search?q=Light&page=1&mode=keyword&category=release-light" });
+    const light = { mode: "Keyword", query: "Light", page: 1, category: "release-light", result: "Rendering Architecture" };
+    await checkPage(light);
+    await switchToHybrid();
+    await checkPage({ ...light, mode: "Hybrid", result: "Global Illumination" });
     console.log("Browser search mode switching, history, subsequent submission, pagination, and refresh passed.");
 } finally {
     if (socket?.readyState === WebSocket.OPEN)

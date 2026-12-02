@@ -106,7 +106,7 @@ public sealed class AdministrationProvisioningTests : IAsyncLifetime
     {
         await Auth.ProvisionAsync("admin", "original-long-password");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Auth.ResetPasswordAsync("short"));
+            Auth.ResetPasswordAsync("xxx"));
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class AdministrationProvisioningTests : IAsyncLifetime
     public async Task ProvisionAsync_PasswordTooShort_Throws()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Auth.ProvisionAsync("admin", "short"));
+            Auth.ProvisionAsync("admin", "xxx"));
     }
 
     [Fact]

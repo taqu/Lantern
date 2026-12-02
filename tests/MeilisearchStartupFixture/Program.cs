@@ -15,6 +15,12 @@ else if (Path.GetFileName(database) == "exit")
 {
     return 1;
 }
+else if (Path.GetFileName(database) == "exit-on-signal")
+{
+    while (!File.Exists(Path.Combine(database, "exit")))
+        await Task.Delay(25);
+    return 1;
+}
 
 var address = IPEndPoint.Parse(args[Array.IndexOf(args, "--http-addr") + 1]);
 var listener = new TcpListener(address);

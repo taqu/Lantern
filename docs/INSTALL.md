@@ -73,13 +73,12 @@ No elevation (Run as Administrator) is required unless you later install the Win
 
 ## First-Run Setup
 
-On the first launch, `start-lantern.ps1` performs a one-time initialization:
+On the first launch, `start-lantern.ps1` runs `Lantern.Web.exe setup`:
 
 1. Creates the persistent data directories under `C:\ProgramData\Lantern\`.
-2. Generates a cryptographically secure Meilisearch secret key and stores it in
-   `C:\ProgramData\Lantern\secrets\`.
-3. Copies the configuration template to `C:\ProgramData\Lantern\config\appsettings.json`
-   with absolute paths substituted.
+2. Generates a cryptographically secure Meilisearch master key and stores it in
+   `C:\ProgramData\Lantern\secrets\` using user-scoped Windows DPAPI.
+3. Writes `C:\ProgramData\Lantern\config\appsettings.json` with absolute paths.
 4. **Prompts you to create the initial administrator account.**
 
 ### Administrator Setup
@@ -103,8 +102,7 @@ You are prompted for a username and password:
 - 14–128 characters
 - At least 14 characters is enforced by the application
 
-The credentials are passed to Lantern through a process environment variable
-that is cleared as soon as the process starts. They are never written to any file.
+Setup reads the credentials interactively and stores the password hash in SQLite.
 
 The administrator account is created in SQLite at
 `C:\ProgramData\Lantern\database\lantern.db`.
@@ -145,8 +143,9 @@ background without a logged-in user):
 
 ### Prerequisites
 
-1. Complete the first-run setup (run `.\start-lantern.ps1` once and create the
-   administrator account) **before** installing the service.
+1. Choose a Windows account with permission to log on as a service. Complete
+   first-run setup and create the Lantern administrator account under that
+   Windows account. The service uses the same account to decrypt the DPAPI secrets.
 2. Open an elevated (Run as Administrator) PowerShell prompt.
 
 ### Install the service
@@ -160,7 +159,8 @@ If the installation does not include this script, install the service manually:
 
 ```powershell
 $exe = (Resolve-Path '.\app\Lantern.Web.exe').Path
-New-Service -Name 'Lantern' -BinaryPathName $exe -DisplayName 'Lantern' -StartupType Automatic
+$serviceAccount = Get-Credential
+New-Service -Name 'Lantern' -BinaryPathName $exe -DisplayName 'Lantern' -StartupType Automatic -Credential $serviceAccount
 Start-Service -Name 'Lantern'
 ```
 
@@ -194,7 +194,7 @@ The production configuration file is:
 C:\ProgramData\Lantern\config\appsettings.json
 ```
 
-This file is created from `config\appsettings.example.json` during first-run setup.
+Lantern creates this file during first-run setup.
 Edit it to change the application URL, Meilisearch settings, and other options.
 You can also place a `config/appsettings.json` file in the installation root, alongside
 the `app` directory. Settings in that file override the corresponding production settings.

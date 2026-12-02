@@ -3,8 +3,8 @@ namespace Lantern.Infrastructure.Secrets;
 /// <summary>
 /// Configuration for the <see cref="FileSecretStore"/>: the directory that
 /// contains one file per secret name. Directory-level protection (Windows ACL
-/// or Linux 0700) is applied by the installer; the store itself only enforces
-/// per-file 0600 on Unix-like systems.
+/// or Linux 0700) is applied by setup. The store uses user-scoped DPAPI on
+/// Windows and mode 0600 on Unix-like systems.
 /// </summary>
 public sealed class SecretStoreOptions
 {

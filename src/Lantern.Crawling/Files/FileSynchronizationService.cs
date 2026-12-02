@@ -1,4 +1,3 @@
-using System.Text;
 using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
 using Lantern.Core.Extraction;
@@ -92,9 +91,9 @@ public sealed class FileSynchronizationService(
             lwAfter = file.LastWriteTimeUtc;
         }
 
-        string? extractedTitle = result.Document!.Metadata.Title;
+        ExtractedDocument extracted = result.Document!;
+        string? extractedTitle = extracted.Metadata.Title;
         string title = !string.IsNullOrWhiteSpace(extractedTitle) ? extractedTitle : fileName;
-        string content = BuildContent(result.Document);
         string[] categoryIds = await GetCategoryIdsAsync(crawlerId, cancellationToken);
 
         SearchDocument doc;
@@ -106,7 +105,8 @@ public sealed class FileSynchronizationService(
                 SourceId = crawlerId.ToString(),
                 Path = file.CanonicalPath,
                 Title = title,
-                Content = content,
+                Content = extracted.GetSearchableText(),
+                SectionTitles = (result.Chunks ?? []).Select(chunk => chunk.SectionTitle).OfType<string>().Distinct().ToArray(),
                 Extension = Path.GetExtension(file.CanonicalPath),
                 Size = file.FileSize,
                 ModifiedAt = file.LastWriteTimeUtc,
@@ -216,18 +216,5 @@ public sealed class FileSynchronizationService(
         state.SyncStatus = CrawlSyncStatus.Failed;
         state.LastError = error;
         try { await stateRepository.SaveAsync(state, cancellationToken); } catch (Exception ex) { logger.LogError(ex, "Could not persist failure state for {Path}", file.CanonicalPath); }
-    }
-
-    private static string BuildContent(Core.Extraction.ExtractedDocument doc)
-    {
-        if (doc.Blocks.Count == 0) return "";
-        StringBuilder builder = new System.Text.StringBuilder();
-        foreach (ExtractedBlock block in doc.Blocks)
-        {
-            builder.Append(block.Text);
-            if (builder.Length >= 4096) break;
-            builder.Append(' ');
-        }
-        return builder.ToString().Trim();
     }
 }

@@ -171,16 +171,34 @@ foreach ($dir in @($appData, $secretsDir, $meiliData, (Join-Path $appData "datab
 }
 
 # ── 5. Generate Meilisearch master key ────────────────────────────────────────
-if (Test-Path $meiliKeyFile) {
-    Write-Host "Meilisearch master key: already exists (preserved)"
+Add-Type -AssemblyName System.Security
+$existing = if (Test-Path $meiliKeyFile) { (Get-Content -LiteralPath $meiliKeyFile -Raw).Trim() }
+if ($existing -like 'dpapi:*') {
+    Write-Host "Meilisearch master key: already protected (preserved)"
 } else {
-    $bytes = New-Object byte[] 32
-    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    $rng.GetBytes($bytes)
-    $rng.Dispose()
-    $key = [Convert]::ToBase64String($bytes)
-    Set-Content -Path $meiliKeyFile -Value $key -NoNewline -Encoding UTF8
-    Write-Host "Meilisearch master key: generated" -ForegroundColor Green
+    $key = $existing
+    if ($key -and $key -notmatch '^[A-Za-z0-9+/]{43}=$') {
+        throw "The existing development master key has an unrecognized format."
+    }
+    if (-not $key) {
+        $bytes = New-Object byte[] 32
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $rng.GetBytes($bytes)
+        $rng.Dispose()
+        $key = [Convert]::ToBase64String($bytes)
+    }
+    $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($key), $null, 'CurrentUser')
+    Set-Content -LiteralPath $meiliKeyFile -Value ("dpapi:" + [Convert]::ToBase64String($sealed)) -NoNewline -Encoding ASCII
+    Write-Host "Meilisearch master key: protected" -ForegroundColor Green
+}
+foreach ($role in @('api', 'search', 'indexing', 'admin')) {
+    $file = Join-Path $secretsDir "meili-$role-key.txt"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $value = (Get-Content -LiteralPath $file -Raw).Trim()
+    if ($value -like 'dpapi:*') { continue }
+    if ($value -notmatch '^[ -~]{16,}$') { throw "The existing development key for role $role has an unrecognized format." }
+    $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($value), $null, 'CurrentUser')
+    Set-Content -LiteralPath $file -Value ("dpapi:" + [Convert]::ToBase64String($sealed)) -NoNewline -Encoding ASCII
 }
 
 # ── 6. Write appsettings.Development.Local.json with absolute paths ───────────

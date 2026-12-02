@@ -99,12 +99,12 @@ This script:
 1. Validates the .NET 10 SDK.
 2. Checks for `meilisearch.exe`.
 3. Creates `src\Lantern.Web\AppData\` with subdirectories.
-4. Generates a Meilisearch master key stored at `AppData\secrets\meilisearch-master-key.txt`.
+4. Generates a Meilisearch master key protected with user-scoped Windows DPAPI at `AppData\secrets\meilisearch-master-key.txt`.
 5. Writes `src\Lantern.Web\appsettings.Development.Local.json` with absolute paths to the Meilisearch binary, data directory, and key file. This file is gitignored.
 6. Stores development administrator credentials in [User Secrets](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets).
 7. Trusts the ASP.NET Core HTTPS development certificate.
 
-The script is safe to run multiple times. Existing secrets and configuration are preserved.
+The script is safe to run multiple times. Run it again to protect keys from an older Windows development setup while preserving their values.
 
 **Save the administrator password** printed during first run. If you need to change it later, use the `-ResetAdmin` flag — do not delete the database:
 
@@ -234,8 +234,7 @@ In Development mode, the application manages Meilisearch automatically:
 To start Meilisearch independently (bypasses application management):
 
 ```powershell
-$env:MEILI_MASTER_KEY = Get-Content src\Lantern.Web\AppData\secrets\meilisearch-master-key.txt
-.\scripts\start-meilisearch.ps1 -Port 7702 -DataDir src\Lantern.Web\AppData\meilisearch
+.\scripts\start-meilisearch-dev.ps1 -Port 7702 -DataDir src\Lantern.Web\AppData\meilisearch
 ```
 
 ---

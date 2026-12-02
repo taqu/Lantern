@@ -175,7 +175,11 @@ public sealed partial class MeilisearchProcessManager(
 
             string? masterKey;
             try { masterKey = await masterKeyAccessor.TryReadAsync(deadline.Token); }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or CryptographicException or DecoderFallbackException)
+            catch (CryptographicException)
+            {
+                throw new ConfigurationFailure("The Meilisearch master key file could not be read. Check the DPAPI format and run Lantern as the Windows account that protected the key. For a legacy installation, run setup with --migrate-windows-secrets.");
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or DecoderFallbackException)
             {
                 throw new ConfigurationFailure($"The Meilisearch master key file could not be read ({ex.GetType().Name}). Check MasterKeyFile, its format and the service account's permissions.");
             }
@@ -252,6 +256,31 @@ public sealed partial class MeilisearchProcessManager(
 
     private async Task WaitForHealthAsync(Process process, string address, CancellationToken ct)
     {
+        using var health = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task exited = process.WaitForExitAsync(health.Token);
+        Task probe = PollHealthAsync(address, health.Token);
+        try
+        {
+            if (await Task.WhenAny(exited, probe) == exited)
+                await exited;
+            else
+                await probe;
+
+            if (process.HasExited)
+                throw new ChildExited(process.ExitCode);
+        }
+        finally
+        {
+            // A different listener on the configured port can accept the HTTP connection
+            // even after Meilisearch has failed to bind. Stop polling as soon as the child exits.
+            await health.CancelAsync();
+            await exited.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await probe.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private async Task PollHealthAsync(string address, CancellationToken ct)
+    {
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -261,16 +290,13 @@ public sealed partial class MeilisearchProcessManager(
         {
             // Give the process time to report a bind error before accepting health from this port.
             await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
-            if (process.HasExited)
-                throw new ChildExited(process.ExitCode);
-
             using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
             request.CancelAfter(TimeSpan.FromSeconds(2));
             try
             {
                 using var response = await http.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, request.Token);
                 _health = $"HTTP {(int)response.StatusCode}";
-                if (response.IsSuccessStatusCode && !process.HasExited)
+                if (response.IsSuccessStatusCode)
                     return;
             }
             catch (HttpRequestException ex)

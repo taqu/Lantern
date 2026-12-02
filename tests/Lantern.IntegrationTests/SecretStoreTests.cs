@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Lantern.Infrastructure.Secrets;
 using Microsoft.Extensions.Options;
 
@@ -90,7 +91,7 @@ public sealed class SecretStoreTests : IDisposable
     public async Task Write_OnUnix_AppliesOwnerOnlyPermissions()
     {
         Skip.IfNot(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(),
-            "0600 enforcement is Unix-only; Windows relies on directory ACL.");
+            "Unix file modes apply on Linux and macOS.");
 
         FileSecretStore store = NewStore();
         await store.WriteAsync("perm-check", "secret", CancellationToken.None);
@@ -100,5 +101,28 @@ public sealed class SecretStoreTests : IDisposable
         UnixFileMode mode = File.GetUnixFileMode(path);
 #pragma warning restore CA1416
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+    }
+
+    [SkippableFact]
+    public async Task WindowsRequiresDpapiAndCanExplicitlyMigrateLegacySecrets()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "legacy.txt");
+        string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        await File.WriteAllTextAsync(path, key);
+        FileSecretStore store = NewStore();
+
+        await Assert.ThrowsAsync<CryptographicException>(() => store.TryReadAsync("legacy", default));
+        await SecretFile.MigrateWindowsSecretAsync(path, default);
+        string envelope = await File.ReadAllTextAsync(path);
+        Assert.StartsWith("dpapi:", envelope);
+        Assert.DoesNotContain(key, envelope);
+        Assert.Equal(key, await store.TryReadAsync("legacy", default));
+
+        await SecretFile.MigrateWindowsSecretAsync(path, default);
+        Assert.Equal(envelope, await File.ReadAllTextAsync(path));
+        await File.WriteAllTextAsync(path, "dpapi:" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)));
+        await Assert.ThrowsAsync<CryptographicException>(() => store.TryReadAsync("legacy", default));
     }
 }

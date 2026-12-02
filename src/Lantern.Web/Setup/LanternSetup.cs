@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Lantern.Infrastructure.Persistence;
+using Lantern.Infrastructure.Secrets;
 using Lantern.Web.Administration;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,6 +20,10 @@ namespace Lantern.Web.Setup;
 /// </summary>
 public static class LanternSetup
 {
+    public const int MaxUsernameLength = 80;
+    public const int MinPasswordLength = 5;
+    public const int MaxPasswordLength = 128;
+
     // ── Entry point ───────────────────────────────────────────────────────────
 
     /// <summary>
@@ -31,6 +36,7 @@ public static class LanternSetup
             (portableConfig == null ? PlatformDirectories.DefaultDataRoot :
                 Path.Combine(Path.GetDirectoryName(portableConfig)!, "..", "data")));
         bool showMasterKey = args.Contains("--show-master-key");
+        string configFile = portableConfig ?? PlatformDirectories.ProductionConfigFile;
 
         string secretsDir = OperatingSystem.IsWindows() || portableConfig != null
             ? Path.Combine(dataRoot, "secrets")
@@ -46,15 +52,37 @@ public static class LanternSetup
 
         // Generate Meilisearch master key if absent.
         string masterKeyFile = Path.Combine(secretsDir, "meili-master-key.txt");
+        if (OperatingSystem.IsWindows() && args.Contains("--migrate-windows-secrets"))
+        {
+            if (File.Exists(configFile))
+            {
+                using JsonDocument config = JsonDocument.Parse(await File.ReadAllTextAsync(configFile, ct),
+                    new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                masterKeyFile = ReadPath(config.RootElement, "MeilisearchProcess", "MasterKeyFile", masterKeyFile);
+                secretsDir = ReadPath(config.RootElement, "SecretStore", "Directory", secretsDir);
+            }
+            await SecretFile.MigrateWindowsSecretAsync(masterKeyFile, ct);
+            foreach (string name in new[] { "meili-api-key", "meili-search-key", "meili-indexing-key", "meili-admin-key" })
+                await SecretFile.MigrateWindowsSecretAsync(Path.Combine(secretsDir, name + ".txt"), ct);
+            Console.WriteLine("  Windows secret migration complete.");
+        }
+
         string masterKey = await EnsureMasterKeyAsync(masterKeyFile, ct);
         if (showMasterKey)
             Console.WriteLine($"Master key: {masterKey}");
 
         // Write the production configuration file from computed defaults.
-        string configFile = portableConfig ?? PlatformDirectories.ProductionConfigFile;
         await EnsureProductionConfigAsync(configFile, dataRoot, secretsDir, masterKeyFile, ct);
 
         return dataRoot;
+    }
+
+    private static string ReadPath(JsonElement config, string section, string key, string fallback)
+    {
+        if (config.TryGetProperty(section, out var settings) && settings.TryGetProperty(key, out var property) &&
+            !string.IsNullOrWhiteSpace(property.GetString()))
+            return Path.GetFullPath(property.GetString()!, AppContext.BaseDirectory);
+        return fallback;
     }
 
     /// <summary>
@@ -180,7 +208,7 @@ public static class LanternSetup
         Console.WriteLine("--------------------------------------");
         Console.WriteLine();
 
-        string password = PromptPassword("New password (14–128 characters): ");
+        string password = PromptPassword($"New password ({MinPasswordLength}–{MaxPasswordLength} characters): ");
         string confirm = PromptPassword("Confirm password: ");
 
         if (password != confirm)
@@ -248,18 +276,14 @@ public static class LanternSetup
 
     private static async Task<string> EnsureMasterKeyAsync(string masterKeyFile, CancellationToken ct)
     {
-        if (File.Exists(masterKeyFile))
+        if (await SecretFile.TryReadAsync(masterKeyFile, ct) is { } existing)
         {
             Console.WriteLine("  Master key: preserved (already exists)");
-            return (await File.ReadAllTextAsync(masterKeyFile, ct)).Trim();
+            return existing;
         }
 
-        byte[] bytes = new byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        string key = Convert.ToBase64String(bytes);
-        await File.WriteAllTextAsync(masterKeyFile, key, Encoding.ASCII, ct);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(masterKeyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        await SecretFile.WriteAsync(masterKeyFile, key, ct);
         Console.WriteLine("  Master key: generated");
         return key;
     }
@@ -390,24 +414,24 @@ public static class LanternSetup
         string username;
         do
         {
-            Console.Write("  Username (1–80 characters): ");
+            Console.Write($"  Username (1–{MaxUsernameLength} characters): ");
             username = Console.ReadLine()?.Trim() ?? "";
-        } while (string.IsNullOrEmpty(username) || username.Length > 80);
+        } while (string.IsNullOrEmpty(username) || username.Length > MaxUsernameLength);
 
         string password;
         string confirm;
         do
         {
-            password = PromptPassword("  Password (14–128 characters): ");
+            password = PromptPassword($"  Password ({MinPasswordLength}–{MaxPasswordLength} characters): ");
             confirm = PromptPassword("  Confirm password: ");
             if (password != confirm)
                 Console.Error.WriteLine("  Passwords do not match — try again.");
-            else if (password.Length < 14 || password.Length > 128)
+            else if (password.Length < MinPasswordLength || password.Length > MaxPasswordLength)
             {
-                Console.Error.WriteLine("  Password must be 14–128 characters — try again.");
+                Console.Error.WriteLine($"  Password must be {MinPasswordLength}–{MaxPasswordLength} characters — try again.");
                 password = "";
             }
-        } while (password != confirm || password.Length < 14);
+        } while (password != confirm || password.Length < MinPasswordLength);
 
         return (username, password);
     }

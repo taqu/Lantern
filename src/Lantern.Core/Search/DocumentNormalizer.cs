@@ -75,6 +75,8 @@ public static class DocumentNormalizer
             SourceId = document.SourceId,
             SourceType = document.SourceType,
             Title = title,
+            FileName = path == null ? null : System.IO.Path.GetFileName(path),
+            SectionTitles = document.SectionTitles,
             Content = Clean(document.Content),
             Uri = uri,
             Path = path,

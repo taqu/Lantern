@@ -75,7 +75,7 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service
 | Component | Version | License |
 |-----------|---------|---------|
 | .NET | 10 (self-contained) | MIT |
-| Meilisearch Community Edition | 1.57.0 | MIT |
+| Meilisearch Community Edition | 1.59.0 | MIT |
 | LlamaPure | 1.0.7 | MIT |
 | IBM Granite Embedding 97M | R2 | Apache 2.0 |
 

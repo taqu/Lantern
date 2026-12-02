@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Lantern.Core.Search;
 using Meilisearch;
 using Microsoft.Extensions.Logging;
@@ -12,6 +15,14 @@ public sealed class MeilisearchSearchService : ISearchService
     private const int PageSize = 10;
     private const int HybridPageSize = 20;
     private const double TaskTimeoutMs = 30_000;
+    private const string MatchStart = "\u0001";
+    private const string MatchEnd = "\u0002";
+    private const int SnippetCropLength = 40;
+    private static readonly string[] DocumentPageAttributes =
+    [
+        "id", "title", "uri", "url", "path", "sourcePath", "documentType", "sourceId", "sourceType",
+        "extension", "mimeType", "size", "modifiedAt", "indexedAt", "categoryIds"
+    ];
 
     private readonly IMeilisearchClientFactory _clientFactory;
     private MeilisearchClient _client = null!;
@@ -76,24 +87,38 @@ public sealed class MeilisearchSearchService : ISearchService
                 Limit = PageSize,
                 Offset = offset,
                 Filter = BuildFilter(filters),
+                AttributesToRetrieve = DocumentPageAttributes,
+                AttributesToCrop = ["content"],
+                AttributesToHighlight = ["title", "content"],
+                CropLength = SnippetCropLength,
+                CropMarker = "\u2026",
+                HighlightPreTag = MatchStart,
+                HighlightPostTag = MatchEnd,
             };
 
+            long started = Stopwatch.GetTimestamp();
             ISearchable<MeiliDocument> searchable = await index.SearchAsync<MeiliDocument>(query, searchQuery, cancellationToken);
             SearchResult<MeiliDocument> results = (Meilisearch.SearchResult<MeiliDocument>)searchable;
 
-            List<SearchPageItem> items = results.Hits.Select(h => new SearchPageItem(
-                Id: h.Id,
-                Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
-                Url: h.Uri ?? h.Url,
-                Path: h.Path ?? h.SourcePath,
-                Snippet: BuildSnippet(h.Content),
-                DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant() ?? h.DocumentType ?? h.SourceType?.ToUpperInvariant(),
-                SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
-                CategoryIds: h.CategoryIds
-            )).ToList();
+            List<SearchPageItem> items = results.Hits.Select(h =>
+            {
+                var (snippet, segments) = BuildDocumentSnippetWithSegments(h);
+                return new SearchPageItem(
+                    Id: h.Id,
+                    Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
+                    Url: h.Uri ?? h.Url,
+                    Path: h.Path ?? h.SourcePath,
+                    Snippet: snippet,
+                    DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant() ?? h.DocumentType ?? h.SourceType?.ToUpperInvariant(),
+                    SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
+                    MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
+                    CategoryIds: h.CategoryIds,
+                    SnippetSegments: segments);
+            }).ToList();
 
             long totalHits = results.EstimatedTotalHits;
+            LogSearch(SearchMode.Keyword, _indexName, 0, MeilisearchIndexingService.SearchableAttributes,
+                searchQuery, results.Hits.Count, results.Hits.Count, items.Count, started);
 
             return new SearchPageResponse(
                 Items: items,
@@ -159,6 +184,12 @@ public sealed class MeilisearchSearchService : ISearchService
                 Offset = (int)offset,
                 Distinct = "documentId",
                 Filter = BuildFilter(filters, requireDocumentId: true),
+                AttributesToCrop = ["content"],
+                AttributesToHighlight = ["title", "content"],
+                CropLength = SnippetCropLength,
+                CropMarker = "\u2026",
+                HighlightPreTag = MatchStart,
+                HighlightPostTag = MatchEnd,
             };
 
             if (hybrid)
@@ -170,35 +201,40 @@ public sealed class MeilisearchSearchService : ISearchService
                 };
             }
 
+            long started = Stopwatch.GetTimestamp();
             ISearchable<MeiliChunkDocument> searchable = await index.SearchAsync<MeiliChunkDocument>(query, searchQuery, cancellationToken);
             SearchResult<MeiliChunkDocument> results = (Meilisearch.SearchResult<MeiliChunkDocument>)searchable;
 
             if (results.Hits == null)
             {
                 _logger.LogError(
-                    "Hybrid search on index '{IndexName}' returned a SearchResult with null Hits for query '{Query}'. " +
-                    "The embedder '{EmbedderName}' may not be configured, embeddings may not have been generated, " +
-                    "or the Meilisearch response format may be incompatible with the SDK.",
-                    _hybridOptions.ChunkIndexName, query, _hybridOptions.EmbedderName);
-                throw new SearchException(
-                    $"Hybrid search returned an invalid response (null hits) on index '{_hybridOptions.ChunkIndexName}'. " +
-                    "Ensure the embedder is configured and Meilisearch has finished generating document embeddings.");
+                    "{SearchMode} search on index '{IndexName}' returned a response without hits.",
+                    mode, _hybridOptions.ChunkIndexName);
+                throw new SearchException("The chunk index returned an invalid search response.");
             }
 
             if (results.Hits.Any(hit => string.IsNullOrWhiteSpace(hit.DocumentId)))
                 throw new SearchException("The chunk index returned a hit without a valid document ID. Recrawl the affected source.");
 
-            List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h => new SearchPageItem(
-                Id: h.DocumentId!,
-                Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
-                Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
-                Path: h.SourceType == "file" ? DecodeFileUri(h.Uri) : null,
-                Snippet: BuildSnippet(h.Content),
-                DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant(),
-                SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
-                CategoryIds: h.CategoryIds
-            )).ToList();
+            List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h =>
+            {
+                var (snippet, segments) = BuildChunkSnippetWithSegments(h);
+                return new SearchPageItem(
+                    Id: h.DocumentId!,
+                    Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
+                    Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
+                    Path: h.SourceType == "file" ? DecodeFileUri(h.Uri) : null,
+                    Snippet: snippet,
+                    DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant(),
+                    SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
+                    MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
+                    CategoryIds: h.CategoryIds,
+                    SnippetSegments: segments);
+            }).ToList();
+
+            LogSearch(mode, _hybridOptions.ChunkIndexName, searchQuery.Hybrid?.SemanticRatio ?? 0,
+                MeilisearchChunkIndexingService.SearchableAttributes, searchQuery, results.Hits.Count,
+                results.Hits.Count, items.Count, started);
 
             return new SearchPageResponse(
                 Items: items,
@@ -219,6 +255,19 @@ public sealed class MeilisearchSearchService : ISearchService
             _logger.LogError(ex, "HTTP error contacting Meilisearch during SearchChunksPageAsync for query '{Query}'", query);
             throw new SearchException("Could not reach the Meilisearch server.", ex);
         }
+    }
+
+    private void LogSearch(SearchMode mode, string indexName, double semanticRatio, string[] searchableAttributes,
+        SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started)
+    {
+        if (!_logger.IsEnabled(LogLevel.Debug)) return;
+
+        _logger.LogDebug(
+            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} searched {SearchableAttributes} with filter {Filter} " +
+            "and distinct {Distinct}. Meilisearch returned {RawHitCount} hits and {UniqueDocumentCount} unique documents. " +
+            "Page contains {ReturnedPageCount} documents. Duration {ElapsedMs} ms.",
+            mode, indexName, semanticRatio, string.Join(", ", searchableAttributes), (string?)request.Filter, request.Distinct,
+            rawHitCount, uniqueDocumentCount, returnedPageCount, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
     }
 
     private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)
@@ -331,6 +380,59 @@ public sealed class MeilisearchSearchService : ISearchService
         if (string.IsNullOrEmpty(content)) return null;
         return content.Length <= 200 ? content : content[..200];
     }
+
+    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments) BuildDocumentSnippetWithSegments(MeiliDocument hit)
+    {
+        JsonElement formatted = hit.Formatted?.Content ?? default;
+        string? markedText = null;
+
+        if (formatted.ValueKind == JsonValueKind.String)
+        {
+            markedText = formatted.GetString();
+        }
+        else if (formatted.ValueKind == JsonValueKind.Object)
+        {
+            string? firstPart = null;
+            foreach (JsonProperty part in formatted.EnumerateObject())
+            {
+                string crop = part.Value.GetString()!;
+                firstPart ??= crop;
+                if (crop.Contains(MatchStart, StringComparison.Ordinal))
+                {
+                    markedText = crop;
+                    break;
+                }
+            }
+            markedText ??= firstPart;
+        }
+
+        if (!string.IsNullOrEmpty(markedText))
+        {
+            var segments = ParseSnippetSegments(markedText);
+            string plain = RemoveMatchMarkers(markedText);
+            return (plain, segments?.Count > 0 ? segments : null);
+        }
+
+        return (BuildSnippet(hit.Content), null);
+    }
+
+    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments) BuildChunkSnippetWithSegments(MeiliChunkDocument hit)
+    {
+        string? markedText = hit.Formatted?.Content;
+        if (!string.IsNullOrEmpty(markedText))
+        {
+            var segments = ParseSnippetSegments(markedText);
+            string plain = RemoveMatchMarkers(markedText);
+            return (plain, segments?.Count > 0 ? segments : null);
+        }
+        return (BuildSnippet(hit.Content), null);
+    }
+
+    private static IReadOnlyList<SnippetSegment>? ParseSnippetSegments(string? text) =>
+        SnippetParser.Parse(text, MatchStart, MatchEnd);
+
+    private static string RemoveMatchMarkers(string text) =>
+        text.Replace(MatchStart, "", StringComparison.Ordinal).Replace(MatchEnd, "", StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -349,11 +451,17 @@ internal sealed class MeiliDocument
     public DateTimeOffset IndexedAt { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
-    public string Content { get; set; } = "";
+    [JsonConverter(typeof(SearchContentJsonConverter))] public string Content { get; set; } = "";
+    [JsonPropertyName("_formatted")] public FormattedDocument? Formatted { get; set; }
     public string? SourcePath { get; set; }
     public string? Url { get; set; }
     public string? DocumentType { get; set; }
     public string[]? CategoryIds { get; set; }
+}
+
+internal sealed class FormattedDocument
+{
+    public JsonElement Content { get; set; }
 }
 
 /// <summary>
@@ -376,4 +484,11 @@ internal sealed class MeiliChunkDocument
     public DateTimeOffset? ModifiedAt { get; set; }
     public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
+    [JsonPropertyName("_formatted")] public FormattedChunkDocument? Formatted { get; set; }
+}
+
+internal sealed class FormattedChunkDocument
+{
+    public string? Content { get; set; }
+    public string? Title { get; set; }
 }

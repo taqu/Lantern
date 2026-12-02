@@ -26,8 +26,8 @@
     .\scripts\start-meilisearch-dev.ps1
 
 .NOTES
-    The MEILI_MASTER_KEY environment variable must be set before calling this script.
-    Do not hardcode the master key in scripts or source files.
+    Run scripts/setup-dev.ps1 under the same Windows account to provision the
+    DPAPI-protected development master key.
     The official Meilisearch binary is available at:
     https://github.com/meilisearch/meilisearch/releases
 #>
@@ -67,7 +67,13 @@ Run .\scripts\setup-dev.ps1 first.
 "@
     exit 1
 }
-$masterKey = Get-Content -Path $meiliKeyFile -TotalCount 1
+Add-Type -AssemblyName System.Security
+$protectedKey = (Get-Content -LiteralPath $meiliKeyFile -Raw).Trim()
+if (-not $protectedKey.StartsWith('dpapi:')) {
+    throw "Run scripts/setup-dev.ps1 to protect the development master key before starting Meilisearch."
+}
+$masterKey = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect(
+    [Convert]::FromBase64String($protectedKey.Substring(6)), $null, 'CurrentUser'))
 
 # Check executable
 if (-not (Test-Path $MeilisearchPath -PathType Leaf)) {
@@ -106,10 +112,11 @@ Write-Host ""
 
 $startInfo = New-Object System.Diagnostics.ProcessStartInfo
 $startInfo.FileName = $MeilisearchPath
-$startInfo.Arguments = "--db-path `"$DataDir`" --http-addr `"127.0.0.1:$Port`" --master-key `"$masterKey`" --experimental-allowed-ip-networks `"127.0.0.0/8`""
+$startInfo.Arguments = "--db-path `"$DataDir`" --http-addr `"127.0.0.1:$Port`" --experimental-allowed-ip-networks `"127.0.0.0/8`""
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $false
 $startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal
+$startInfo.Environment["MEILI_MASTER_KEY"] = $masterKey
 # Allow Meilisearch to reach the loopback REST embedding server.
 # Without this, Meilisearch 1.9+ SSRF protection rejects 127.x.x.x with "bad uri: Rejected URI".
 $startInfo.Environment["MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS"] = "127.0.0.0/8"

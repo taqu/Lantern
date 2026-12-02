@@ -24,8 +24,8 @@ Package records: [EF SQLite](https://www.nuget.org/packages/Microsoft.EntityFram
 | Property | Value |
 |----------|-------|
 | Project | https://github.com/meilisearch/meilisearch |
-| Bundled version | [1.57.0](https://github.com/meilisearch/meilisearch/releases/tag/v1.57.0) |
-| License | [MIT](https://github.com/meilisearch/meilisearch/blob/v1.57.0/LICENSE-MIT) |
+| Bundled version | [1.59.0](https://github.com/meilisearch/meilisearch/releases/tag/v1.59.0) |
+| License | [MIT](https://github.com/meilisearch/meilisearch/blob/v1.59.0/LICENSE-MIT) |
 | Windows x64 | Official `meilisearch-windows-amd64.exe` |
 | Linux x64 | Official executable extracted from `meilisearch.deb` |
 | Docker required | No |

@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MEILISEARCH_VERSION: '1.57.0'
+  MEILISEARCH_VERSION: '1.59.0'
   DOTNET_NOLOGO:        'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
@@ -188,7 +188,7 @@ jobs:
           fi
           mkdir -p artifacts/smoke-diagnostics
           python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
-            --diagnostics-dir artifacts/smoke-diagnostics | tee artifacts/smoke-diagnostics/summary.log
+            --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/summary.log
 
       - name: Upload release smoke diagnostics
         if: always()

@@ -284,7 +284,9 @@ jobs:
           $env:MeilisearchProcess__MasterKeyFile = Join-Path $env:SecretStore__Directory "unused-master-key.txt"
           New-Item -ItemType Directory -Force -Path $env:SecretStore__Directory | Out-Null
           foreach ($role in @("search", "indexing", "admin")) {
-            Set-Content -LiteralPath (Join-Path $env:SecretStore__Directory "meili-$role-key.txt") -Value "smoke-test-$role-key"
+            $bytes = [Text.Encoding]::UTF8.GetBytes("smoke-test-$role-key")
+            $sealed = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, 'CurrentUser')
+            Set-Content -LiteralPath (Join-Path $env:SecretStore__Directory "meili-$role-key.txt") -Value ("dpapi:" + [Convert]::ToBase64String($sealed))
           }
 
           $proc = Start-Process -FilePath $exe `

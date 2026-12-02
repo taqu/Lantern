@@ -69,7 +69,7 @@ public sealed class SqlitePersistenceTests : IAsyncLifetime
     public async Task AdministratorProvisioningHashValidationLockoutAndRevocation()
     {
         AdministratorAuthentication auth = new AdministratorAuthentication(Factory);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => auth.ProvisionAsync("admin", "short"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => auth.ProvisionAsync("admin", "xxx"));
         await auth.ProvisionAsync("admin", "a-long-initial-password");
         // Existing accounts cannot be taken over with new bootstrap configuration.
         await auth.ProvisionAsync("attacker", "a-different-initial-password");

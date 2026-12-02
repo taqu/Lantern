@@ -38,15 +38,10 @@ $AppDir          = Join-Path $InstallRoot 'app'
 $AppExe          = Join-Path $AppDir      'Lantern.Web.exe'
 $MeiliExe        = Join-Path $InstallRoot 'bin\meilisearch\meilisearch.exe'
 $ModelFile       = Join-Path $InstallRoot 'models\granite-embedding-97M-multilingual-r2.gguf'
-$ConfigTemplate  = Join-Path $InstallRoot 'config\appsettings.example.json'
 
 if (-not $DataRoot) { $DataRoot = Join-Path $env:ProgramData 'Lantern' }
 
-$ConfigDir      = Join-Path $DataRoot 'config'
-$ConfigFile     = Join-Path $ConfigDir  'appsettings.json'
-$SecretsDir     = Join-Path $DataRoot   'secrets'
-$MasterKeyFile  = Join-Path $SecretsDir 'meili-master-key.txt'
-$ApiKeyFile     = Join-Path $SecretsDir 'meili-api-key.txt'
+$ConfigFile = Join-Path $env:ProgramData 'Lantern\config\appsettings.json'
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -72,132 +67,28 @@ if (-not (Test-Path $ModelFile)) {
 
 Write-OK "Installation verified."
 
-# ── First-run detection ────────────────────────────────────────────────────────
+# ── First-run setup ────────────────────────────────────────────────────────────
 
-$isFirstRun      = -not (Test-Path $MasterKeyFile)
-$adminUsername   = $null
-$adminPassword   = $null
-
+$localConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
+if (-not (Test-Path -LiteralPath $localConfigFile -PathType Leaf)) {
+    $localConfigFile = Join-Path $AppDir 'config\appsettings.json'
+}
+$isFirstRun = -not ((Test-Path -LiteralPath $ConfigFile -PathType Leaf) -or
+                    (Test-Path -LiteralPath $localConfigFile -PathType Leaf))
 if ($isFirstRun) {
-    Write-Host ""
     Write-Step "First-run initialisation..."
-
-    if (-not (Test-Path $ConfigFile) -and -not (Test-Path $ConfigTemplate)) {
-        Fail "Configuration template not found: $ConfigTemplate"
-    }
-
-    # Create persistent data directories.
-    foreach ($dir in @(
-        $ConfigDir,
-        $SecretsDir,
-        (Join-Path $DataRoot 'database'),
-        (Join-Path $DataRoot 'keys'),
-        (Join-Path $DataRoot 'meilisearch')
-    )) {
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    }
-    Write-OK "Data directories: $DataRoot"
-
-    # Generate a cryptographically secure 32-byte key (Base64, 44 characters).
-    # Meilisearch accepts its master key as an API bearer token, so a single key
-    # serves both roles — appropriate for a loopback-only deployment.
-    $rng   = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    $bytes = [byte[]]::new(32)
-    $rng.GetBytes($bytes)
-    $meiliKey = [Convert]::ToBase64String($bytes)
-    $rng.Dispose()
-    $bytes = $null
-
-    Set-Content -Path $MasterKeyFile -Value $meiliKey -NoNewline -Encoding ASCII
-    Set-Content -Path $ApiKeyFile    -Value $meiliKey -NoNewline -Encoding ASCII
-    $meiliKey = $null
-    Write-OK "Meilisearch keys generated."
-
-    # Restrict access to the secrets directory to the current user only.
+    Push-Location -LiteralPath $AppDir
     try {
-        $acl  = Get-Acl -Path $SecretsDir
-        $acl.SetAccessRuleProtection($true, $false)   # disable inheritance
-        $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-            $user, 'FullControl',
-            [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit',
-            [System.Security.AccessControl.PropagationFlags]::None,
-            [System.Security.AccessControl.AccessControlType]::Allow)
-        $acl.SetAccessRule($rule)
-        Set-Acl -Path $SecretsDir -AclObject $acl
-        Write-OK "Secrets directory permissions restricted to current user."
-    } catch {
-        Write-Warn "Could not restrict secrets directory permissions: $_"
+        & $AppExe setup --data-dir $DataRoot
+        if ($LASTEXITCODE -ne 0) { Fail "Lantern setup failed (exit code $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
     }
-
-    # Create configuration from the bundled template if it does not exist yet.
-    if (-not (Test-Path $ConfigFile)) {
-        $cfg = Get-Content -Path $ConfigTemplate -Raw | ConvertFrom-Json
-
-        # Update paths that must be absolute.
-        $cfg.Meilisearch.ApiKeyFile            = $ApiKeyFile
-        $cfg.MeilisearchProcess.DataDirectory  = Join-Path $DataRoot 'meilisearch\data.ms'
-        $cfg.MeilisearchProcess.MasterKeyFile  = $MasterKeyFile
-        # Set model path to absolute so it is found regardless of working directory.
-        $cfg.Embedding.ModelPath               = $ModelFile
-
-        $cfg | ConvertTo-Json -Depth 10 |
-            Set-Content -Path $ConfigFile -Encoding UTF8
-        Write-OK "Configuration written: $ConfigFile"
-    } else {
-        Write-OK "Using existing configuration: $ConfigFile"
-    }
-
-    # Interactive administrator setup.
-    Write-Host ""
-    Write-Host "  Administrator Setup" -ForegroundColor White
-    Write-Host "  Create the initial Lantern administrator account."
-    Write-Host ""
-
-    do {
-        $adminUsername = (Read-Host "    Username (1–80 characters)").Trim()
-    } while ([string]::IsNullOrEmpty($adminUsername) -or $adminUsername.Length -gt 80)
-
-    $adminPassword = $null
-    do {
-        $ss1 = Read-Host "    Password (14–128 characters)" -AsSecureString
-        $ss2 = Read-Host "    Confirm password"             -AsSecureString
-
-        $ptr1 = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss1)
-        $ptr2 = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss2)
-        try {
-            $p1 = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr1)
-            $p2 = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr2)
-        } finally {
-            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr1)
-            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr2)
-        }
-        $ss1.Dispose(); $ss2.Dispose()
-
-        if ($p1 -ne $p2) {
-            Write-Warn "Passwords do not match — try again."
-            $p1 = $p2 = $null
-            continue
-        }
-        if ($p1.Length -lt 14 -or $p1.Length -gt 128) {
-            Write-Warn "Password must be 14 to 128 characters — try again."
-            $p1 = $p2 = $null
-            continue
-        }
-        $adminPassword = $p1
-        $p1 = $p2 = $null
-    } while ($null -eq $adminPassword)
-
-    Write-OK "Administrator credentials accepted."
 }
 
 # ── Read the application URL from configuration ────────────────────────────────
 
 $lanternUrl = 'http://127.0.0.1:5000'
-$localConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
-if (-not (Test-Path -LiteralPath $localConfigFile -PathType Leaf)) {
-    $localConfigFile = Join-Path $AppDir 'config\appsettings.json'
-}
 $requireHttps = $false
 foreach ($urlConfigFile in @($ConfigFile, $localConfigFile)) {
     if (-not (Test-Path -LiteralPath $urlConfigFile -PathType Leaf)) { continue }
@@ -227,19 +118,8 @@ $psi.FileName         = $AppExe
 $psi.WorkingDirectory = $AppDir
 $psi.UseShellExecute  = $false   # inherit current console; no new window
 
-# Supply administrator credentials only for the first-run process.
-# They are not written to any file and are not echoed to the console.
-if ($isFirstRun -and $adminUsername -and $adminPassword) {
-    $psi.Environment['LANTERN_ADMIN_USERNAME'] = $adminUsername
-    $psi.Environment['LANTERN_ADMIN_PASSWORD'] = $adminPassword
-}
-
 $proc = [System.Diagnostics.Process]::Start($psi)
 if (-not $proc) { Fail "Failed to start Lantern." }
-
-# Clear sensitive variables from memory immediately after the process starts.
-$adminUsername = $null
-$adminPassword = $null
 
 Write-OK "Lantern started (PID $($proc.Id))."
 

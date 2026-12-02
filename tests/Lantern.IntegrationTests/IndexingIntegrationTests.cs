@@ -46,7 +46,7 @@ public sealed class IndexingIntegrationTests : IAsyncLifetime
         Meilisearch.Index index = await Client.GetIndexAsync(_name);
         Assert.Equal("id", index.PrimaryKey);
         Settings settings = await index.GetSettingsAsync();
-        Assert.Equal(new[] { "title", "content" }, settings.SearchableAttributes);
+        Assert.Equal(new[] { "title", "fileName", "sectionTitles", "content" }, settings.SearchableAttributes);
         Assert.Equal(new[] { "indexedAt", "modifiedAt", "size" }, settings.SortableAttributes!.Order());
         Assert.Equal(5, settings.FilterableAttributes!.Count());
         await _service.UpsertAsync(Doc(0));

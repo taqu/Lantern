@@ -9,6 +9,7 @@ public sealed record SearchChunk
     [JsonPropertyName("sourceId")] public string SourceId { get; init; } = "";
     [JsonPropertyName("sourceType")] public string SourceType { get; init; } = "";
     [JsonPropertyName("title")] public required string Title { get; init; }
+    [JsonPropertyName("fileName")] public string? FileName { get; init; }
     [JsonPropertyName("content")] public required string Content { get; init; }
     [JsonPropertyName("chunkIndex")] public int ChunkIndex { get; init; }
     [JsonPropertyName("sectionTitle")] public string? SectionTitle { get; init; }
@@ -30,6 +31,7 @@ public sealed record SearchChunk
     public SearchChunk WithDocumentMetadata(SearchDocument document) => this with
     {
         Title = document.Title,
+        FileName = document.FileName,
         Uri = document.Uri,
         Extension = document.Extension,
         MimeType = document.MimeType,

@@ -17,7 +17,10 @@ public sealed class SearchDocument
     [JsonPropertyName("size")] public long? Size { get; init; }
     [JsonPropertyName("modifiedAt")] public DateTimeOffset? ModifiedAt { get; init; }
     [JsonPropertyName("title")] public required string Title { get; init; }
-    [JsonPropertyName("content")] public required string Content { get; init; }
+    [JsonPropertyName("fileName")] public string? FileName { get; init; }
+    [JsonPropertyName("sectionTitles")] public string[] SectionTitles { get; init; } = [];
+    [JsonPropertyName("content"), JsonConverter(typeof(SearchContentJsonConverter))]
+    public required string Content { get; init; }
     // Compatibility with Phase 0 callers; new writes use the normalized schema.
     [JsonIgnore] public string? SourcePath { get; init; }
     [JsonIgnore] public string? Url { get; init; }

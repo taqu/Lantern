@@ -1,652 +1,479 @@
-# Lantern — Fix Keyword Search Returning Zero Results After Clipboard Implementation
+# Investigate and Fix Missing Keyword Search Results
 
-## Confirmed Symptoms
+## 1. Objective
 
-Lantern's Keyword Search worked correctly before the search-result clipboard feature was implemented.
+Investigate and fix a search regression in Lantern where Keyword Search fails to return documents containing the exact search term, while Hybrid Search successfully returns those documents.
 
-After the clipboard implementation:
+Ensure that Keyword Search correctly searches indexed document content, including extracted text and chunk content.
 
-1. The `/search` page initially experienced HTTP requests timing out after 100 seconds.
-2. The timeout exceptions have now disappeared.
-3. The `/search` page loads.
-4. Searching for a previously successful keyword returns:
+Preserve the relevance benefits of Hybrid Search and the existing document-level deduplication behavior.
 
-   `No documents matched your search.`
+## 2. Reported Issue
 
-5. The Meilisearch index `lantern-dev-documents` exists.
-6. The same keyword returned results before the clipboard changes.
-
-The known reproduction URL is:
+Search query:
 
 ```text
-https://localhost:7108/search?q=ライティング&page=1
+Light
 ```
 
-## Objective
+Observed results:
 
-Identify and fix why Keyword Search now returns zero results.
+| Search Mode | Result Count |
+|---|---:|
+| Keyword | 1 |
+| Hybrid | 14 |
 
-**Treat this as a regression until evidence establishes otherwise.**
+One of the Hybrid Search results contains the following text:
 
-Do not assume that the absence of exceptions means search is working correctly.
+```text
+Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
+```
 
-Do not delete or recreate the existing Meilisearch index.
+Despite containing the exact search term multiple times, this document does not appear in Keyword Search results.
 
-Do not clear SQLite or trigger a full reindex as a troubleshooting shortcut.
+The difference in result counts alone is not necessarily a defect. However, the missing document containing the explicit search term requires investigation.
 
-Preserve the file path, directory path, and URL clipboard functionality.
+Do not attempt to make the result counts identical artificially.
 
----
+## 3. Investigate the Existing Search Architecture
 
-## Phase 1 — Establish the Actual Search Data State
+Inspect the implementation of:
 
-### 1. Verify the Correct Meilisearch Instance
+- Keyword Search.
+- Hybrid Search.
+- SearchService and related search services.
+- MeilisearchIndexingService.
+- Document indexing.
+- Chunk indexing.
+- Text extraction.
+- Embedding generation.
+- Search request construction.
+- SearchPageItem construction.
+- Document-level aggregation.
+- Deduplication.
+- Pagination.
+- Search capability detection.
 
-Identify the exact Meilisearch instance used by Lantern.
+Determine whether Keyword and Hybrid Search operate on:
+
+- The same index.
+- Different indexes.
+- Document-level records.
+- Chunk-level records.
+- Different indexed fields.
+- Different searchable document populations.
+
+Identify all differences between the two search execution paths.
+
+Do not assume that Hybrid Search is implemented correctly merely because it returns more results.
+
+## 4. Reproduce the Missing Result
+
+Reproduce the reported query using the existing indexed data where available.
+
+Identify the document containing:
+
+```text
+Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
+```
 
 Record:
 
-- Base URL and port.
-- Active environment.
+- Canonical document identifier.
+- Chunk identifiers.
 - Index UID.
-- Data directory.
-- Search API Key role.
-- Meilisearch version.
+- Source path or URL.
+- Indexed title.
+- Indexed content.
+- Relevant searchable attributes.
+- Embedding availability.
+- Raw Keyword Search response.
+- Raw Hybrid Search response.
+- Final Lantern search response.
+
+Determine whether the document is missing from the raw Meilisearch response or removed during Lantern-side processing.
+
+## 5. Compare Raw Meilisearch Queries
 
-Do not print authentication secrets.
+Execute the following searches against the same index using equivalent filters, permissions, and pagination settings:
 
-Ensure that Lantern has not silently switched to another Meilisearch instance or index after recent configuration changes.
+1. Standard full-text Keyword Search.
+2. Hybrid Search with `semanticRatio = 0.0`.
+3. Hybrid Search with the configured semantic ratio.
+4. Semantic Search with `semanticRatio = 1.0`.
 
-### 2. Verify Actual Indexed Documents
+Use the currently configured embedder and query vector generation mechanism where required.
 
-Inspect:
+Use a sufficiently large but bounded diagnostic result limit.
 
-```text
-lantern-dev-documents
-```
+Enable ranking score diagnostics where supported by the bundled Meilisearch version.
+
+Compare:
 
-Determine:
+- Returned document identifiers.
+- Returned chunk identifiers.
+- Ranking order.
+- Ranking scores.
+- Ranking score details.
+- Total or estimated hit counts.
+- Matching attributes.
+- Matching positions.
+- Applied filters.
+- Distinct behavior.
 
-- Whether the index exists.
-- Actual number of indexed documents.
-- Whether previously searchable documents are still present.
-- Whether their extracted text fields remain populated.
-- Whether the relevant text fields are searchable.
-- Whether unexpected index settings changes occurred.
+Repeat the comparison with and without optional ranking thresholds and request-level deduplication where supported.
 
-**Index existence alone is not sufficient.**
+Use these comparisons to isolate the root cause.
 
-If the index contains zero documents, investigate when and why its contents disappeared.
+Do not expose Meilisearch credentials in diagnostic logs.
 
-Do not recreate the index or reindex documents before establishing the cause.
+## 6. Verify Search Request Construction
 
-### 3. Perform Direct Keyword Search
+Compare the actual serialized Meilisearch requests generated by Keyword and Hybrid Search.
 
-Execute a direct authenticated Meilisearch search using the exact query:
+Inspect the following parameters where supported:
 
-```text
-ライティング
-```
+- `q`
+- `hybrid`
+- `semanticRatio`
+- `vector`
+- `filter`
+- `attributesToSearchOn`
+- `matchingStrategy`
+- `rankingScoreThreshold`
+- `distinct`
+- `limit`
+- `offset`
+- `page`
+- `hitsPerPage`
+- `locales`
+- `sort`
 
-Use the configured parent document index.
+Verify that Keyword Search does not unintentionally:
 
-First, execute a minimal search request without additional filters, attributes, hybrid options, or result transformations.
+- Restrict matching to titles or filenames.
+- Exclude chunk content.
+- Apply different category filters.
+- Require embedding availability.
+- Apply an inappropriate ranking score threshold.
+- Use stale index identifiers.
+- Retrieve too few candidates.
+- Apply incompatible pagination settings.
 
-For example:
+Preserve intentional differences required by the respective search algorithms.
 
-```http
-POST /indexes/lantern-dev-documents/search
-Content-Type: application/json
+## 7. Verify Meilisearch Index Settings
 
-{
-  "q": "ライティング",
-  "limit": 20
-}
-```
+Inspect the actual runtime index settings rather than relying exclusively on source code defaults.
 
-Use the appropriate Search API Key through the existing secure development tooling.
+Check:
 
-Record:
+- `searchableAttributes`
+- `displayedAttributes`
+- `filterableAttributes`
+- `rankingRules`
+- `distinctAttribute`
+- `stopWords`
+- `synonyms`
+- `dictionary`
+- `separatorTokens`
+- `nonSeparatorTokens`
+- `localizedAttributes`
+- `typoTolerance`
+- `prefixSearch`
+- Pagination settings
+- Search cutoff settings
+- Embedder configuration
 
-- HTTP status.
-- Meilisearch `estimatedTotalHits` or equivalent total.
-- Number of returned hits.
-- Returned document IDs.
-- Names of returned document fields.
-- Searchable attributes.
-- Applied filters, if any.
+Confirm that all intended searchable text fields are included in `searchableAttributes`.
 
-Do not log sensitive document content.
+In particular, verify that extracted document text and indexed chunk content are searchable.
 
-### Required comparison
+Do not confuse displayed attributes with searchable attributes.
 
-**Case A: Direct Meilisearch search returns results.**
+A field being present in a search result does not prove that the field participates in full-text search.
 
-The regression is likely in Lantern's request construction, result mapping, filtering, aggregation, or UI.
+## 8. Verify Indexed Document Content
 
-**Case B: Direct Meilisearch search returns zero results.**
+Inspect the actual indexed records associated with the missing document.
 
-Investigate index contents, searchable attributes, source data synchronization, and index configuration.
+Confirm that:
 
-**Case C: Direct Meilisearch search fails.**
+- Extracted text is present in the expected indexed fields.
+- Chunk content is not stored exclusively in the embedding input.
+- Indexed text is not unexpectedly truncated.
+- UTF-8 normalization preserves English and Japanese text.
+- Text extraction preserves searchable word boundaries.
+- Canonical document identifiers are valid.
+- Document metadata is consistent across related chunks.
+- Obsolete records are not interfering with search.
 
-Investigate authentication, index access, and actual API errors separately.
+Verify that the text used for embedding generation corresponds to the intended searchable document content.
 
-Do not proceed with assumptions about which case applies.
+If separate full-text and vector indexes are used, verify their synchronization and completeness.
 
----
+Do not require a complete index rebuild unless it is necessary to correct the identified issue.
 
-## Phase 2 — Compare the Working and Failing Revisions
+## 9. Establish Consistent Search Semantics
 
-### 4. Identify the Relevant Git Changes
+Keyword Search and Hybrid Search must operate over the same intended document population.
 
-Locate:
+Keyword Search must search:
 
-- The last revision with working Keyword Search.
-- The clipboard feature implementation.
-- Subsequent changes intended to fix the HTTP timeout.
+- Document titles.
+- Filenames, where applicable.
+- Extracted document content.
+- Indexed chunk content.
+- Other existing searchable metadata.
 
-Inspect the complete diff between the working revision and the current version.
+Hybrid Search must combine full-text relevance and semantic relevance using the existing configured search strategy.
 
-Focus on:
+Do not implement Hybrid Search as semantic-only search unless explicitly configured.
 
-- Search page Razor components.
-- Search result components.
-- Search result DTOs.
-- Parent document models.
-- Search service interfaces.
-- Meilisearch query construction.
-- Search result deserialization.
-- Result mapping.
-- Source type detection.
-- File path processing.
-- Document identity handling.
-- Search result aggregation.
-- Pagination and filtering.
-- Dependency injection.
-- Credential configuration.
-
-Do not revert unrelated features.
-
-### 5. Test the Last Known Working Revision
-
-If practical, run the previous revision against an isolated, compatible test configuration.
-
-Use the same test query and equivalent index data.
-
-Determine whether the regression is reproducible from code changes rather than differences in Meilisearch data or configuration.
-
-If the original index has changed, document that limitation and use a controlled fixture for comparison.
-
----
-
-## Phase 3 — Trace the Entire Keyword Search Pipeline
+The two modes may produce different result counts and ranking orders.
 
-### 6. Add Search Result Count Diagnostics
+However, there must be no unintended differences in:
 
-Instrument the search pipeline.
+- Indexed document coverage.
+- Searchable content coverage.
+- Category filtering.
+- Access permissions.
+- Document identity.
+- Result aggregation.
 
-Capture counts at each stage:
+Prefer shared index configuration and shared search request construction where practical.
 
-```text
-HTTP /search
-    |
-    v
-Query Parameter Binding
-    |
-    v
-Keyword Search Request Construction
-    |
-    v
-Meilisearch Response
-    |
-    v
-Response Deserialization
-    |
-    v
-Parent Document Mapping
-    |
-    v
-Source Metadata Mapping
-    |
-    v
-Post-Search Filtering
-    |
-    v
-Pagination
-    |
-    v
-Blazor Search Result Rendering
-```
+Do not introduce unnecessary architectural changes.
 
-Record:
+## 10. Verify Document-Level Deduplication
 
-- Query value received by the component.
-- Search mode.
-- Selected index.
-- Filter expression.
-- Requested page and page size.
-- Meilisearch total hits.
-- Meilisearch returned hit count.
-- Mapped result count.
-- Filtered result count.
-- Displayed result count.
-
-Use structured logs.
-
-Do not log API keys or private document contents.
-
-### 7. Identify the First Stage Where Results Disappear
-
-The critical question is:
-
-**At which exact stage does a nonzero result count become zero?**
-
-Examples:
-
-```text
-Meilisearch hits:        12
-Deserialized hits:       12
-Mapped results:           0
-Displayed results:        0
-```
-
-This indicates a mapping problem.
-
-Alternatively:
-
-```text
-Meilisearch hits:        12
-Mapped results:          12
-After filtering:          0
-Displayed results:        0
-```
-
-This indicates a filtering problem.
-
-Alternatively:
-
-```text
-Meilisearch hits:         0
-Mapped results:           0
-Displayed results:        0
-```
-
-This requires checking the actual Meilisearch request and index state.
-
-Do not add fallback results to conceal the defect.
-
----
-
-## Phase 4 — Audit Search Result Mapping Changes
-
-### 8. Inspect Clipboard-Related DTO Changes
-
-The clipboard feature may have added fields such as:
-
-```text
-SourceType
-SourcePath
-SourceUrl
-DirectoryPath
-OriginalPath
-ParentDocumentId
-```
-
-Determine whether any new field became mandatory.
-
-Look for logic equivalent to:
-
-```csharp
-if (string.IsNullOrWhiteSpace(document.SourcePath))
-{
-    continue;
-}
-```
-
-or:
-
-```csharp
-results = results
-    .Where(x => x.SourceType != null)
-    .ToList();
-```
-
-Such logic may incorrectly discard existing indexed documents that predate the clipboard feature.
-
-### Critical requirement
-
-**Clipboard metadata must not be a prerequisite for a document to appear in search results.**
-
-If a result lacks a source path:
-
-- Preserve the search result.
-- Disable only unavailable copy actions.
-- Keep the title, snippet, and navigation behavior when valid.
-
-Do not filter out valid search results merely because clipboard metadata is absent.
-
-### 9. Maintain Backward Compatibility
-
-Existing indexed documents may not contain newly introduced fields.
-
-Ensure:
-
-- Missing source fields are tolerated.
-- Optional clipboard properties remain optional.
-- Parent document IDs are mapped correctly.
-- Search result deserialization remains compatible.
-- Unknown source types do not cause result removal.
-- Search hit text and scoring remain unaffected.
-
-Do not require a full reindex solely for clipboard support.
-
-If metadata migration is genuinely necessary, provide a safe, explicitly justified migration strategy.
-
----
-
-## Phase 5 — Audit Query and Filtering Changes
-
-### 10. Compare Generated Meilisearch Requests
-
-Compare the exact search request before and after the clipboard changes.
-
-Inspect:
-
-- Query text.
-- Index UID.
-- Search mode.
-- Filters.
-- Sort rules.
-- Distinct attributes.
-- Searchable attributes.
-- Attributes to retrieve.
-- Limit.
-- Offset.
-- Pagination behavior.
-
-The clipboard feature should not change search matching behavior.
-
-### 11. Check Unexpected Source-Type Filters
-
-Investigate whether the implementation introduced restrictions such as:
-
-```text
-sourceType = "file"
-```
-
-or:
-
-```text
-sourceType IN ["file", "web"]
-```
-
-These may exclude documents indexed with older source-type values or missing metadata.
-
-Do not add source-type filtering solely to determine available clipboard actions.
-
-Clipboard actions should be selected during result presentation.
-
-### 12. Check Attributes to Retrieve
-
-Determine whether the search request now restricts returned fields.
-
-For example:
-
-```json
-{
-  "attributesToRetrieve": [
-    "id",
-    "title",
-    "sourcePath"
-  ]
-}
-```
-
-This could omit fields required by the existing result mapper.
-
-Restore all fields required for normal search result construction.
-
-Add clipboard fields as optional metadata.
-
-### 13. Verify Pagination
-
-The reproduction request uses:
-
-```text
-page=1
-```
-
-Check that:
-
-- UI page numbering is interpreted correctly.
-- Meilisearch offsets are calculated correctly.
-- The first page does not accidentally skip all available results.
-- Total hit counts are preserved.
-- Empty pages are distinguished from zero matching documents.
-
-If Meilisearch returns hits but Lantern requests an out-of-range offset, correct the pagination logic.
-
-Do not display "No documents matched your search" when matching documents exist but the requested page is invalid.
-
----
-
-## Phase 6 — Check Index Content and Settings
-
-### 14. Investigate Data Loss Only If Verified
-
-If direct Meilisearch search also returns zero results, inspect:
-
-- Index document count.
-- Indexed document content.
-- Searchable attributes.
-- Recent index creation operations.
-- Index replacement operations.
-- Document deletion tasks.
-- Crawler synchronization.
-- Failed indexing tasks.
-- Environment configuration changes.
-
-The earlier `index_already_exists` error may indicate that index initialization was recently modified.
-
-Verify that the fix did not accidentally:
-
-- Select a different index.
-- Recreate or swap an index.
-- Reset index settings.
-- Remove searchable content.
-- Submit document deletions.
-- Mark indexed documents as deleted.
-
-These are hypotheses to verify, not established causes.
-
-### 15. Do Not Mask Data Loss
-
-If documents have genuinely disappeared, determine the cause before restoring them.
-
-Provide a safe recovery method using the existing crawler and indexing pipeline.
-
-Preserve:
-
-- SQLite metadata.
-- Categories.
-- Crawler configuration.
-- Existing document IDs.
-- Unrelated indexed documents.
-
-Do not execute destructive recovery automatically.
-
----
-
-## Phase 7 — Fix the Regression
-
-### 16. Apply the Smallest Correct Fix
-
-Based on evidence, correct the responsible stage.
-
-Expected design:
-
-- Search matching remains independent of clipboard functionality.
-- Clipboard metadata is optional.
-- Search results are not discarded because of missing paths.
-- Copy actions are rendered only when a valid source location exists.
-- Source-platform path handling does not modify search queries.
-- Search response mapping remains backward compatible.
-- Pagination and filtering preserve their previous behavior.
-
-Do not merely modify the empty-results message.
-
-Do not insert fake results.
-
-Do not disable source authorization checks.
-
-Do not increase HTTP timeouts.
-
----
-
-## Phase 8 — Regression Testing
-
-### 17. Keyword Search Tests
-
-Verify:
-
-1. Japanese keyword search.
-2. English keyword search.
-3. Matching documents are returned.
-4. No-match queries return zero results correctly.
-5. Pagination works.
-6. Category filtering works.
-7. Missing optional metadata does not remove search hits.
-8. Existing indexed documents remain searchable.
-9. Clipboard actions do not affect search matching.
-10. Search works after repeated page navigation.
-
-### 18. Legacy Document Compatibility Tests
-
-Create test documents representing the old Meilisearch schema.
-
-Include records without:
-
-- `SourceType`.
-- `SourcePath`.
-- `DirectoryPath`.
-- New clipboard-related properties.
+Review the recently introduced document-level result aggregation and deduplication behavior.
 
 Verify that:
 
-- They remain searchable.
-- Titles and snippets render.
-- Appropriate copy actions are disabled.
-- No exceptions occur.
-- No silent filtering occurs.
+- Distinct documents are not incorrectly merged.
+- Chunk IDs and document IDs are not confused.
+- Missing document IDs do not cause unrelated documents to be grouped together.
+- The highest-ranked matching chunk represents the document.
+- Deduplication preserves ranking order.
+- Pagination operates on unique documents.
+- Keyword Search does not discard valid results during aggregation.
 
-### 19. End-to-End Tests
+Compare raw hit counts, unique document counts, and final UI result counts.
 
-Use real authenticated Meilisearch.
+Do not remove deduplication merely to increase the number of search results.
 
-Test sequence:
+## 11. Add Multilingual Search Regression Fixtures
 
-1. Index a known test document.
-2. Search for a unique known phrase.
-3. Verify a nonzero Meilisearch hit count.
-4. Verify a nonzero Lantern result count.
-5. Verify the search result renders.
-6. Verify clipboard actions where metadata is available.
-7. Index a legacy-format document without clipboard metadata.
-8. Verify that it still appears in search.
-9. Verify the missing copy action is handled gracefully.
-10. Repeat with Japanese text.
+Create deterministic test documents containing English and Japanese text.
 
-### 20. Regression Verification
+Include at least the following examples:
 
-Run the exact reported query:
+### Document A
+
+Title:
 
 ```text
-/search?q=ライティング&page=1
+Light Probe
 ```
 
-Confirm that it returns the previously matching documents, provided those documents still exist and their relevant content remains indexed.
+Content:
 
-If the documents no longer exist in the index, report that separately and investigate the data loss.
+```text
+Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
+```
 
----
+### Document B
 
-## Acceptance Criteria
+Title:
+
+```text
+Rendering Architecture
+```
+
+Content:
+
+```text
+Indirect illumination is calculated using light probes.
+```
+
+### Document C
+
+Title:
+
+```text
+Global Illumination
+```
+
+Content:
+
+```text
+間接照明の計算には環境光の情報を使用する。
+```
+
+### Document D
+
+Title:
+
+```text
+Physics Simulation
+```
+
+Content:
+
+```text
+Collision detection and rigid body simulation.
+```
+
+Ensure that Document B has no occurrence of the search term in its title or filename.
+
+Its matching text must exist only in the document body.
+
+Test both document-level and chunk-level indexing where applicable.
+
+## 12. Automated Regression Tests
+
+Add actual Meilisearch integration tests covering:
+
+| Scenario | Expected behavior |
+|---|---|
+| `Light` in document title | Keyword match |
+| `Light` only in document body | Keyword match |
+| `Light` only in chunk content | Keyword match |
+| `Light` mixed with Japanese text | Keyword match |
+| `light` with different letter casing | Keyword match |
+| Multiple occurrences of `Light` | One document result |
+| Exact term in multiple documents | All matching fixtures discoverable through Keyword Search |
+| Related text without exact term | Eligible for semantic retrieval |
+| Unrelated text | No exact Keyword match |
+| Hybrid ratio 0.0 | Consistent with equivalent full-text search |
+| Embedding disabled | Keyword Search remains functional |
+| Missing document embedding | Keyword Search remains functional |
+| Multiple matching chunks | One result per document |
+| Category filtering | Consistent filtering in both modes |
+| Multiple result pages | No unintended missing or duplicate documents |
+| Ordinary non-admin user | Both supported modes remain functional |
+
+Also test the actual reported mixed-language phrase.
+
+Do not assert that Keyword and Hybrid Search always return identical result counts.
+
+Do not require nondeterministic semantic rankings to match an arbitrary fixed order.
+
+Use deterministic embeddings or controlled fixtures where necessary for automated semantic search testing.
+
+## 13. Index Configuration Migration
+
+If the root cause involves incorrect index settings or missing indexed text:
+
+- Determine whether a settings update is sufficient.
+- Determine whether Meilisearch must reindex existing records.
+- Determine whether Lantern must regenerate or synchronize documents.
+- Await asynchronous Meilisearch indexing and settings tasks before reporting readiness.
+- Verify that existing data remains searchable after migration.
+- Preserve existing document and chunk identities.
+- Preserve existing embeddings when possible.
+
+Use the existing administrative migration or reindexing workflow.
+
+Do not automatically delete production indexes.
+
+Do not require administrators to manually repair Meilisearch internals for routine application upgrades.
+
+## 14. Search Diagnostics
+
+Add or improve structured search diagnostics at an appropriate debug logging level.
+
+Include:
+
+- Selected search mode.
+- Index UID.
+- Effective semantic ratio.
+- Effective searchable attributes.
+- Applied filters.
+- Raw hit count.
+- Unique document count.
+- Returned page count.
+- Search processing duration.
+
+Avoid logging credentials, complete embedding vectors, or sensitive document content.
+
+Keep diagnostic logging bounded and suitable for Production troubleshooting.
+
+## 15. Production Release Verification
+
+Verify the fix using the actual published release package.
+
+Run Lantern in Production without forcing Development mode.
+
+Verify:
+
+1. Index the multilingual test documents.
+2. Wait for indexing completion.
+3. Search for `Light` using Keyword Search.
+4. Confirm that body-only matches are returned.
+5. Search for `Light` using Hybrid Search.
+6. Confirm that semantic retrieval remains functional.
+7. Verify that no duplicate documents appear.
+8. Switch search modes from the results page.
+9. Verify that result counts and pagination remain consistent.
+10. Restart Lantern and repeat the tests.
+11. Verify behavior as an ordinary non-administrator user.
+
+Integrate deterministic regression coverage into the existing CI test infrastructure.
+
+Preserve the existing release smoke test requirements.
+
+## 16. Prohibited Workarounds
+
+Do not:
+
+- Replace Keyword Search with Hybrid Search.
+- Force a non-zero semantic ratio for Keyword Search.
+- Generate query embeddings merely to compensate for missing full-text matches.
+- Disable document-level deduplication.
+- Artificially inflate Keyword Search result counts.
+- Require both modes to return identical results.
+- Remove category or permission filters indiscriminately.
+- Disable ranking thresholds without investigating their effects.
+- Automatically delete existing production indexes.
+- Introduce administrator credentials into ordinary search requests.
+- Perform unrelated search UI redesigns.
+
+## 17. Acceptance Criteria
 
 The task is complete when:
 
-- The first stage causing search results to disappear is identified.
-- The exact regression-causing code change is documented.
-- Direct Meilisearch results and Lantern results agree for equivalent search parameters.
-- Existing indexed documents remain searchable.
-- Missing clipboard metadata does not remove valid search results.
-- Japanese Keyword Search works.
-- Pagination behaves correctly.
-- Clipboard actions still work.
-- No new HTTP timeout occurs.
-- Existing Meilisearch data is preserved.
-- Automated regression tests pass.
+1. The exact cause of the missing Keyword Search result is identified.
+2. The document containing the reported Light Probe phrase is discoverable through Keyword Search.
+3. Full-text search includes the intended extracted document and chunk content.
+4. Keyword Search works independently of embedding availability.
+5. Hybrid Search continues to provide semantic retrieval.
+6. Both modes operate over the same intended document population.
+7. Document-level deduplication remains correct.
+8. Result counts and pagination accurately reflect the available results.
+9. Mixed English and Japanese text is searchable.
+10. Existing indexed data is migrated safely if necessary.
+11. Automated regression tests pass.
+12. Production release verification succeeds.
 
-## Required Completion Report
+## 18. Implementation Report
 
-Provide:
+Provide a report containing:
 
-### A. Root Cause
+- Confirmed root cause.
+- Keyword and Hybrid Search request comparison.
+- Actual index settings before and after the fix.
+- Indexed field analysis.
+- Raw Meilisearch result counts.
+- Document-level result counts.
+- Modified files.
+- Index migration requirements.
+- Regression tests added.
+- Search performance impact.
+- Production verification results.
+- Remaining limitations.
 
-Identify the exact method and code change responsible.
+Include a before-and-after comparison for the reported `Light` query.
 
-### B. Search Pipeline Counts
-
-Report actual counts from:
-
-- Direct Meilisearch search.
-- Meilisearch response received by Lantern.
-- Result mapping.
-- Post-processing and filtering.
-- Final UI display.
-
-### C. Index State
-
-Report whether the expected documents still exist and whether their content remains searchable.
-
-### D. Changes Made
-
-List files modified and describe the correction.
-
-### E. Compatibility
-
-Explain how older indexed documents without clipboard metadata are handled.
-
-### F. Tests
-
-Provide actual commands and test outcomes.
-
-### G. Remaining Issues
-
-List any unresolved problems or data recovery requirements.
-
----
-
-## Final Instructions
-
-Fix the Keyword Search regression introduced after clipboard support was added.
-
-The previous implementation returned matching documents for the same Japanese query.
-
-The current implementation returns zero results without exceptions.
-
-Do not treat this as a successful search operation merely because no exception is thrown.
-
-Start by verifying actual Meilisearch documents and executing the query directly against the configured index.
-
-Then trace the number of results through every Lantern search processing stage.
-
-Inspect clipboard-related DTO changes, source metadata filtering, retrieved attributes, and pagination.
-
-Ensure the new clipboard feature never excludes otherwise valid search results.
-
-Preserve existing indexed documents and maintain backward compatibility.
-
-Implement the smallest evidence-based correction and add real Meilisearch regression tests.
-
-**Success means that previously matching documents appear in Keyword Search again, while file path, parent directory path, and URL copying continue to work.**
+Clearly distinguish verified findings from hypotheses.

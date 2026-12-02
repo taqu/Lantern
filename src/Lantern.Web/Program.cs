@@ -46,15 +46,24 @@ if (args.Contains("--help") || args.Contains("-h"))
 string? setupDataRoot = null;
 if (subcommand == "setup")
 {
-    setupDataRoot = await LanternSetup.RunPhase1Async(webArgs, portableConfig);
+    try
+    {
+        setupDataRoot = await LanternSetup.RunPhase1Async(webArgs, portableConfig);
+    }
+    catch (System.Security.Cryptography.CryptographicException)
+    {
+        await Console.Error.WriteLineAsync("Setup could not read or protect the Windows search secrets. Use the Lantern service account. For an older plaintext installation, run setup with --migrate-windows-secrets.");
+        return 1;
+    }
     // Fall through — web host is needed for Phase 2 (DB migrations, admin).
-    // Don't forward setup-specific flags (--data-dir, --show-master-key) to the web builder.
+    // Don't forward setup-specific flags to the web builder.
     // Strip the value after --data-dir
     List<string> filtered = new List<string>();
     for (int i = 0; i < webArgs.Length; i++)
     {
         if (webArgs[i] == "--data-dir") { i++; continue; }
-        if (webArgs[i] != "--show-master-key" && !webArgs[i].StartsWith("--data-dir=", StringComparison.Ordinal))
+        if (webArgs[i] is not ("--show-master-key" or "--migrate-windows-secrets") &&
+            !webArgs[i].StartsWith("--data-dir=", StringComparison.Ordinal))
             filtered.Add(webArgs[i]);
     }
     webArgs = [.. filtered];
@@ -265,7 +274,7 @@ if (subcommand == "meilisearch")
     }
     // Key rotation is an operational command — not yet implemented.
     await Console.Error.WriteLineAsync("'meilisearch rotate-key' is not yet implemented.");
-    await Console.Error.WriteLineAsync("To rotate manually: stop Lantern, replace meili-master-key.txt, delete meili-api-key.txt, restart.");
+    await Console.Error.WriteLineAsync("Stop Lantern, remove the old master key file, and run setup as the Lantern service account to generate a new key.");
     return 1;
 }
 
@@ -354,6 +363,7 @@ static void PrintHelp()
         Setup options:
           --data-dir <path>                        Override the persistent data directory
           --show-master-key                        Display the generated Meilisearch master key
+          --migrate-windows-secrets                Protect existing Windows search secrets with user-scoped DPAPI
 
         Environment variables (for non-interactive setup):
           LANTERN_ADMIN_USERNAME                   Initial administrator username

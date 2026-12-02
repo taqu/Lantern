@@ -114,7 +114,7 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         _logger.LogInformation("Assigned primary key 'id' on chunk index '{Name}' that had no primary key set", name);
     }
 
-    private static readonly string[] _desiredSearchableAttributes = ["title", "sectionTitle", "content"];
+    internal static readonly string[] SearchableAttributes = ["title", "fileName", "sectionTitle", "content"];
     private static readonly HashSet<string> _desiredFilterableAttributeNames = new(StringComparer.Ordinal) { "documentId", "sourceId", "sourceType", "extension", "categoryIds" };
 
     private async Task<bool> IsSettingsAlreadyAppliedAsync(Meilisearch.Index index, string indexName, CancellationToken ct)
@@ -122,7 +122,7 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         try
         {
             Settings current = await index.GetSettingsAsync(ct);
-            if (!_desiredSearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
+            if (!SearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
                 return false;
             HashSet<string> currentFilterable = new(
                 (current.FilterableAttributes ?? []).Select(f => f.Attribute ?? ""),
@@ -165,7 +165,7 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         {
             TaskInfo settingsTask = await index.UpdateSettingsAsync(new Settings
             {
-                SearchableAttributes = ["title", "sectionTitle", "content"],
+                SearchableAttributes = SearchableAttributes,
                 FilterableAttributes = ["documentId", "sourceId", "sourceType", "extension", "categoryIds"],
                 DisplayedAttributes = ["*"]
             });

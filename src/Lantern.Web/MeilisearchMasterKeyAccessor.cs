@@ -1,5 +1,5 @@
-using System.Text;
 using Lantern.Infrastructure.Search;
+using Lantern.Infrastructure.Secrets;
 using Microsoft.Extensions.Options;
 
 namespace Lantern.Web;
@@ -15,18 +15,10 @@ public sealed class MeilisearchMasterKeyAccessor(
 {
     private readonly MeilisearchProcessOptions _options = options.Value;
 
-    public async Task<string?> TryReadAsync(CancellationToken cancellationToken)
+    public Task<string?> TryReadAsync(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(_options.MasterKeyFile)) return null;
+        if (string.IsNullOrEmpty(_options.MasterKeyFile)) return Task.FromResult<string?>(null);
         string path = Path.GetFullPath(_options.MasterKeyFile, AppContext.BaseDirectory);
-        try
-        {
-            string key = (await File.ReadAllTextAsync(path, cancellationToken)).Trim();
-            if (key.Contains('\uFFFD'))
-                throw new DecoderFallbackException("The master key file contains invalid text.");
-            return key;
-        }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
+        return SecretFile.TryReadAsync(path, cancellationToken);
     }
 }

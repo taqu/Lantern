@@ -115,7 +115,7 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     // on large indexes. This only runs once per index lifetime (when a stale embedder is found).
     private const int EmbedderResetTimeoutSeconds = 300;
 
-    private static readonly string[] _desiredSearchableAttributes = ["title", "content"];
+    internal static readonly string[] SearchableAttributes = ["title", "fileName", "sectionTitles", "content"];
     private static readonly HashSet<string> _desiredFilterableAttributeNames = new(StringComparer.Ordinal) { "sourceId", "sourceType", "extension", "mimeType", "categoryIds" };
     private static readonly HashSet<string> _desiredSortableAttributeNames = new(StringComparer.Ordinal) { "modifiedAt", "indexedAt", "size" };
 
@@ -124,7 +124,7 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         try
         {
             Settings current = await index.GetSettingsAsync(ct);
-            if (!_desiredSearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
+            if (!SearchableAttributes.SequenceEqual(current.SearchableAttributes ?? [], StringComparer.Ordinal))
                 return false;
             HashSet<string> currentFilterable = new(
                 (current.FilterableAttributes ?? []).Select(f => f.Attribute ?? ""),
@@ -170,7 +170,7 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         {
             TaskInfo task = await index.UpdateSettingsAsync(new Settings
             {
-                SearchableAttributes = new[] { "title", "content" },
+                SearchableAttributes = SearchableAttributes,
                 FilterableAttributes = new FilterableAttribute[] { "sourceId", "sourceType", "extension", "mimeType", "categoryIds" },
                 SortableAttributes = new[] { "modifiedAt", "indexedAt", "size" },
                 DisplayedAttributes = new[] { "*" }
@@ -321,7 +321,12 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         try { await InitializeAsync(cancellationToken); } finally { _gate.Release(); }
     }
 
-    public Task UpsertAsync(SearchDocument document, CancellationToken cancellationToken = default) => UpsertBatchAsync(new[] { document }, cancellationToken);
+    public async Task UpsertAsync(SearchDocument document, CancellationToken cancellationToken = default)
+    {
+        // The batch payload cap groups documents. A single extracted document may exceed it.
+        int taskUid = await SubmitUpsertAsync(document, cancellationToken);
+        await WaitAsync(taskUid, "upsert document", cancellationToken);
+    }
 
     public async Task<int> SubmitUpsertAsync(SearchDocument document, CancellationToken cancellationToken = default)
     {

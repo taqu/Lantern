@@ -77,6 +77,25 @@ public sealed class MeilisearchProcessManagerTests : IDisposable
         Assert.False(manager.IsRunning);
     }
 
+    [Fact]
+    public async Task ChildExitInterruptsAnUnresponsiveHealthRequest()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var manager = Manager("exit-on-signal", port: port, maxRetries: 0);
+        Task startup = manager.StartAsync(default);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using TcpClient connection = await listener.AcceptTcpClientAsync(deadline.Token);
+        await File.WriteAllTextAsync(Path.Combine(_root, "exit-on-signal", "exit"), "", deadline.Token);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => startup.WaitAsync(deadline.Token));
+
+        Assert.Contains("exited with code 1", error.Message);
+        Assert.DoesNotContain(_logger.Messages, message => message.Contains("request timed out"));
+        Assert.False(manager.IsRunning);
+    }
+
     [Theory]
     [InlineData("stall", "Health request received")]
     [InlineData("exit", "classification transient")]
@@ -98,21 +117,23 @@ public sealed class MeilisearchProcessManagerTests : IDisposable
             Assert.Null(manager.LastFailure);
     }
 
-    private MeilisearchProcessManager Manager(string mode, int retryDelay = 0)
+    private MeilisearchProcessManager Manager(string mode, int retryDelay = 0, int? port = null, int maxRetries = 1)
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        if (port == null)
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
         string executable = OperatingSystem.IsWindows() ? "MeilisearchStartupFixture.exe" : "MeilisearchStartupFixture";
         return new MeilisearchProcessManager(Options.Create(new MeilisearchProcessOptions
         {
             Managed = true,
             ExecutablePath = Path.Combine(AppContext.BaseDirectory, executable),
             DataDirectory = Path.Combine(_root, mode),
-            Port = port,
+            Port = port.Value,
             StartupTimeoutSeconds = 5,
-            MaxRestartAttempts = 1,
+            MaxRestartAttempts = maxRetries,
             RestartDelaySeconds = retryDelay
         }), _key, _lifetime, _logger);
     }

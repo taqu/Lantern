@@ -122,7 +122,21 @@
                             {
                                 <div class="result-path">@item.Path</div>
                             }
-                            @if (!string.IsNullOrEmpty(item.Snippet))
+                            @if (item.SnippetSegments is { Count: > 0 })
+                            {
+                                <div class="result-snippet">@foreach (var seg in item.SnippetSegments)
+                                    {
+                                        if (seg.IsHighlighted)
+                                        {
+                                            <strong class="search-highlight">@seg.Text</strong>
+                                        }
+                                        else
+                                        {
+                                            @seg.Text
+                                        }
+                                    }</div>
+                            }
+                            else if (!string.IsNullOrEmpty(item.Snippet))
                             {
                                 <div class="result-snippet">@item.Snippet</div>
                             }
