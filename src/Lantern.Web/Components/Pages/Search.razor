@@ -13,17 +13,67 @@
 @inject IServiceProvider Services
 @inject IJSRuntime JS
 
-<PageTitle>Search — Lantern</PageTitle>
+<PageTitle>@(_submittedQuery.Length > 0 ? $"{_submittedQuery} \u2014 Lantern" : "Lantern")</PageTitle>
 
-<div class="search-page">
-    <header class="search-header">
-        <div class="search-brand-mark" aria-hidden="true">
-            <img src="/branding/lantern-symbol.svg" alt="" width="48" height="48" />
+<div class="search-page @(_submittedQuery.Length > 0 ? "search-page--results" : "")">
+
+@if (_submittedQuery.Length == 0)
+{
+    <header class="search-hero">
+        <div class="search-hero-symbol" aria-hidden="true">
+            <img src="/branding/lantern-symbol.svg" alt="" width="52" height="52" />
         </div>
-        <h1 class="search-brand">Lantern</h1>
-        <p class="search-tagline">Illuminate your knowledge.</p>
+        <h1 class="search-hero-name">Lantern</h1>
+        <p class="search-hero-tagline">Illuminate your knowledge.</p>
     </header>
+}
 
+@if (_submittedQuery.Length > 0)
+{
+    <header class="search-compact-header">
+        <a href="/search" class="search-compact-logo" aria-label="Lantern home">
+            <img src="/branding/lantern-symbol.svg" alt="" width="28" height="28" aria-hidden="true" />
+            <span class="search-compact-name">Lantern</span>
+        </a>
+        <form @onsubmit="HandleSubmit" @onsubmit:preventDefault class="search-compact-form">
+            <div class="search-input-row">
+                <label for="search-input" class="visually-hidden">Search documents</label>
+                <input id="search-input"
+                       type="search"
+                       class="search-input"
+                       placeholder="Search documents..."
+                       @bind="_query"
+                       @bind:event="oninput"
+                       maxlength="500"
+                       autocomplete="off"
+                       aria-label="Search documents" />
+                <button type="submit" class="search-button" disabled="@_isLoading">
+                    @(_isLoading ? "Searching\u2026" : "Search")
+                </button>
+            </div>
+            @if (HybridEnabled)
+            {
+                <div class="search-mode-row">
+                    <span class="search-mode-label">Mode:</span>
+                    <label class="search-mode-option">
+                        <input type="radio" name="search-mode" value="Keyword"
+                               checked="@(_searchMode == SearchMode.Keyword)"
+                               @onchange="@(() => ChangeMode(SearchMode.Keyword))" />
+                        Keyword
+                    </label>
+                    <label class="search-mode-option">
+                        <input type="radio" name="search-mode" value="Hybrid"
+                               checked="@(_searchMode == SearchMode.Hybrid)"
+                               @onchange="@(() => ChangeMode(SearchMode.Hybrid))" />
+                        Hybrid
+                    </label>
+                </div>
+            }
+        </form>
+    </header>
+}
+else
+{
     <section class="search-form-section">
         <form @onsubmit="HandleSubmit" @onsubmit:preventDefault>
             <div class="search-input-row">
@@ -61,6 +111,7 @@
             }
         </form>
     </section>
+}
 
     @if (_categories.Count > 0 && !string.IsNullOrEmpty(_submittedQuery))
     {
@@ -92,8 +143,20 @@
         <section class="search-results" aria-label="Search results">
             @if (_response.Items.Count == 0)
             {
-                <p class="search-noresults">@(_response.Page > 1 && _response.HasNextPage.HasValue
-                    ? "No documents on this page." : "No documents matched your search.")</p>
+                @if (_response.Page > 1 && _response.HasNextPage.HasValue)
+                {
+                    <p class="search-noresults">No documents on this page.</p>
+                }
+                else
+                {
+                    <div class="search-empty">
+                        <div class="search-empty-icon" aria-hidden="true">
+                            <img src="/branding/lantern-symbol-monochrome.svg" alt="" width="36" height="36" />
+                        </div>
+                        <p class="search-empty-heading">No results found</p>
+                        <p class="search-empty-hint">No documents matched <em>@_submittedQuery</em>. Try different keywords or switch search mode.</p>
+                    </div>
+                }
             }
             else
             {
@@ -150,14 +213,19 @@
                             {
                                 <div class="result-snippet">@item.Snippet</div>
                             }
-                            @if (!string.IsNullOrEmpty(item.LocationLabel))
-                            {
-                                <div class="result-location">@item.LocationLabel</div>
-                            }
                             <div class="result-footer">
-                                @if (!string.IsNullOrEmpty(item.DocumentType))
+                                @{
+                                    string? metaLabel = (!string.IsNullOrEmpty(item.DocumentType), !string.IsNullOrEmpty(item.LocationLabel)) switch
+                                    {
+                                        (true, true) => $"{item.DocumentType} \u00b7 {item.LocationLabel}",
+                                        (true, false) => item.DocumentType,
+                                        (false, true) => item.LocationLabel,
+                                        _ => null
+                                    };
+                                }
+                                @if (metaLabel != null)
                                 {
-                                    <span class="result-type">@item.DocumentType</span>
+                                    <span class="result-meta">@metaLabel</span>
                                 }
                                 @if (!SourcePathHelper.IsWebResult(item) && SourcePathHelper.GetCopyPath(item) is { } filePath)
                                 {

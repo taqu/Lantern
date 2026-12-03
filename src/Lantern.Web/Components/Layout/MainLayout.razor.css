@@ -14,10 +14,9 @@ main {
 }
 
 #blazor-error-ui {
-    color-scheme: light only;
-    background: #fffbeb;
-    color: #78350f;
-    border-top: 2px solid #f59e0b;
+    background: color-mix(in srgb, var(--clr-warning, #f59e0b) 10%, var(--bg-surface, #fff));
+    color: var(--text, #253140);
+    border-top: 2px solid var(--clr-warning, #f59e0b);
     bottom: 0;
     box-shadow: 0 -1px 4px rgba(0, 0, 0, 0.12);
     box-sizing: border-box;
@@ -31,9 +30,10 @@ main {
 }
 
 #blazor-error-ui .reload {
-    color: #92400e;
+    color: var(--accent, #966316);
     font-weight: 600;
     margin-left: 0.5rem;
+    text-decoration: underline;
 }
 
 #blazor-error-ui .dismiss {
@@ -41,7 +41,7 @@ main {
     position: absolute;
     right: 0.75rem;
     top: 0.5rem;
-    color: #92400e;
+    color: var(--text-secondary, #596575);
     opacity: 0.6;
 }
 

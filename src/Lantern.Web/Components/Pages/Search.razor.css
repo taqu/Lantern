@@ -4,17 +4,22 @@
     padding: 2rem 1rem 3rem;
 }
 
-/* ── Brand header ─────────────────────────────────────────────── */
-.search-header {
+.search-page--results {
+    max-width: 760px;
+    padding-top: 0;
+}
+
+/* ── Hero (home) state ────────────────────────────────────────── */
+.search-hero {
     text-align: center;
     margin-bottom: 2rem;
 }
 
-.search-brand-mark {
+.search-hero-symbol {
     margin-bottom: 0.5rem;
 }
 
-.search-brand {
+.search-hero-name {
     font-size: 2rem;
     font-weight: 700;
     margin: 0 0 0.25rem;
@@ -22,10 +27,46 @@
     letter-spacing: -0.01em;
 }
 
-.search-tagline {
+.search-hero-tagline {
     color: var(--text-secondary);
     font-size: 0.95rem;
     margin: 0 0 1.5rem;
+}
+
+/* ── Compact header (results state) ──────────────────────────── */
+.search-compact-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    padding: 0.75rem 0 0.5rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 1rem;
+}
+
+.search-compact-logo {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    text-decoration: none;
+    color: var(--text);
+    flex-shrink: 0;
+    padding-top: 0.4rem;
+}
+
+.search-compact-logo:hover {
+    text-decoration: none;
+    opacity: 0.85;
+}
+
+.search-compact-name {
+    font-size: 1.1rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.search-compact-form {
+    flex: 1;
+    min-width: 0;
 }
 
 /* ── Search form ──────────────────────────────────────────────── */
@@ -157,6 +198,30 @@
     font-size: 0.95rem;
 }
 
+/* ── Empty result state ───────────────────────────────────────── */
+.search-empty {
+    text-align: center;
+    padding: 3rem 1rem;
+    color: var(--text-secondary);
+}
+
+.search-empty-icon {
+    margin-bottom: 1rem;
+    opacity: 0.3;
+}
+
+.search-empty-heading {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0 0 0.5rem;
+}
+
+.search-empty-hint {
+    font-size: 0.9rem;
+    margin: 0;
+}
+
 /* ── Results ──────────────────────────────────────────────────── */
 .result-list {
     list-style: none;
@@ -227,7 +292,8 @@
     margin-top: 0.3rem;
 }
 
-.result-type {
+.result-type,
+.result-meta {
     display: inline-block;
     font-size: 0.72rem;
     padding: 0.1rem 0.4rem;
