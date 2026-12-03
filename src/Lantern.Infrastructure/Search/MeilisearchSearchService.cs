@@ -216,6 +216,9 @@ public sealed class MeilisearchSearchService : ISearchService
                     searchQuery.RankingScoreThreshold = (decimal)_hybridOptions.RankingScoreThreshold;
             }
 
+            if (_hybridOptions.LogRankingScores)
+                searchQuery.ShowRankingScore = true;
+
             long started = Stopwatch.GetTimestamp();
             ISearchable<MeiliChunkDocument> searchable = await index.SearchAsync<MeiliChunkDocument>(query, searchQuery, cancellationToken);
             SearchResult<MeiliChunkDocument> results = (Meilisearch.SearchResult<MeiliChunkDocument>)searchable;
@@ -256,7 +259,7 @@ public sealed class MeilisearchSearchService : ISearchService
 
             LogSearch(mode, _hybridOptions.ChunkIndexName, searchQuery.Hybrid?.SemanticRatio ?? 0,
                 MeilisearchChunkIndexingService.SearchableAttributes, searchQuery, results.Hits.Count,
-                results.Hits.Count, items.Count, started);
+                results.Hits.Count, items.Count, started, results.Hits);
 
             return new SearchPageResponse(
                 Items: items,
@@ -280,16 +283,29 @@ public sealed class MeilisearchSearchService : ISearchService
     }
 
     private void LogSearch(SearchMode mode, string indexName, double semanticRatio, string[] searchableAttributes,
-        SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started)
+        SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started,
+        IReadOnlyCollection<MeiliChunkDocument>? hits = null)
     {
         if (!_logger.IsEnabled(LogLevel.Debug)) return;
 
         _logger.LogDebug(
-            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} searched {SearchableAttributes} with filter {Filter} " +
-            "and distinct {Distinct}. Meilisearch returned {RawHitCount} hits and {UniqueDocumentCount} unique documents. " +
-            "Page contains {ReturnedPageCount} documents. Duration {ElapsedMs} ms.",
-            mode, indexName, semanticRatio, string.Join(", ", searchableAttributes), (string?)request.Filter, request.Distinct,
+            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} threshold {Threshold} searched {SearchableAttributes} " +
+            "with filter {Filter} and distinct {Distinct}. Meilisearch returned {RawHitCount} hits and " +
+            "{UniqueDocumentCount} unique documents. Page contains {ReturnedPageCount} documents. Duration {ElapsedMs} ms.",
+            mode, indexName, semanticRatio, _hybridOptions.RankingScoreThreshold,
+            string.Join(", ", searchableAttributes), (string?)request.Filter, request.Distinct,
             rawHitCount, uniqueDocumentCount, returnedPageCount, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+
+        if (_hybridOptions.LogRankingScores && hits != null)
+        {
+            int rank = 0;
+            foreach (MeiliChunkDocument hit in hits)
+            {
+                _logger.LogDebug(
+                    "  Rank {Rank} DocumentId {DocumentId} Score {Score:F4}",
+                    ++rank, hit.DocumentId, hit.RankingScore);
+            }
+        }
     }
 
     private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)
@@ -558,6 +574,7 @@ internal sealed class MeiliChunkDocument
     public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
     [JsonPropertyName("_formatted")] public FormattedChunkDocument? Formatted { get; set; }
+    [JsonPropertyName("_rankingScore")] public double? RankingScore { get; set; }
 }
 
 internal sealed class FormattedChunkDocument

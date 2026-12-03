@@ -57,4 +57,58 @@ public sealed class HybridSearchOptionsTests
         var opts = new HybridSearchOptions();
         Assert.False(opts.LogRankingScores);
     }
+
+    [Fact]
+    public void DefaultDistribution_IsNull()
+    {
+        var opts = new HybridSearchOptions();
+        Assert.Null(opts.Distribution);
+    }
+
+    [Fact]
+    public void GetValidationError_NullDistribution_ReturnsNull()
+    {
+        var opts = new HybridSearchOptions { Distribution = null };
+        Assert.Null(opts.GetValidationError());
+    }
+
+    [Theory]
+    [InlineData(0.5, 0.1)]
+    [InlineData(0.0, 0.01)]
+    [InlineData(1.0, 0.5)]
+    public void GetValidationError_ValidDistribution_ReturnsNull(double mean, double sigma)
+    {
+        var opts = new HybridSearchOptions
+        {
+            Distribution = new EmbedderDistributionOptions { Mean = mean, Sigma = sigma }
+        };
+        Assert.Null(opts.GetValidationError());
+    }
+
+    [Theory]
+    [InlineData(-0.1, 0.1)]
+    [InlineData(1.1, 0.1)]
+    [InlineData(double.NaN, 0.1)]
+    public void GetValidationError_InvalidDistributionMean_ReturnsError(double mean, double sigma)
+    {
+        var opts = new HybridSearchOptions
+        {
+            Distribution = new EmbedderDistributionOptions { Mean = mean, Sigma = sigma }
+        };
+        Assert.NotNull(opts.GetValidationError());
+    }
+
+    [Theory]
+    [InlineData(0.5, 0.0)]
+    [InlineData(0.5, -0.1)]
+    [InlineData(0.5, 1.1)]
+    [InlineData(0.5, double.NaN)]
+    public void GetValidationError_InvalidDistributionSigma_ReturnsError(double mean, double sigma)
+    {
+        var opts = new HybridSearchOptions
+        {
+            Distribution = new EmbedderDistributionOptions { Mean = mean, Sigma = sigma }
+        };
+        Assert.NotNull(opts.GetValidationError());
+    }
 }

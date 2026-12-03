@@ -1,479 +1,425 @@
-# Investigate and Fix Missing Keyword Search Results
+# Improve Hybrid Search Precision and Default Relevance Threshold
 
 ## 1. Objective
 
-Investigate and fix a search regression in Lantern where Keyword Search fails to return documents containing the exact search term, while Hybrid Search successfully returns those documents.
+Improve the default relevance quality of Lantern Hybrid Search by excluding low-relevance search results.
 
-Ensure that Keyword Search correctly searches indexed document content, including extracted text and chunk content.
+The current Hybrid Search returns unrelated documents even for straightforward technical search queries.
 
-Preserve the relevance benefits of Hybrid Search and the existing document-level deduplication behavior.
+Introduce or refine a configurable minimum ranking score threshold in `appsettings.json`.
 
-## 2. Reported Issue
+Prioritize search precision while preserving useful semantic retrieval.
 
-Search query:
+Keep the implementation focused on relevance threshold configuration and diagnostics.
 
-```text
-Light
+## 2. Reported Problem
+
+The query `Light` returns several low-relevance documents near the bottom of the Hybrid Search results.
+
+Examples include:
+
+| Document | Displayed Content |
+|---|---|
+| 無題１.doc | Libre Writer |
+| 無題１.odt | Libre Writer。れぶれらいたー |
+| テスト.xls | test 無題１ |
+| テスト.ods | [Sheet1] R1: test 無題１ |
+| ShaderManagementPostmortem.ppt | Header(４６bit) Shader(15bit～) Shader… |
+| CEDEC2009_Anti-DownsizedBufferArtifacts.ppt | Imagire Day 2009 |
+
+The first four documents appear unrelated to the search query.
+
+Investigate the remaining technical documents using their actual indexed content, representative chunks, and ranking scores before determining whether they should be excluded.
+
+The objective is not to maximize the number of returned documents.
+
+Hybrid Search should return documents that are either lexically relevant or meaningfully related to the query.
+
+## 3. Investigate Existing Configuration
+
+Inspect:
+
+- `appsettings.json`
+- Environment-specific configuration files.
+- Distributed release configuration.
+- Existing search configuration classes.
+- SearchService.
+- Meilisearch request construction.
+- Hybrid Search execution.
+- Existing relevance thresholds.
+- Search diagnostics.
+- Document-level result aggregation.
+
+Determine:
+
+- Current effective semantic ratio.
+- Current effective ranking score threshold.
+- Whether Meilisearch receives the threshold.
+- Whether application-side filtering is already implemented.
+- Whether ranking scores are preserved in search responses.
+- Whether configuration overrides affect Production behavior.
+
+Reuse existing configuration properties where available.
+
+Do not introduce duplicate settings for the same behavior.
+
+## 4. Configure a Minimum Ranking Score
+
+Use Meilisearch native `rankingScoreThreshold` functionality.
+
+The proposed configuration structure is:
+
+```json
+{
+  "Search": {
+    "Hybrid": {
+      "SemanticRatio": 0.5,
+      "RankingScoreThreshold": 0.6
+    }
+  }
+}
 ```
 
-Observed results:
+Adapt this structure to the existing configuration architecture.
 
-| Search Mode | Result Count |
-|---|---:|
-| Keyword | 1 |
-| Hybrid | 14 |
+Requirements:
 
-One of the Hybrid Search results contains the following text:
+- Use 0.6 as the initial candidate for the default threshold.
+- Preserve the existing semantic ratio.
+- Allow administrators to override the threshold through supported application configuration mechanisms.
+- Use the same default in Development and Production.
+- Apply the threshold specifically to Hybrid Search.
+- Do not change Keyword Search behavior.
 
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
+The final default must be validated against representative search queries before release.
+
+If the existing threshold is already higher than the proposed value, investigate the actual score distribution and request serialization instead of lowering it.
+
+## 5. Configuration Validation
+
+Validate that the ranking score threshold is:
+
+- A finite numeric value.
+- Greater than or equal to 0.0.
+- Less than or equal to 1.0.
+
+Use the existing options validation architecture.
+
+Invalid configuration must produce an actionable diagnostic.
+
+A threshold of 0.0 must allow relevance-threshold filtering to be disabled for troubleshooting.
+
+Do not silently replace invalid configuration values with unrelated defaults.
+
+## 6. Apply the Threshold at the Search Engine Level
+
+Pass the configured threshold directly to Meilisearch.
+
+The following request illustrates the intended behavior:
+
+```json
+{
+  "q": "Light",
+  "hybrid": {
+    "embedder": "<configured-embedder>",
+    "semanticRatio": 0.5
+  },
+  "rankingScoreThreshold": 0.6
+}
 ```
 
-Despite containing the exact search term multiple times, this document does not appear in Keyword Search results.
+Preserve the existing embedder name, semantic ratio, query vector handling, filters, pagination, distinct settings, highlighting, and cropping parameters.
 
-The difference in result counts alone is not necessarily a defect. However, the missing document containing the explicit search term requires investigation.
+Verify the actual serialized HTTP request.
 
-Do not attempt to make the result counts identical artificially.
+Do not assume that setting a property in the application configuration automatically applies it to Meilisearch.
 
-## 3. Investigate the Existing Search Architecture
+Prefer native search-engine filtering over application-side filtering.
 
-Inspect the implementation of:
+Do not retrieve a page of results and remove low-scoring hits afterward as the primary implementation.
+
+Filtering must remain compatible with document-level deduplication and pagination.
+
+## 7. Preserve Existing Search Behavior
+
+The change must not regress:
 
 - Keyword Search.
 - Hybrid Search.
-- SearchService and related search services.
-- MeilisearchIndexingService.
-- Document indexing.
-- Chunk indexing.
-- Text extraction.
-- Embedding generation.
-- Search request construction.
-- SearchPageItem construction.
-- Document-level aggregation.
-- Deduplication.
-- Pagination.
-- Search capability detection.
-
-Determine whether Keyword and Hybrid Search operate on:
-
-- The same index.
-- Different indexes.
-- Document-level records.
-- Chunk-level records.
-- Different indexed fields.
-- Different searchable document populations.
-
-Identify all differences between the two search execution paths.
-
-Do not assume that Hybrid Search is implemented correctly merely because it returns more results.
-
-## 4. Reproduce the Missing Result
-
-Reproduce the reported query using the existing indexed data where available.
-
-Identify the document containing:
-
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
-```
-
-Record:
-
-- Canonical document identifier.
-- Chunk identifiers.
-- Index UID.
-- Source path or URL.
-- Indexed title.
-- Indexed content.
-- Relevant searchable attributes.
-- Embedding availability.
-- Raw Keyword Search response.
-- Raw Hybrid Search response.
-- Final Lantern search response.
-
-Determine whether the document is missing from the raw Meilisearch response or removed during Lantern-side processing.
-
-## 5. Compare Raw Meilisearch Queries
-
-Execute the following searches against the same index using equivalent filters, permissions, and pagination settings:
-
-1. Standard full-text Keyword Search.
-2. Hybrid Search with `semanticRatio = 0.0`.
-3. Hybrid Search with the configured semantic ratio.
-4. Semantic Search with `semanticRatio = 1.0`.
-
-Use the currently configured embedder and query vector generation mechanism where required.
-
-Use a sufficiently large but bounded diagnostic result limit.
-
-Enable ranking score diagnostics where supported by the bundled Meilisearch version.
-
-Compare:
-
-- Returned document identifiers.
-- Returned chunk identifiers.
-- Ranking order.
-- Ranking scores.
-- Ranking score details.
-- Total or estimated hit counts.
-- Matching attributes.
-- Matching positions.
-- Applied filters.
-- Distinct behavior.
-
-Repeat the comparison with and without optional ranking thresholds and request-level deduplication where supported.
-
-Use these comparisons to isolate the root cause.
-
-Do not expose Meilisearch credentials in diagnostic logs.
-
-## 6. Verify Search Request Construction
-
-Compare the actual serialized Meilisearch requests generated by Keyword and Hybrid Search.
-
-Inspect the following parameters where supported:
-
-- `q`
-- `hybrid`
-- `semanticRatio`
-- `vector`
-- `filter`
-- `attributesToSearchOn`
-- `matchingStrategy`
-- `rankingScoreThreshold`
-- `distinct`
-- `limit`
-- `offset`
-- `page`
-- `hitsPerPage`
-- `locales`
-- `sort`
-
-Verify that Keyword Search does not unintentionally:
-
-- Restrict matching to titles or filenames.
-- Exclude chunk content.
-- Apply different category filters.
-- Require embedding availability.
-- Apply an inappropriate ranking score threshold.
-- Use stale index identifiers.
-- Retrieve too few candidates.
-- Apply incompatible pagination settings.
-
-Preserve intentional differences required by the respective search algorithms.
-
-## 7. Verify Meilisearch Index Settings
-
-Inspect the actual runtime index settings rather than relying exclusively on source code defaults.
-
-Check:
-
-- `searchableAttributes`
-- `displayedAttributes`
-- `filterableAttributes`
-- `rankingRules`
-- `distinctAttribute`
-- `stopWords`
-- `synonyms`
-- `dictionary`
-- `separatorTokens`
-- `nonSeparatorTokens`
-- `localizedAttributes`
-- `typoTolerance`
-- `prefixSearch`
-- Pagination settings
-- Search cutoff settings
-- Embedder configuration
-
-Confirm that all intended searchable text fields are included in `searchableAttributes`.
-
-In particular, verify that extracted document text and indexed chunk content are searchable.
-
-Do not confuse displayed attributes with searchable attributes.
-
-A field being present in a search result does not prove that the field participates in full-text search.
-
-## 8. Verify Indexed Document Content
-
-Inspect the actual indexed records associated with the missing document.
-
-Confirm that:
-
-- Extracted text is present in the expected indexed fields.
-- Chunk content is not stored exclusively in the embedding input.
-- Indexed text is not unexpectedly truncated.
-- UTF-8 normalization preserves English and Japanese text.
-- Text extraction preserves searchable word boundaries.
-- Canonical document identifiers are valid.
-- Document metadata is consistent across related chunks.
-- Obsolete records are not interfering with search.
-
-Verify that the text used for embedding generation corresponds to the intended searchable document content.
-
-If separate full-text and vector indexes are used, verify their synchronization and completeness.
-
-Do not require a complete index rebuild unless it is necessary to correct the identified issue.
-
-## 9. Establish Consistent Search Semantics
-
-Keyword Search and Hybrid Search must operate over the same intended document population.
-
-Keyword Search must search:
-
-- Document titles.
-- Filenames, where applicable.
-- Extracted document content.
-- Indexed chunk content.
-- Other existing searchable metadata.
-
-Hybrid Search must combine full-text relevance and semantic relevance using the existing configured search strategy.
-
-Do not implement Hybrid Search as semantic-only search unless explicitly configured.
-
-The two modes may produce different result counts and ranking orders.
-
-However, there must be no unintended differences in:
-
-- Indexed document coverage.
-- Searchable content coverage.
+- Search mode switching.
+- Search mode persistence.
 - Category filtering.
-- Access permissions.
-- Document identity.
-- Result aggregation.
+- Document-level deduplication.
+- Pagination.
+- Query-aware snippets.
+- Keyword highlighting.
+- Clipboard actions.
+- Ordinary user search permissions.
 
-Prefer shared index configuration and shared search request construction where practical.
+Documents containing relevant exact keyword matches must remain discoverable.
 
-Do not introduce unnecessary architectural changes.
+Documents without literal keyword matches must remain eligible for retrieval when their semantic relevance is sufficiently high.
 
-## 10. Verify Document-Level Deduplication
+Do not silently fall back to Keyword Search when all Hybrid Search results are below the threshold.
 
-Review the recently introduced document-level result aggregation and deduplication behavior.
+A zero-result Hybrid Search response is valid.
 
-Verify that:
+## 8. Add Ranking Score Diagnostics
 
-- Distinct documents are not incorrectly merged.
-- Chunk IDs and document IDs are not confused.
-- Missing document IDs do not cause unrelated documents to be grouped together.
-- The highest-ranked matching chunk represents the document.
-- Deduplication preserves ranking order.
-- Pagination operates on unique documents.
-- Keyword Search does not discard valid results during aggregation.
+Add or improve optional search diagnostics.
 
-Compare raw hit counts, unique document counts, and final UI result counts.
+The proposed configuration is:
 
-Do not remove deduplication merely to increase the number of search results.
-
-## 11. Add Multilingual Search Regression Fixtures
-
-Create deterministic test documents containing English and Japanese text.
-
-Include at least the following examples:
-
-### Document A
-
-Title:
-
-```text
-Light Probe
+```json
+{
+  "Search": {
+    "Diagnostics": {
+      "LogRankingScores": false
+    }
+  }
+}
 ```
 
-Content:
+When enabled, request `showRankingScore` from Meilisearch where supported.
 
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
-```
-
-### Document B
-
-Title:
-
-```text
-Rendering Architecture
-```
-
-Content:
-
-```text
-Indirect illumination is calculated using light probes.
-```
-
-### Document C
-
-Title:
-
-```text
-Global Illumination
-```
-
-Content:
-
-```text
-間接照明の計算には環境光の情報を使用する。
-```
-
-### Document D
-
-Title:
-
-```text
-Physics Simulation
-```
-
-Content:
-
-```text
-Collision detection and rigid body simulation.
-```
-
-Ensure that Document B has no occurrence of the search term in its title or filename.
-
-Its matching text must exist only in the document body.
-
-Test both document-level and chunk-level indexing where applicable.
-
-## 12. Automated Regression Tests
-
-Add actual Meilisearch integration tests covering:
-
-| Scenario | Expected behavior |
-|---|---|
-| `Light` in document title | Keyword match |
-| `Light` only in document body | Keyword match |
-| `Light` only in chunk content | Keyword match |
-| `Light` mixed with Japanese text | Keyword match |
-| `light` with different letter casing | Keyword match |
-| Multiple occurrences of `Light` | One document result |
-| Exact term in multiple documents | All matching fixtures discoverable through Keyword Search |
-| Related text without exact term | Eligible for semantic retrieval |
-| Unrelated text | No exact Keyword match |
-| Hybrid ratio 0.0 | Consistent with equivalent full-text search |
-| Embedding disabled | Keyword Search remains functional |
-| Missing document embedding | Keyword Search remains functional |
-| Multiple matching chunks | One result per document |
-| Category filtering | Consistent filtering in both modes |
-| Multiple result pages | No unintended missing or duplicate documents |
-| Ordinary non-admin user | Both supported modes remain functional |
-
-Also test the actual reported mixed-language phrase.
-
-Do not assert that Keyword and Hybrid Search always return identical result counts.
-
-Do not require nondeterministic semantic rankings to match an arbitrary fixed order.
-
-Use deterministic embeddings or controlled fixtures where necessary for automated semantic search testing.
-
-## 13. Index Configuration Migration
-
-If the root cause involves incorrect index settings or missing indexed text:
-
-- Determine whether a settings update is sufficient.
-- Determine whether Meilisearch must reindex existing records.
-- Determine whether Lantern must regenerate or synchronize documents.
-- Await asynchronous Meilisearch indexing and settings tasks before reporting readiness.
-- Verify that existing data remains searchable after migration.
-- Preserve existing document and chunk identities.
-- Preserve existing embeddings when possible.
-
-Use the existing administrative migration or reindexing workflow.
-
-Do not automatically delete production indexes.
-
-Do not require administrators to manually repair Meilisearch internals for routine application upgrades.
-
-## 14. Search Diagnostics
-
-Add or improve structured search diagnostics at an appropriate debug logging level.
-
-Include:
+Log bounded diagnostic information, including:
 
 - Selected search mode.
 - Index UID.
 - Effective semantic ratio.
-- Effective searchable attributes.
-- Applied filters.
-- Raw hit count.
-- Unique document count.
-- Returned page count.
-- Search processing duration.
+- Effective ranking score threshold.
+- Number of returned hits.
+- Number of unique documents.
+- Result rank.
+- Ranking score.
+- Representative document or chunk identifier.
+- Search duration.
 
-Avoid logging credentials, complete embedding vectors, or sensitive document content.
+Optionally support `showRankingScoreDetails` for detailed development diagnostics.
 
-Keep diagnostic logging bounded and suitable for Production troubleshooting.
+Do not enable detailed ranking diagnostics by default.
 
-## 15. Production Release Verification
+Do not log credentials, complete embedding vectors, or full document content.
 
-Verify the fix using the actual published release package.
+Avoid logging sensitive search queries and source paths by default.
 
-Run Lantern in Production without forcing Development mode.
+Do not expose ranking scores in the normal search result UI.
 
-Verify:
+Ranking scores are relevance measures, not calibrated probabilities or confidence percentages.
 
-1. Index the multilingual test documents.
-2. Wait for indexing completion.
-3. Search for `Light` using Keyword Search.
-4. Confirm that body-only matches are returned.
-5. Search for `Light` using Hybrid Search.
-6. Confirm that semantic retrieval remains functional.
-7. Verify that no duplicate documents appear.
-8. Switch search modes from the results page.
-9. Verify that result counts and pagination remain consistent.
-10. Restart Lantern and repeat the tests.
-11. Verify behavior as an ordinary non-administrator user.
+## 9. Evaluate the Default Threshold
 
-Integrate deterministic regression coverage into the existing CI test infrastructure.
+Evaluate at least the following threshold values:
 
-Preserve the existing release smoke test requirements.
+- Current effective threshold.
+- 0.0
+- 0.4
+- 0.5
+- 0.6
+- 0.7
+- 0.8
 
-## 16. Prohibited Workarounds
+Keep all other search parameters unchanged during the comparison.
 
-Do not:
+Use representative technical queries, including:
 
-- Replace Keyword Search with Hybrid Search.
-- Force a non-zero semantic ratio for Keyword Search.
-- Generate query embeddings merely to compensate for missing full-text matches.
-- Disable document-level deduplication.
-- Artificially inflate Keyword Search result counts.
-- Require both modes to return identical results.
-- Remove category or permission filters indiscriminately.
-- Disable ranking thresholds without investigating their effects.
-- Automatically delete existing production indexes.
-- Introduce administrator credentials into ordinary search requests.
-- Perform unrelated search UI redesigns.
+- Light
+- Light Probe
+- Global Illumination
+- Shader
+- Shadow Map
+- GPU
+- Render Target
+- 間接照明
+- 光源
+- 影の描画
 
-## 17. Acceptance Criteria
+Include exact technical identifiers, short keyword queries, Japanese queries, and natural-language queries.
 
-The task is complete when:
+Include deliberately unrelated documents in the evaluation corpus.
 
-1. The exact cause of the missing Keyword Search result is identified.
-2. The document containing the reported Light Probe phrase is discoverable through Keyword Search.
-3. Full-text search includes the intended extracted document and chunk content.
-4. Keyword Search works independently of embedding availability.
-5. Hybrid Search continues to provide semantic retrieval.
-6. Both modes operate over the same intended document population.
-7. Document-level deduplication remains correct.
-8. Result counts and pagination accurately reflect the available results.
-9. Mixed English and Japanese text is searchable.
-10. Existing indexed data is migrated safely if necessary.
-11. Automated regression tests pass.
-12. Production release verification succeeds.
+For each threshold, record:
 
-## 18. Implementation Report
+- Returned document count.
+- Relevant document count.
+- Irrelevant document count.
+- Precision at 5 and 10.
+- Recall against the labeled evaluation corpus.
+- Relevant semantic matches excluded by the threshold.
+- Search latency.
+
+Do not evaluate search quality solely by result count.
+
+Select a default that provides a reasonable balance between precision and recall, with preference given to precision for ordinary technical searches.
+
+Do not overfit the threshold exclusively to the `Light` query.
+
+## 10. Investigate Embedding Score Distribution
+
+Lantern uses a local multilingual embedding model.
+
+Inspect the observed score distribution for:
+
+- Clearly relevant documents.
+- Partially relevant documents.
+- Unrelated documents.
+- Very short documents.
+- Long technical documents.
+- English documents.
+- Japanese documents.
+
+Determine whether low-relevance results receive unexpectedly high ranking scores.
+
+Inspect any existing Meilisearch embedder `distribution` configuration.
+
+Do not assume that raw cosine similarity and Meilisearch ranking scores are interchangeable.
+
+Do not modify embedding distribution settings during this phase unless measurements demonstrate that threshold adjustment alone is insufficient.
+
+Do not change the embedding model.
+
+Do not regenerate existing document embeddings solely to adjust the query-time relevance threshold.
+
+Document any recommended future score calibration separately.
+
+## 11. Preserve Pagination and Result Counts
+
+Ensure that relevance filtering occurs consistently before final result pagination.
+
+Verify that:
+
+- Page sizes represent eligible unique documents.
+- Low-scoring documents do not appear on subsequent pages.
+- Document-level deduplication remains correct.
+- Result counts do not misleadingly include excluded documents.
+- Empty result pages are handled correctly.
+- Category filtering remains consistent.
+
+Preserve the existing distinction between exact and estimated result counts.
+
+Do not implement UI-only relevance filtering.
+
+## 12. Automated Regression Tests
+
+Add tests using the existing unit and integration test infrastructure.
+
+Cover at least the following scenarios:
+
+| Scenario | Expected Behavior |
+|---|---|
+| Default Hybrid configuration | Valid configured threshold applied |
+| Explicit threshold override | Override applied to search request |
+| Threshold 0.0 | Threshold filtering disabled |
+| Negative threshold | Configuration validation failure |
+| Threshold greater than 1.0 | Configuration validation failure |
+| Relevant keyword match | Remains discoverable |
+| Relevant semantic match | Remains discoverable above threshold |
+| Unrelated low-scoring document | Excluded |
+| Score equal to threshold | Included according to Meilisearch semantics |
+| All results below threshold | Valid empty result |
+| Keyword Search | Existing behavior preserved |
+| Multiple matching chunks | Correct document-level aggregation |
+| Pagination | No low-scoring results on later pages |
+| Diagnostics disabled | No verbose ranking score logs |
+| Diagnostics enabled | Bounded ranking score diagnostics |
+| Production release | Same default relevance policy |
+
+Use actual Meilisearch integration tests to verify native threshold behavior.
+
+Use controlled embeddings or deterministic fixtures where necessary.
+
+Avoid tests that depend on unstable rankings from arbitrary real-world documents.
+
+## 13. Release Package Verification
+
+Verify the implementation using the actual published release package running in Production.
+
+Confirm that:
+
+- The configured threshold is included in distributed configuration.
+- Existing user configuration overrides are preserved.
+- Missing new configuration properties receive the validated application default.
+- Existing indexes remain usable.
+- No index rebuild is required for query-time threshold changes.
+- Keyword Search remains functional.
+- Hybrid Search returns fewer unrelated results.
+- Relevant semantic matches remain discoverable.
+- Query-aware highlighting continues to work.
+
+Preserve the existing release smoke test workflow.
+
+Do not force Development mode.
+
+## 14. Documentation
+
+Update English and Japanese documentation and configuration examples.
+
+Explain:
+
+- The purpose of the Hybrid Search relevance threshold.
+- The accepted range of values.
+- The selected default value.
+- The distinction between semantic ratio and ranking score threshold.
+- How administrators can override the threshold.
+- How to enable ranking diagnostics.
+- How to evaluate the precision and recall trade-off.
+- Whether configuration changes require an application restart.
+
+Document that increasing the threshold may exclude useful semantic matches.
+
+Do not describe the ranking score as a probability of correctness.
+
+## 15. Non-Goals
+
+The following items are outside the scope of this task:
+
+- Embedding model replacement.
+- Mandatory reindexing.
+- Embedding regeneration.
+- Search ranking architecture redesign.
+- Query-dependent dynamic thresholds.
+- Cross-encoder reranking.
+- LLM-based result filtering.
+- New relevance controls in the normal search UI.
+- Document format exclusions.
+
+Do not blacklist filenames or file extensions to remove the reported unrelated documents.
+
+Correct the underlying relevance filtering behavior.
+
+## 16. Acceptance Criteria
+
+The implementation is complete when:
+
+1. Hybrid Search has a configurable minimum ranking score threshold.
+2. The default threshold is validated against representative technical queries.
+3. The threshold is passed to Meilisearch correctly.
+4. Low-relevance results are excluded.
+5. Relevant lexical and semantic matches remain discoverable.
+6. Keyword Search behavior remains unchanged.
+7. Deduplication, pagination, and highlighting remain functional.
+8. Ranking score diagnostics are available when enabled.
+9. Existing indexes do not require unnecessary rebuilding.
+10. Regression tests pass.
+11. The Production release package uses the intended default settings.
+12. English and Japanese documentation is updated.
+
+## 17. Implementation Report
 
 Provide a report containing:
 
-- Confirmed root cause.
-- Keyword and Hybrid Search request comparison.
-- Actual index settings before and after the fix.
-- Indexed field analysis.
-- Raw Meilisearch result counts.
-- Document-level result counts.
+- Previous effective relevance threshold.
+- Previous effective semantic ratio.
+- Selected default threshold.
+- Reasons for the selected value.
+- Actual Meilisearch request changes.
+- Before-and-after results for the `Light` query.
+- Ranking score measurements.
+- Precision and recall comparison.
+- Search latency comparison.
 - Modified files.
-- Index migration requirements.
-- Regression tests added.
-- Search performance impact.
+- Regression test results.
 - Production verification results.
 - Remaining limitations.
 
-Include a before-and-after comparison for the reported `Light` query.
-
-Clearly distinguish verified findings from hypotheses.
+Clearly distinguish measured results from assumptions.

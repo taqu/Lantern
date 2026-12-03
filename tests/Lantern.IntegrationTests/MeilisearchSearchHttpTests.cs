@@ -106,6 +106,42 @@ public sealed class MeilisearchSearchHttpTests
         Assert.False(thresholdPresent, "rankingScoreThreshold must not be sent for keyword search.");
     }
 
+    [Fact]
+    public async Task HybridRequest_LogRankingScoresEnabled_SendsShowRankingScore()
+    {
+        bool showRankingScorePresent = false;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            showRankingScorePresent = body.TryGetProperty("showRankingScore", out JsonElement v) && v.GetBoolean();
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        await CreateSearchService(http, logRankingScores: true).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        Assert.True(showRankingScorePresent, "showRankingScore must be sent when LogRankingScores is enabled.");
+    }
+
+    [Fact]
+    public async Task HybridRequest_LogRankingScoresDisabled_OmitsShowRankingScore()
+    {
+        bool showRankingScorePresent = false;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            showRankingScorePresent = body.TryGetProperty("showRankingScore", out _);
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        await CreateSearchService(http, logRankingScores: false).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        Assert.False(showRankingScorePresent, "showRankingScore must not be sent when LogRankingScores is disabled.");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, """{"message":"Invalid filter","code":"invalid_search_filter","type":"invalid_request","link":""}""")]
     [InlineData(HttpStatusCode.OK, """{"hits":null,"estimatedTotalHits":0}""")]
@@ -121,13 +157,15 @@ public sealed class MeilisearchSearchHttpTests
         await Assert.ThrowsAsync<SearchException>(() => CreateSearchService(http).SearchChunksPageAsync("report", 1, SearchMode.Hybrid));
     }
 
-    private static MeilisearchSearchService CreateSearchService(HttpClient http, double rankingScoreThreshold = 0.6) =>
+    private static MeilisearchSearchService CreateSearchService(
+        HttpClient http, double rankingScoreThreshold = 0.6, bool logRankingScores = false) =>
         new(new TestMeilisearchClientFactory(new MeilisearchClient(http, "test-search-key")), new MeilisearchOptions(),
             NullLogger<MeilisearchSearchService>.Instance,
             hybridOptions: new HybridSearchOptions
             {
                 Enabled = true, ChunkIndexName = "test-chunks", EmbedderName = "test-embedder",
-                SemanticRatio = 0.5, RankingScoreThreshold = rankingScoreThreshold
+                SemanticRatio = 0.5, RankingScoreThreshold = rankingScoreThreshold,
+                LogRankingScores = logRankingScores
             });
 
     private static HttpResponseMessage Json(HttpStatusCode status, string body) =>

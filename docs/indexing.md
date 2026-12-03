@@ -171,7 +171,9 @@ Embedding and hybrid search require two config sections:
     "Enabled": true,
     "EmbedderName": "lantern-granite",
     "ChunkIndexName": "lantern-chunks",
-    "SemanticRatio": 0.5
+    "SemanticRatio": 0.5,
+    "RankingScoreThreshold": 0.6,
+    "LogRankingScores": false
   }
 }
 ```
@@ -179,6 +181,89 @@ Embedding and hybrid search require two config sections:
 Both flags must be `true` for hybrid search to become available. `Embedding.Enabled = false`
 with `HybridSearch.Enabled = true` creates the chunk index and enables keyword search on
 chunks, but hybrid mode will be rejected by Meilisearch because no embedder is configured.
+
+#### Hybrid search relevance threshold
+
+`RankingScoreThreshold` (default `0.6`) sets the minimum Meilisearch ranking score for
+hybrid search results. Scores below this value are excluded before pagination.
+
+| Value | Effect |
+|---|---|
+| `0.0` | No threshold filtering — all results returned |
+| `0.6` | Default; excludes clearly unrelated documents |
+| `1.0` | Only perfect matches returned |
+
+The threshold is passed directly to Meilisearch as `rankingScoreThreshold`. It is applied
+to hybrid searches only; keyword searches are not affected.
+
+Increasing the threshold improves precision but may exclude useful semantic matches.
+Decreasing it allows more results through but may include unrelated documents.
+
+`SemanticRatio` (default `0.5`) controls the balance between full-text BM25 and semantic
+vector search. It is independent of `RankingScoreThreshold`.
+
+Configuration changes take effect on application restart without requiring index rebuilding.
+
+#### Embedder score distribution calibration
+
+Meilisearch supports a `distribution` calibration that rescales raw cosine similarity
+scores to improve separation between relevant and irrelevant results. This is useful
+when the embedding model's raw scores cluster together, making threshold filtering
+imprecise.
+
+Configure it under `HybridSearch:Distribution`:
+
+```json
+{
+  "HybridSearch": {
+    "Distribution": {
+      "Mean": 0.7,
+      "Sigma": 0.2
+    }
+  }
+}
+```
+
+| Field | Description |
+|---|---|
+| `Mean` | Expected mean cosine similarity between unrelated pairs (0.0–1.0) |
+| `Sigma` | Expected standard deviation of that distribution (0.0–1.0, exclusive of 0) |
+
+Derive these values from measured score distributions for the loaded model — do not use
+the example values without measurement. Changing distribution settings does **not**
+require re-embedding existing documents or rebuilding the index.
+
+Leave `Distribution` unconfigured (the default) if the raw scores already provide
+adequate separation between relevant and irrelevant results.
+
+For background, see: https://www.meilisearch.com/blog/fixing-hybrid-search
+
+#### Ranking score diagnostics
+
+Set `LogRankingScores: true` to log per-document ranking scores at `Debug` level.
+When enabled, Lantern requests `showRankingScore` from Meilisearch and writes one log
+line per result showing rank, document ID, and score. Disable in production to avoid
+verbose logs. Scores are not shown in the search results UI.
+
+#### Semantic ratio
+
+`SemanticRatio` (default `0.5`) controls the balance between keyword BM25 relevance
+and semantic vector relevance:
+
+| Value | Effect |
+|---|---|
+| `0.0` | Keyword-only — equivalent to BM25 search with no semantic component |
+| `0.3` | Keyword-oriented with mild semantic boost |
+| `0.5` | Balanced (default) |
+| `1.0` | Semantic-only — no keyword component |
+
+Lower values (e.g. `0.3`) give more weight to exact keyword matches, which can improve
+precision for short technical queries. Higher values improve recall for natural-language
+and cross-language queries but may surface unrelated results.
+
+The semantic ratio and ranking score threshold are independent. Adjust the threshold to
+exclude low-scoring results; adjust the semantic ratio to shift the balance between
+lexical and semantic retrieval.
 
 ### Crawl-to-index path
 
@@ -239,6 +324,66 @@ return a JSON object with an `"embedding"` array of 384 floats.
 | Model status = Failed | LlamaPure failed to load the `.gguf` model; check path and GPU/memory |
 | Embedding server unreachable | Embedding.Enabled = false or model still loading; check /health |
 
+### Troubleshooting irrelevant hybrid search results
+
+Hybrid search may return unrelated documents when the semantic component assigns high
+scores to low-information chunks (closing remarks, placeholders, boilerplate headings).
+
+**Step 1 — Enable ranking score diagnostics**
+
+Set `HybridSearch:LogRankingScores: true` and search with `Debug` logging enabled.
+This logs each result's document ID and ranking score. Identify where the score drops off.
+
+**Step 2 — Adjust the threshold**
+
+Raise `HybridSearch:RankingScoreThreshold` to exclude low-scoring results. Start with
+the default `0.6` and increase gradually. No index rebuild is required.
+
+A threshold that excludes useful multilingual semantic matches (e.g., Japanese passages
+returned for English queries) is too high. Prefer precision while preserving cross-language
+retrieval.
+
+**Step 3 — Use the evaluation scripts**
+
+The development evaluation scripts at `scripts/evaluation/` measure precision, recall,
+MRR, and nDCG against a labeled relevance dataset:
+
+```
+cd scripts/evaluation
+# Annotate live rankings for manual labeling
+python evaluate_search.py --meilisearch http://127.0.0.1:7700 --api-key <key> \
+    --dataset datasets/relevance-v1.json --mode hybrid --threshold 0.0 \
+    --annotate datasets/annotated.json
+
+# Evaluate a single configuration
+python evaluate_search.py --dataset datasets/relevance-v1.json \
+    --mode hybrid --semantic-ratio 0.5 --threshold 0.6 --report report.json
+
+# Compare all threshold candidates
+python compare_configurations.py --dataset datasets/relevance-v1.json \
+    --vary threshold --fixed-ratio 0.5 --report threshold-comparison.json
+```
+
+See `scripts/evaluation/README.md` for full instructions.
+
+**Step 4 — Validate embedding correctness**
+
+If adjusting the threshold does not resolve the problem, run the embedding validation
+utility to compare LlamaPure output against the official reference implementation:
+
+```
+python scripts/validate-embeddings.py --endpoint http://127.0.0.1:7701
+```
+
+If the reference model shows the same poor score separation, the limitation is in the
+model itself rather than the LlamaPure inference path.
+
+**Step 5 — Evaluate distribution calibration**
+
+If raw scores cluster tightly and threshold filtering is imprecise, consider
+`HybridSearch:Distribution` calibration. Measure score distributions first using the
+evaluation scripts before selecting calibration parameters.
+
 ### Keyword search on chunks
 
 `SearchChunksPageAsync(mode=Keyword)` targets the chunk index without an embedder call.
@@ -250,9 +395,29 @@ needs to operate without vectors, set `HybridSearch.Enabled = true` and
 
 `HybridSearchIntegrationTests` (requires `MEILI_MASTER_KEY`; optional `MEILI_EMBED_URL`):
 
-- Keyword mode returns populated hits from the chunk index.
-- File chunks map to `Path`, web chunks map to `Url`.
+- Chunk index identity — keyword search targets the chunk index, not the document index.
+- Keyword mode returns populated hits; file chunks map to `Path`, web chunks to `Url`.
 - Hybrid mode without a configured embedder throws `SearchException`.
 - Japanese query `パフォーマンス計測` returns expected results (requires live embedder).
-- Hybrid mode with a live embedder returns populated hits.
+- Hybrid mode with a live embedder returns populated hits and correct page navigation.
 - Empty results produce zero `TotalHits` with an empty `Items` list, not null.
+- Snippet highlighting — keyword matches produce highlighted `SnippetSegments`.
+- Title highlighting — title matches produce highlighted `TitleSegments`.
+- XSS safety — match markers in content are not interpreted as HTML.
+- Location labels — `Page N`, `Slide N`, `Lines M–N` populated from chunk metadata.
+- Multilingual keyword — mixed EN/JA documents containing "Light" are returned.
+- Document deduplication — multiple chunks from the same document produce one result.
+
+`MeilisearchSearchHttpTests` (component tests, no live Meilisearch required):
+
+- Hybrid request sends correct embedder, semantic ratio, and `rankingScoreThreshold`.
+- Explicit threshold override is applied to the request.
+- Threshold of 0.0 omits `rankingScoreThreshold` from the request.
+- Keyword search never sends `rankingScoreThreshold`.
+- `LogRankingScores: true` sends `showRankingScore` in the request.
+- Invalid Meilisearch responses surface as `SearchException`.
+
+`EmbedderConfigurationHttpTests` (component tests):
+
+- Distribution configuration is included in the embedder update request.
+- Omitting Distribution leaves the distribution field absent from the request.

@@ -30,8 +30,9 @@ public static class ServiceCollectionExtensions
             configuration.GetSection(MeilisearchOptions.SectionName));
         services.Configure<ChunkingOptions>(
             configuration.GetSection(ChunkingOptions.SectionName));
-        services.Configure<HybridSearchOptions>(
-            configuration.GetSection(HybridSearchOptions.SectionName));
+        services.AddOptions<HybridSearchOptions>()
+            .Bind(configuration.GetSection(HybridSearchOptions.SectionName))
+            .Validate(o => o.GetValidationError() == null, "Invalid HybridSearch configuration: RankingScoreThreshold must be between 0.0 and 1.0.");
         services.Configure<SecretStoreOptions>(
             configuration.GetSection(SecretStoreOptions.SectionName));
         services.Configure<DocumentAccessOptions>(
