@@ -20,5 +20,7 @@ public sealed record SearchPageItem(
     DateTimeOffset? ModifiedAt = null,
     DateTimeOffset? IndexedAt = null,
     string[]? CategoryIds = null,
+    IReadOnlyList<SnippetSegment>? TitleSegments = null,
     IReadOnlyList<SnippetSegment>? SnippetSegments = null,
+    string? LocationLabel = null,
     DocumentAccessInfo? DocumentAccess = null);

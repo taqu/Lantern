@@ -113,7 +113,7 @@ public sealed class MeilisearchSearchService : ISearchService
 
             List<SearchPageItem> items = results.Hits.Select(h =>
             {
-                var (snippet, segments) = BuildDocumentSnippetWithSegments(h);
+                var (snippet, segments, titleSegments) = BuildDocumentSnippetWithSegments(h);
                 SearchPageItem item = new SearchPageItem(
                     Id: h.Id,
                     Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
@@ -124,6 +124,7 @@ public sealed class MeilisearchSearchService : ISearchService
                     SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
                     MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
                     CategoryIds: h.CategoryIds,
+                    TitleSegments: titleSegments,
                     SnippetSegments: segments);
                 return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
             }).ToList();
@@ -211,6 +212,8 @@ public sealed class MeilisearchSearchService : ISearchService
                     Embedder = _hybridOptions.EmbedderName,
                     SemanticRatio = _hybridOptions.SemanticRatio
                 };
+                if (_hybridOptions.RankingScoreThreshold > 0.0)
+                    searchQuery.RankingScoreThreshold = (decimal)_hybridOptions.RankingScoreThreshold;
             }
 
             long started = Stopwatch.GetTimestamp();
@@ -234,7 +237,7 @@ public sealed class MeilisearchSearchService : ISearchService
 
             List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h =>
             {
-                var (snippet, segments) = BuildChunkSnippetWithSegments(h);
+                var (snippet, segments, titleSegments, locationLabel) = BuildChunkSnippetWithSegments(h);
                 SearchPageItem item = new SearchPageItem(
                     Id: h.DocumentId!,
                     Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
@@ -245,7 +248,9 @@ public sealed class MeilisearchSearchService : ISearchService
                     SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
                     MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
                     CategoryIds: h.CategoryIds,
-                    SnippetSegments: segments);
+                    TitleSegments: titleSegments,
+                    SnippetSegments: segments,
+                    LocationLabel: locationLabel);
                 return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
             }).ToList();
 
@@ -427,7 +432,7 @@ public sealed class MeilisearchSearchService : ISearchService
         return content.Length <= 200 ? content : content[..200];
     }
 
-    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments) BuildDocumentSnippetWithSegments(MeiliDocument hit)
+    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments, IReadOnlyList<SnippetSegment>? titleSegments) BuildDocumentSnippetWithSegments(MeiliDocument hit)
     {
         JsonElement formatted = hit.Formatted?.Content ?? default;
         string? markedText = null;
@@ -452,26 +457,42 @@ public sealed class MeilisearchSearchService : ISearchService
             markedText ??= firstPart;
         }
 
+        var titleSegments = ParseSnippetSegments(hit.Formatted?.Title);
+
         if (!string.IsNullOrEmpty(markedText))
         {
             var segments = ParseSnippetSegments(markedText);
             string plain = RemoveMatchMarkers(markedText);
-            return (plain, segments?.Count > 0 ? segments : null);
+            return (plain, segments?.Count > 0 ? segments : null, titleSegments?.Count > 0 ? titleSegments : null);
         }
 
-        return (BuildSnippet(hit.Content), null);
+        return (BuildSnippet(hit.Content), null, titleSegments?.Count > 0 ? titleSegments : null);
     }
 
-    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments) BuildChunkSnippetWithSegments(MeiliChunkDocument hit)
+    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments, IReadOnlyList<SnippetSegment>? titleSegments, string? locationLabel) BuildChunkSnippetWithSegments(MeiliChunkDocument hit)
     {
         string? markedText = hit.Formatted?.Content;
+        string? markedTitle = hit.Formatted?.Title;
+        var titleSegments = ParseSnippetSegments(markedTitle);
+        string? locationLabel = BuildLocationLabel(hit);
         if (!string.IsNullOrEmpty(markedText))
         {
             var segments = ParseSnippetSegments(markedText);
             string plain = RemoveMatchMarkers(markedText);
-            return (plain, segments?.Count > 0 ? segments : null);
+            return (plain, segments?.Count > 0 ? segments : null,
+                titleSegments?.Count > 0 ? titleSegments : null, locationLabel);
         }
-        return (BuildSnippet(hit.Content), null);
+        return (BuildSnippet(hit.Content), null, titleSegments?.Count > 0 ? titleSegments : null, locationLabel);
+    }
+
+    private static string? BuildLocationLabel(MeiliChunkDocument hit)
+    {
+        if (hit.PageNumber is int page) return $"Page {page}";
+        if (hit.SlideNumber is int slide) return $"Slide {slide}";
+        if (!string.IsNullOrWhiteSpace(hit.SheetName)) return $"Sheet: {hit.SheetName}";
+        if (hit.StartLine is int start && hit.EndLine is int end && start > 0)
+            return start == end ? $"Line {start}" : $"Lines {start}–{end}";
+        return null;
     }
 
     private static IReadOnlyList<SnippetSegment>? ParseSnippetSegments(string? text) =>
@@ -508,6 +529,7 @@ internal sealed class MeiliDocument
 internal sealed class FormattedDocument
 {
     public JsonElement Content { get; set; }
+    public string? Title { get; set; }
 }
 
 /// <summary>
@@ -523,6 +545,11 @@ internal sealed class MeiliChunkDocument
     public string Content { get; set; } = "";
     public int ChunkIndex { get; set; }
     public string? SectionTitle { get; set; }
+    public int? PageNumber { get; set; }
+    public int? SlideNumber { get; set; }
+    public string? SheetName { get; set; }
+    public int? StartLine { get; set; }
+    public int? EndLine { get; set; }
     public string? Uri { get; set; }
     public string? Extension { get; set; }
     public string? MimeType { get; set; }

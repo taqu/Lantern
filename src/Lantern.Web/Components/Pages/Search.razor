@@ -117,11 +117,11 @@
                                 }
                                 @if (titleHref != null)
                                 {
-                                    <a href="@titleHref" target="_blank" rel="noopener noreferrer">@(item.Title.Length > 0 ? item.Title : "(Untitled)")</a>
+                                    <a href="@titleHref" target="_blank" rel="noopener noreferrer">@if (item.TitleSegments is { Count: > 0 }) { foreach (var seg in item.TitleSegments) { if (seg.IsHighlighted) { <strong class="search-highlight">@seg.Text</strong> } else { @seg.Text } } } else { @(item.Title.Length > 0 ? item.Title : "(Untitled)") }</a>
                                 }
                                 else
                                 {
-                                    <span>@(item.Title.Length > 0 ? item.Title : "(Untitled)")</span>
+                                    <span>@if (item.TitleSegments is { Count: > 0 }) { foreach (var seg in item.TitleSegments) { if (seg.IsHighlighted) { <strong class="search-highlight">@seg.Text</strong> } else { @seg.Text } } } else { @(item.Title.Length > 0 ? item.Title : "(Untitled)") }</span>
                                 }
                             </div>
                             @if (UrlValidator.IsSafeDisplayUrl(item.Url))
@@ -149,6 +149,10 @@
                             else if (!string.IsNullOrEmpty(item.Snippet))
                             {
                                 <div class="result-snippet">@item.Snippet</div>
+                            }
+                            @if (!string.IsNullOrEmpty(item.LocationLabel))
+                            {
+                                <div class="result-location">@item.LocationLabel</div>
                             }
                             <div class="result-footer">
                                 @if (!string.IsNullOrEmpty(item.DocumentType))

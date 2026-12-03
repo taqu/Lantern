@@ -60,4 +60,37 @@ public sealed class SearchPageItemTests
     [InlineData("HTTP://INTRANET.LOCAL/DOC", true)]
     public void IsSafeDisplayUrl_SafeUrls_ReturnTrue(string url, bool expected)
         => Assert.Equal(expected, UrlValidator.IsSafeDisplayUrl(url));
+
+    [Fact]
+    public void SearchPageItem_TitleSegments_AreSetAndRetrievable()
+    {
+        IReadOnlyList<SnippetSegment> segs = [new SnippetSegment("Light", true), new SnippetSegment(" Probe", false)];
+        SearchPageItem item = new SearchPageItem(
+            Id: "doc-003", Title: "Light Probe", Url: null, Path: null, Snippet: null, DocumentType: null,
+            TitleSegments: segs);
+
+        Assert.NotNull(item.TitleSegments);
+        Assert.Equal(2, item.TitleSegments!.Count);
+        Assert.True(item.TitleSegments[0].IsHighlighted);
+        Assert.Equal("Light", item.TitleSegments[0].Text);
+        Assert.False(item.TitleSegments[1].IsHighlighted);
+    }
+
+    [Fact]
+    public void SearchPageItem_LocationLabel_IsSetAndRetrievable()
+    {
+        SearchPageItem item = new SearchPageItem(
+            Id: "doc-004", Title: "Title", Url: null, Path: null, Snippet: null, DocumentType: null,
+            LocationLabel: "Page 7");
+
+        Assert.Equal("Page 7", item.LocationLabel);
+    }
+
+    [Fact]
+    public void SearchPageItem_NewFields_DefaultToNull()
+    {
+        SearchPageItem item = new SearchPageItem("id", "Title", null, null, null, null);
+        Assert.Null(item.TitleSegments);
+        Assert.Null(item.LocationLabel);
+    }
 }

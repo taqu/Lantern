@@ -212,6 +212,12 @@
     font-style: normal;
 }
 
+.result-location {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-bottom: 0.2rem;
+}
+
 /* ── Result footer (type badge + action buttons) ──────────────── */
 .result-footer {
     display: flex;

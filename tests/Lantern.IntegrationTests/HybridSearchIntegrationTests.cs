@@ -368,4 +368,121 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.Empty(unreachable.Items);
         Assert.False(unreachable.HasNextPage);
     }
+
+    // ── Snippet highlighting ─────────────────────────────────────────────────
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_KeywordMatch_ReturnsSnippetSegmentsWithHighlight()
+    {
+        string docId = "id-snippet-highlight";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Lighting Guide",
+                "背景以外のオブジェクトには Light Probe を用いる")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.NotNull(item.SnippetSegments);
+        Assert.Contains(item.SnippetSegments!, seg => seg.IsHighlighted && seg.Text.Contains("Light"));
+        Assert.DoesNotContain(item.SnippetSegments!, seg => seg.IsHighlighted && seg.Text.Contains("<"));
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_TitleMatch_ReturnsTitleSegmentsWithHighlight()
+    {
+        string docId = "id-title-highlight";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Light Probe Configuration", "Unrelated body text without the query term.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.NotNull(item.TitleSegments);
+        Assert.Contains(item.TitleSegments!, seg => seg.IsHighlighted && seg.Text.Contains("Light"));
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_XssInContent_IsReturnedAsLiteralText()
+    {
+        string docId = "id-xss-snippet";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "<script>alert(1)</script>",
+                "content with <img src=x onerror=alert(1)> and Light token xsstest")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        // All segment text must be plain strings, not executed markup.
+        if (item.TitleSegments != null)
+            Assert.All(item.TitleSegments, seg => Assert.False(seg.IsHighlighted && seg.Text.StartsWith("<")));
+        if (item.SnippetSegments != null)
+            Assert.Contains(item.SnippetSegments, seg => seg.IsHighlighted && seg.Text == "Light");
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForPageNumber()
+    {
+        string docId = "id-location-page";
+        var chunk = MakeChunk(docId, 0, "PDF Guide", "content with pagetoken") with { PageNumber = 7 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("pagetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Page 7", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForSlideNumber()
+    {
+        string docId = "id-location-slide";
+        var chunk = MakeChunk(docId, 0, "Presentation", "content with slidetoken") with { SlideNumber = 24 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("slidetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Slide 24", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForLineRange()
+    {
+        string docId = "id-location-lines";
+        var chunk = MakeChunk(docId, 0, "Source File", "content with linetoken") with { StartLine = 128, EndLine = 146 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("linetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Lines 128\u2013146", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_NoLocationMetadata_LocationLabelIsNull()
+    {
+        string docId = "id-no-location";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Plain Text", "content with nolocation token")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("nolocation", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Null(item.LocationLabel);
+    }
 }
