@@ -83,6 +83,7 @@ public sealed class CrawlerManagementService(
             existing.ExcludedDirectories = profile.ExcludedDirectories.Count > 0 ? string.Join(",", profile.ExcludedDirectories) : null;
             existing.MaxFileSizeMB = profile.MaxFileSizeMB;
             existing.MaxConcurrentFiles = profile.MaxConcurrentFiles;
+            existing.AllowDocumentAccess = profile.AllowDocumentAccess;
         }
         else
         {

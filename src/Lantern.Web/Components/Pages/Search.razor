@@ -1,6 +1,7 @@
 @page "/search"
 @rendermode InteractiveServer
 @implements IAsyncDisposable
+@using Lantern.Core.DocumentAccess
 @using Lantern.Core.Search
 @using Lantern.Core.Administration
 @using Lantern.Infrastructure.Search
@@ -109,9 +110,14 @@
                     {
                         <li class="result-item">
                             <div class="result-title">
-                                @if (UrlValidator.IsSafeDisplayUrl(item.Url))
+                                @{
+                                    string? titleHref = item.DocumentAccess?.CanOpen == true
+                                        ? item.DocumentAccess.OpenUrl
+                                        : (UrlValidator.IsSafeDisplayUrl(item.Url) ? item.Url : null);
+                                }
+                                @if (titleHref != null)
                                 {
-                                    <a href="@item.Url" target="_blank" rel="noopener noreferrer">@(item.Title.Length > 0 ? item.Title : "(Untitled)")</a>
+                                    <a href="@titleHref" target="_blank" rel="noopener noreferrer">@(item.Title.Length > 0 ? item.Title : "(Untitled)")</a>
                                 }
                                 else
                                 {
@@ -166,6 +172,10 @@
                                     <button class="copy-btn" type="button" aria-label="Copy URL"
                                             @onclick="@(() => CopyToClipboard(webUrl, "URL copied."))"
                                             @onclick:stopPropagation="true">Copy URL</button>
+                                }
+                                @if (item.DocumentAccess?.CanDownload == true && item.DocumentAccess.DownloadUrl != null)
+                                {
+                                    <a class="copy-btn" href="@item.DocumentAccess.DownloadUrl" target="_blank" rel="noopener noreferrer" download aria-label="Download file">Download</a>
                                 }
                             </div>
                         </li>
@@ -321,7 +331,7 @@
             }
 
             var filters = string.IsNullOrEmpty(category) ? null : new SearchFilters(CategoryKey: category);
-            var response = mode == SearchMode.Hybrid
+            var response = HybridEnabled
                 ? await SearchService.SearchChunksPageAsync(query, page, mode, filters, ct)
                 : await SearchService.SearchPageAsync(query, page, filters, ct);
             if (!ct.IsCancellationRequested)

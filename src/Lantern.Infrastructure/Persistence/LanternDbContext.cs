@@ -59,6 +59,7 @@ public sealed class LanternDbContext(DbContextOptions<LanternDbContext> options)
         fileState.HasIndex(x => new { x.CrawlerId, x.CanonicalPath }).IsUnique();
         fileState.HasIndex(x => new { x.CrawlerId, x.LastSeenScanId });
         fileState.HasIndex(x => x.SyncStatus);
+        fileState.HasIndex(x => x.DocumentId);
 
         Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<FileCrawlerProfileRecord> profile = modelBuilder.Entity<FileCrawlerProfileRecord>();
         profile.ToTable("FileCrawlerProfiles", t =>

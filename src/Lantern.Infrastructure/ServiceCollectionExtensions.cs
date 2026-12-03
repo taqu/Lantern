@@ -1,8 +1,10 @@
 using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
+using Lantern.Core.DocumentAccess;
 using Lantern.Core.Extraction;
 using Lantern.Core.Jobs;
 using Lantern.Core.Search;
+using Lantern.Infrastructure.DocumentAccess;
 using Lantern.Infrastructure.Extraction;
 using Lantern.Infrastructure.Persistence;
 using Lantern.Infrastructure.Search;
@@ -32,6 +34,8 @@ public static class ServiceCollectionExtensions
             configuration.GetSection(HybridSearchOptions.SectionName));
         services.Configure<SecretStoreOptions>(
             configuration.GetSection(SecretStoreOptions.SectionName));
+        services.Configure<DocumentAccessOptions>(
+            configuration.GetSection(DocumentAccessOptions.SectionName));
 
         services.AddSingleton<ISecretStore, FileSecretStore>();
         services.AddSingleton<IMeilisearchCredentialManager>(sp => new MeilisearchCredentialManager(
@@ -55,12 +59,19 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IMeilisearchClientFactory>(),
             sp.GetRequiredService<IOptions<MeilisearchOptions>>().Value));
 
+        services.AddSingleton<IDocumentAccessService, DocumentAccessService>();
+
         services.AddSingleton<ISearchService>(sp =>
         {
             MeilisearchOptions options = sp.GetRequiredService<IOptions<MeilisearchOptions>>().Value;
             ILogger<MeilisearchSearchService> logger = sp.GetRequiredService<ILogger<MeilisearchSearchService>>();
             HybridSearchOptions hybridOptions = sp.GetRequiredService<IOptions<HybridSearchOptions>>().Value;
-            return new MeilisearchSearchService(sp.GetRequiredService<IMeilisearchClientFactory>(), options, logger, sp.GetRequiredService<IDocumentIndexingService>(), hybridOptions);
+            DocumentAccessOptions docAccessOptions = sp.GetRequiredService<IOptions<DocumentAccessOptions>>().Value;
+            IDocumentAccessService docAccess = sp.GetRequiredService<IDocumentAccessService>();
+            return new MeilisearchSearchService(
+                sp.GetRequiredService<IMeilisearchClientFactory>(), options, logger,
+                sp.GetRequiredService<IDocumentIndexingService>(), hybridOptions,
+                docAccessOptions, docAccess);
         });
 
         services.AddSingleton<ITextChunkingService, TextChunkingService>();

@@ -5,6 +5,7 @@ using Lantern.Infrastructure;
 using Lantern.Web;
 using Lantern.Web.Administration;
 using Lantern.Web.Components;
+using Lantern.Web.DocumentAccess;
 using Lantern.Web.Setup;
 
 // ── Subcommand detection ──────────────────────────────────────────────────────
@@ -151,22 +152,6 @@ if (!isCommandMode)
     // Must be registered AFTER the process manager so the managed server is
     // live before EnsureCredentialsAsync is called.
     builder.Services.AddHostedService<Lantern.Infrastructure.Search.MeilisearchCredentialBootstrapper>();
-
-    string? hybridError;
-    try
-    {
-        var hybridOpts = builder.Configuration.GetSection(HybridSearchOptions.SectionName).Get<HybridSearchOptions>()!;
-        hybridError = hybridOpts.GetValidationError();
-    }
-    catch (InvalidOperationException ex)
-    {
-        hybridError = ex.Message;
-    }
-    if (hybridError != null)
-    {
-        Console.Error.WriteLine($"Invalid HybridSearch configuration: {hybridError}");
-        return 1;
-    }
 
     if (builder.Configuration.GetValue<bool>("Embedding:Enabled"))
     {
@@ -334,6 +319,7 @@ app.UseRateLimiter();
 app.UseAntiforgery();
 app.MapHealthEndpoints();
 app.MapAdministrationEndpoints();
+app.MapDocumentAccessEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 

@@ -1,437 +1,843 @@
-# Improve Hybrid Search Precision and Default Relevance Threshold
+# Lantern UX-4 — Direct Document Access from Search Results
 
 ## 1. Objective
 
-Improve the default relevance quality of Lantern Hybrid Search by excluding low-relevance search results.
+Enhance Lantern by allowing users to open or download source documents directly from search results.
 
-The current Hybrid Search returns unrelated documents even for straightforward technical search queries.
+Currently, filesystem search results only provide clipboard operations for copying file paths and directory paths. Users must manually paste these paths into their operating system to access the original documents.
 
-Introduce or refine a configurable minimum ranking score threshold in `appsettings.json`.
+Introduce a secure Document Access API and integrate it into the existing search result interface.
 
-Prioritize search precision while preserving useful semantic retrieval.
+The intended user experience is similar to conventional web search engines: clicking a search result title should provide direct access to the corresponding document.
 
-Keep the implementation focused on relevance threshold configuration and diagnostics.
+## 2. Functional Requirements
 
-## 2. Reported Problem
+Implement the following functionality:
 
-The query `Light` returns several low-relevance documents near the bottom of the Hybrid Search results.
+- Clickable document titles for accessible filesystem documents.
+- Direct links to original URLs for web documents.
+- Browser-based viewing of supported document formats.
+- Downloading of unsupported inline-viewing formats.
+- Configurable document access restrictions.
+- Preservation of existing Copy Path, Copy Dir, and Copy URL operations.
+- Consistent integration with the existing Lantern visual identity.
 
-Examples include:
+Do not require additional client-side software.
 
-| Document | Displayed Content |
-|---|---|
-| 無題１.doc | Libre Writer |
-| 無題１.odt | Libre Writer。れぶれらいたー |
-| テスト.xls | test 無題１ |
-| テスト.ods | [Sheet1] R1: test 無題１ |
-| ShaderManagementPostmortem.ppt | Header(４６bit) Shader(15bit～) Shader… |
-| CEDEC2009_Anti-DownsizedBufferArtifacts.ppt | Imagire Day 2009 |
+## 3. Inspect the Existing Implementation
 
-The first four documents appear unrelated to the search query.
+Before implementing the feature, inspect:
 
-Investigate the remaining technical documents using their actual indexed content, representative chunks, and ranking scores before determining whether they should be excluded.
-
-The objective is not to maximize the number of returned documents.
-
-Hybrid Search should return documents that are either lexically relevant or meaningfully related to the query.
-
-## 3. Investigate Existing Configuration
-
-Inspect:
-
-- `appsettings.json`
-- Environment-specific configuration files.
-- Distributed release configuration.
-- Existing search configuration classes.
+- Document database and entity models.
+- Canonical document identifiers.
+- Document and chunk relationships.
+- Filesystem and web crawler implementations.
+- Crawler configuration models.
 - SearchService.
-- Meilisearch request construction.
-- Hybrid Search execution.
-- Existing relevance thresholds.
-- Search diagnostics.
-- Document-level result aggregation.
+- SearchPageItem and related result models.
+- Search result Razor components.
+- Existing clipboard functionality.
+- Authentication and authorization.
+- Application configuration.
+- Existing theme and icon components.
+- Release packaging and smoke tests.
 
-Determine:
+Reuse existing models, services, and infrastructure wherever possible.
 
-- Current effective semantic ratio.
-- Current effective ranking score threshold.
-- Whether Meilisearch receives the threshold.
-- Whether application-side filtering is already implemented.
-- Whether ranking scores are preserved in search responses.
-- Whether configuration overrides affect Production behavior.
+Do not introduce a second document identity system.
 
-Reuse existing configuration properties where available.
+## 4. Document Access Configuration
 
-Do not introduce duplicate settings for the same behavior.
-
-## 4. Configure a Minimum Ranking Score
-
-Use Meilisearch native `rankingScoreThreshold` functionality.
-
-The proposed configuration structure is:
+Introduce the following configuration structure, unless equivalent configuration already exists:
 
 ```json
 {
-  "Search": {
-    "Hybrid": {
-      "SemanticRatio": 0.5,
-      "RankingScoreThreshold": 0.6
-    }
+  "DocumentAccess": {
+    "Enabled": false,
+    "AllowInlinePreview": true,
+    "AllowDownload": true
   }
 }
 ```
 
-Adapt this structure to the existing configuration architecture.
+Configuration semantics:
+
+| Property | Default | Description |
+|---|---|---|
+| Enabled | false | Enables HTTP-based document access |
+| AllowInlinePreview | true | Allows supported documents to be viewed inline |
+| AllowDownload | true | Allows documents to be delivered as attachments |
 
 Requirements:
 
-- Use 0.6 as the initial candidate for the default threshold.
-- Preserve the existing semantic ratio.
-- Allow administrators to override the threshold through supported application configuration mechanisms.
-- Use the same default in Development and Production.
-- Apply the threshold specifically to Hybrid Search.
-- Do not change Keyword Search behavior.
+- Document access must be disabled by default.
+- Existing installations must remain functional without configuration changes.
+- Development and Production must use consistent defaults.
+- Configuration must be included in distributed release packages.
+- Configuration changes must follow the existing options architecture.
+- Document access must not depend on ASPNETCORE_ENVIRONMENT.
 
-The final default must be validated against representative search queries before release.
+When document access is disabled, existing clipboard functionality must remain available.
 
-If the existing threshold is already higher than the proposed value, investigate the actual score distribution and request serialization instead of lowering it.
+## 5. Crawler-Level Access Policy
 
-## 5. Configuration Validation
+Introduce a crawler-level document delivery permission if an equivalent mechanism does not already exist.
 
-Validate that the ranking score threshold is:
-
-- A finite numeric value.
-- Greater than or equal to 0.0.
-- Less than or equal to 1.0.
-
-Use the existing options validation architecture.
-
-Invalid configuration must produce an actionable diagnostic.
-
-A threshold of 0.0 must allow relevance-threshold filtering to be disabled for troubleshooting.
-
-Do not silently replace invalid configuration values with unrelated defaults.
-
-## 6. Apply the Threshold at the Search Engine Level
-
-Pass the configured threshold directly to Meilisearch.
-
-The following request illustrates the intended behavior:
+For example:
 
 ```json
 {
-  "q": "Light",
-  "hybrid": {
-    "embedder": "<configured-embedder>",
-    "semanticRatio": 0.5
-  },
-  "rankingScoreThreshold": 0.6
+  "AllowDocumentAccess": false
 }
 ```
 
-Preserve the existing embedder name, semantic ratio, query vector handling, filters, pagination, distinct settings, highlighting, and cropping parameters.
+Add the corresponding setting to the existing crawler administration interface.
 
-Verify the actual serialized HTTP request.
+Requirements:
 
-Do not assume that setting a property in the application configuration automatically applies it to Meilisearch.
+- Existing crawlers must default to document access disabled.
+- Administrators must explicitly approve sources for document delivery.
+- Global document access configuration must take precedence.
+- Source-level permissions must be enforced by the backend.
+- Changing a crawler's access policy must not require regenerating embeddings.
+- Changing a crawler's access policy should not require rebuilding the search index.
 
-Prefer native search-engine filtering over application-side filtering.
+Do not assume that permission to search a document automatically grants permission to retrieve its original file.
 
-Do not retrieve a page of results and remove low-scoring hits afterward as the primary implementation.
+If Lantern does not currently implement per-user document authorization, explicitly document that approved crawler roots are shared according to the configured application access policy.
 
-Filtering must remain compatible with document-level deduplication and pagination.
+Do not silently expose documents using the broader filesystem permissions of the Lantern service account.
 
-## 7. Preserve Existing Search Behavior
+## 6. Document Access API
 
-The change must not regress:
+Implement the following conceptual endpoints:
+
+```http
+GET /documents/{documentId}/open
+
+GET /documents/{documentId}/download
+```
+
+Use existing routing conventions where appropriate.
+
+### 6.1 Open Endpoint
+
+The endpoint must:
+
+1. Resolve the canonical document identifier.
+2. Check global document access configuration.
+3. Check applicable source and user permissions.
+4. Resolve the registered source file.
+5. Validate its filesystem location.
+6. Determine the appropriate response type.
+7. Stream the file to the browser.
+
+Return an inline response for supported formats.
+
+For unsupported inline formats, return an attachment only when downloading is permitted.
+
+### 6.2 Download Endpoint
+
+The endpoint must:
+
+- Perform the same authorization and filesystem validation.
+- Return the file as an attachment.
+- Preserve the original filename.
+- Support Unicode filenames.
+- Stream the original file without unnecessary conversion.
+
+Both endpoints must be read-only.
+
+## 7. Document Access Service
+
+Introduce a dedicated service responsible for document retrieval.
+
+A suggested name is:
+
+```csharp
+DocumentAccessService
+```
+
+The service should be responsible for:
+
+- Canonical document lookup.
+- Source resolution.
+- Access policy evaluation.
+- Filesystem validation.
+- Content type determination.
+- File stream creation.
+- Error classification.
+
+Keep document access logic separate from Razor components.
+
+Conceptual architecture:
+
+```text
+Search Result
+    |
+    v
+Document Access Endpoint
+    |
+    v
+Document Access Service
+    |
+    +-- Document Repository
+    +-- Authorization Policy
+    +-- Crawler Access Policy
+    +-- Filesystem Validation
+    |
+    v
+Read-Only File Stream
+```
+
+Adapt the implementation to the existing dependency injection and application service architecture.
+
+## 8. Canonical Document Identity
+
+Use the canonical source document identifier in all document access URLs.
+
+Do not use individual chunk identifiers as source document identifiers.
+
+Multiple matching chunks belonging to the same document must resolve to the same document access URL.
+
+Never accept arbitrary filesystem paths from HTTP clients.
+
+The following endpoint design is prohibited:
+
+```http
+GET /documents/open?path=D:\Documents\example.pdf
+```
+
+Document identifiers must not be treated as authorization tokens.
+
+The backend must independently validate access on every request.
+
+## 9. Filesystem Security
+
+Implement strict filesystem containment validation.
+
+Ensure that resolved files belong to explicitly authorized crawler roots.
+
+Handle:
+
+- Windows absolute paths.
+- Linux absolute paths.
+- UNC network paths.
+- Relative paths.
+- Parent directory traversal.
+- Mixed path separators.
+- Platform-specific case sensitivity.
+- Symbolic links.
+- Windows junctions.
+- Reparse points.
+- Windows device paths.
+- Alternate data streams.
+- Invalid filesystem objects.
+
+Do not use a naive string-prefix comparison to validate directory containment.
+
+For example, authorization for:
+
+```text
+D:\Documents
+```
+
+must not implicitly authorize:
+
+```text
+D:\DocumentsBackup
+```
+
+Validate the effective filesystem target, including relevant symbolic links and junctions.
+
+Minimize time-of-check/time-of-use risks between validation and opening the file.
+
+Reject ambiguous filesystem targets when safe validation cannot be guaranteed.
+
+Never expose Lantern configuration files, secret storage, administrator credentials, application databases, private keys, or operating system resources.
+
+Do not expose crawler directories through unrestricted static file middleware.
+
+## 10. Authentication and Authorization
+
+Apply document access authorization independently of search result visibility.
+
+The implementation must distinguish between:
+
+- Search permission.
+- Metadata visibility.
+- Original document retrieval permission.
+
+Preserve existing application authentication and authorization behavior.
+
+For network-share documents, do not assume that the Lantern service account represents the browser user's filesystem identity.
+
+If per-user ACL enforcement is unavailable, restrict delivery to explicitly approved shared sources and clearly document this limitation.
+
+Authorization must be enforced for:
+
+- Open requests.
+- Download requests.
+- HTTP range requests.
+- Conditional requests.
+
+Do not rely on hiding UI links as a security mechanism.
+
+Use fail-closed behavior whenever authorization cannot be established.
+
+## 11. Supported File Formats
+
+Use a conservative allowlist for inline viewing.
+
+### 11.1 Inline Viewing
+
+Support the following formats where safe:
+
+| Extension | Content Type |
+|---|---|
+| .pdf | application/pdf |
+| .png | image/png |
+| .jpg, .jpeg | image/jpeg |
+| .gif | image/gif |
+| .webp | image/webp |
+| .txt | text/plain |
+| .md | text/plain |
+| .c, .cpp, .h, .hpp | text/plain |
+| .cs | text/plain |
+| .hlsl, .glsl | text/plain |
+| .py | text/plain |
+| .rs | text/plain |
+| .go | text/plain |
+| .java | text/plain |
+| .js, .ts | text/plain |
+
+Only display text-based formats inline when their encoding and response handling are safe.
+
+Do not render source code or Markdown as executable HTML.
+
+### 11.2 Attachment Delivery
+
+Deliver the following formats as attachments when downloading is permitted:
+
+- DOC and DOCX.
+- XLS and XLSX.
+- PPT and PPTX.
+- ODT, ODS, and ODP.
+- ZIP and other archives.
+- HTML.
+- SVG.
+- Unsupported document formats.
+
+Unknown or potentially active formats must use a conservative response content type.
+
+Do not add server-side Office document conversion.
+
+### 11.3 Active Content Protection
+
+Prevent untrusted documents from executing active content within the Lantern application origin.
+
+In particular:
+
+- Do not serve arbitrary HTML as inline HTML.
+- Do not serve untrusted SVG as inline SVG.
+- Do not execute JavaScript documents.
+- Do not rely solely on filename extensions to establish safe content.
+
+Evaluate whether inline PDF delivery is appropriate for the deployment security model. Use attachment delivery or an isolated serving origin when safe inline handling cannot be established.
+
+## 12. HTTP Response Handling
+
+Use ASP.NET Core's existing file response infrastructure.
+
+Support appropriate response headers:
+
+```http
+Content-Type
+Content-Disposition
+Content-Length
+X-Content-Type-Options: nosniff
+Cache-Control
+```
+
+Use framework-provided Content-Disposition construction to prevent filename-based header injection.
+
+Requirements:
+
+- Preserve Japanese and other Unicode filenames.
+- Do not expose absolute server paths in HTTP headers.
+- Avoid public caching of internal documents.
+- Apply authorization before processing conditional requests.
+- Do not permit shared caches to retain protected documents by default.
+
+If downloading is disabled, the open endpoint must not silently return an attachment.
+
+Document that users may still save content already delivered through inline viewing.
+
+## 13. Streaming and Range Requests
+
+Stream files directly from their registered source locations.
+
+Do not load complete documents into memory.
+
+Support HTTP range requests where appropriate, particularly for PDF documents.
+
+Use framework-provided range handling rather than implementing a custom range parser.
+
+Ensure:
+
+- Efficient handling of large files.
+- Correct partial responses.
+- Correct handling of invalid ranges.
+- Cancellation when clients disconnect.
+- Proper stream disposal.
+- Bounded memory usage.
+- Correct concurrent access behavior.
+
+Do not create temporary copies of files unless strictly necessary.
+
+## 14. Search Result Model
+
+Extend the existing search result model with document access information.
+
+The following model is illustrative:
+
+```csharp
+public sealed record DocumentAccessInfo(
+    bool CanOpen,
+    bool CanDownload,
+    string? OpenUrl,
+    string? DownloadUrl
+);
+```
+
+Preserve all existing search result properties.
+
+Generate application-relative URLs using the existing routing infrastructure.
+
+Support reverse proxies and configured application path bases.
+
+Do not hardcode localhost, development ports, or server hostnames.
+
+Avoid additional filesystem checks or database queries for every displayed search result.
+
+UI capability flags are presentation hints only and must not replace endpoint authorization.
+
+## 15. Search Result UI
+
+Integrate document access into the existing Lantern search result component.
+
+### 15.1 Document Titles
+
+When document access is available, render the document title as a hyperlink.
+
+Clicking the title should:
+
+- Open supported documents in a new browser tab.
+- Download attachment-only documents when permitted.
+- Preserve the current search results page.
+
+When document access is disabled or unauthorized, display the title as ordinary text.
+
+Do not display intentionally broken links.
+
+### 15.2 Source Paths
+
+Continue displaying the original source path below the title.
+
+For example:
+
+```text
+D:\Documents\Rendering\LightProbe.pdf
+```
+
+Do not replace the visible source path with an internal API URL.
+
+Long paths must wrap or truncate gracefully without breaking the page layout.
+
+### 15.3 Document Actions
+
+Use compact actions consistent with the existing Lantern design system.
+
+Available actions may include:
+
+- Download.
+- Copy Path.
+- Copy Dir.
+
+Avoid a redundant Open File action when the title already provides the same operation.
+
+Avoid a redundant Download action when clicking an attachment-only document title already initiates the same download, unless there is a clear usability benefit.
+
+### 15.4 Icons
+
+Reuse the existing Lantern icon system.
+
+Use appropriate icons to distinguish:
+
+- Inline document viewing.
+- File download.
+- External web links.
+- Clipboard operations.
+
+Provide accessible labels and tooltips for icon-only actions.
+
+### 15.5 Themes
+
+Preserve the existing Lantern themes:
+
+- Light.
+- Dark.
+- System.
+
+Use existing CSS design tokens.
+
+Do not reintroduce default Blazor branding.
+
+## 16. Web Search Results
+
+For web documents, use the original source URL as the result title hyperlink.
+
+Requirements:
+
+- Preserve Copy URL.
+- Support HTTP and HTTPS URLs.
+- Reject unsafe URL schemes.
+- Use appropriate isolation attributes when opening new tabs.
+- Preserve the original destination URL.
+
+Do not proxy arbitrary external URLs through Lantern.
+
+Do not introduce a generic server-side URL-fetching endpoint.
+
+## 17. Preserve Clipboard Functionality
+
+Preserve all existing clipboard operations.
+
+Copy Path must return the original filesystem path:
+
+```text
+D:\Documents\Rendering\LightProbe.pdf
+```
+
+It must not return:
+
+```text
+/documents/123/open
+```
+
+Copy Dir must return the original parent directory.
+
+Copy URL must return the original web document URL.
+
+Preserve existing clipboard success and failure feedback.
+
+Clipboard functionality must remain available when HTTP document access is disabled.
+
+## 18. Browser Restrictions
+
+Do not use file:// URLs as the primary document access mechanism.
+
+Standard browsers restrict local filesystem navigation from HTTP and HTTPS pages.
+
+Do not attempt to bypass these browser security restrictions.
+
+The following functionality is deferred:
+
+- Custom lantern:// URI handlers.
+- Desktop helper applications.
+- Browser extensions.
+- Direct operating system application launching.
+- Opening Windows Explorer remotely.
+- Enterprise browser policy automation.
+
+The Document Access API must work without any additional client-side installation.
+
+## 19. Error Handling
+
+Implement predictable error responses.
+
+| Scenario | Expected behavior |
+|---|---|
+| Document access disabled | Access rejected |
+| Unknown document ID | Not found |
+| Unauthorized document | Access rejected |
+| Crawler access disabled | Access rejected |
+| Source file deleted | Not found or unavailable |
+| Network share unavailable | Controlled unavailable response |
+| Invalid filesystem target | Access rejected |
+| Unsupported preview format | Attachment when permitted |
+| Invalid range request | Appropriate range error |
+| Unexpected I/O failure | Controlled server error |
+
+Use appropriate HTTP status codes.
+
+Avoid disclosing protected document existence when necessary.
+
+Do not expose internal exceptions, filesystem details, or credentials to ordinary users.
+
+Preserve Production error handling.
+
+## 20. Logging
+
+Use the existing structured logging infrastructure.
+
+Record appropriate diagnostic information:
+
+- Document identifier.
+- Requested operation.
+- Authorization outcome.
+- Filesystem validation outcome.
+- Response status.
+- Request duration.
+
+Avoid logging:
+
+- File contents.
+- Credentials.
+- Secret values.
+- Sensitive absolute paths by default.
+
+Avoid excessive logging for clients issuing multiple range requests.
+
+## 21. Backward Compatibility
+
+The enhancement must not require existing users to reconfigure Lantern.
+
+Preserve:
+
+- Existing crawler definitions.
+- Existing document identifiers.
+- Existing search indexes.
+- Existing embeddings.
+- Existing administrator credentials.
+- Existing search settings.
+- Existing clipboard operations.
+
+If a database migration is necessary, use the existing migration infrastructure.
+
+New document access permissions must default to disabled for existing crawler records.
+
+Do not automatically expose previously indexed documents.
+
+Do not automatically rebuild or delete existing indexes.
+
+## 22. Preserve Search Functionality
+
+Do not modify the existing search algorithms.
+
+Preserve:
 
 - Keyword Search.
 - Hybrid Search.
-- Search mode switching.
+- Configured relevance thresholds.
+- Search mode selection.
 - Search mode persistence.
-- Category filtering.
-- Document-level deduplication.
-- Pagination.
 - Query-aware snippets.
 - Keyword highlighting.
-- Clipboard actions.
-- Ordinary user search permissions.
+- Document-level deduplication.
+- Category filtering.
+- Pagination.
+- Existing result counts.
+- English and Japanese localization.
 
-Documents containing relevant exact keyword matches must remain discoverable.
+Document access must be independent of embedding availability.
 
-Documents without literal keyword matches must remain eligible for retrieval when their semantic relevance is sufficiently high.
+Do not generate additional embeddings to create document links.
 
-Do not silently fall back to Keyword Search when all Hybrid Search results are below the threshold.
+## 23. Automated Tests
 
-A zero-result Hybrid Search response is valid.
+Add tests using the existing test infrastructure.
 
-## 8. Add Ranking Score Diagnostics
+### Functional Tests
 
-Add or improve optional search diagnostics.
+- Document access disabled by default.
+- Authorized PDF inline delivery.
+- Authorized text file delivery.
+- Authorized Office document download.
+- Unicode filename preservation.
+- Filenames containing spaces.
+- Deleted source file.
+- Unknown document identifier.
+- Windows filesystem paths.
+- Linux filesystem paths.
+- Authorized UNC paths where test infrastructure supports them.
+- Multiple matching chunks resolving to one canonical document.
+- Web result title linking to the original URL.
+- Existing clipboard operations.
 
-The proposed configuration is:
+### Security Tests
 
-```json
-{
-  "Search": {
-    "Diagnostics": {
-      "LogRankingScores": false
-    }
-  }
-}
+- Unauthorized endpoint access.
+- Anonymous access without explicit permission.
+- Modified document identifiers.
+- Arbitrary path injection.
+- Directory traversal.
+- Encoded traversal.
+- Sibling directory containment.
+- Symbolic links escaping allowed roots.
+- Windows junctions escaping allowed roots.
+- Restricted application files.
+- Secret storage files.
+- Unsafe filesystem object types.
+- Malicious HTML and SVG.
+- MIME confusion.
+- Unsafe URL schemes.
+- Filename-based HTTP header injection.
+- Unauthorized range requests.
+
+Test the actual endpoints, not only UI visibility.
+
+### Streaming Tests
+
+- Large file streaming.
+- Valid HTTP ranges.
+- Invalid HTTP ranges.
+- Interrupted downloads.
+- Concurrent requests.
+- Proper stream disposal.
+- Bounded memory consumption.
+
+### UI Regression Tests
+
+- Clickable titles when access is permitted.
+- Plain text titles when access is disabled.
+- Correct document action visibility.
+- Existing clipboard functionality.
+- Search state preservation.
+- Keyword and Hybrid mode switching.
+- Highlighted snippets.
+- Light and dark theme compatibility.
+- Long path handling.
+
+## 24. Production Release Verification
+
+Verify the feature using the actual published release package.
+
+Test both Windows and Linux.
+
+Do not force:
+
+```text
+ASPNETCORE_ENVIRONMENT=Development
 ```
 
-When enabled, request `showRankingScore` from Meilisearch where supported.
-
-Log bounded diagnostic information, including:
-
-- Selected search mode.
-- Index UID.
-- Effective semantic ratio.
-- Effective ranking score threshold.
-- Number of returned hits.
-- Number of unique documents.
-- Result rank.
-- Ranking score.
-- Representative document or chunk identifier.
-- Search duration.
-
-Optionally support `showRankingScoreDetails` for detailed development diagnostics.
-
-Do not enable detailed ranking diagnostics by default.
-
-Do not log credentials, complete embedding vectors, or full document content.
-
-Avoid logging sensitive search queries and source paths by default.
-
-Do not expose ranking scores in the normal search result UI.
-
-Ranking scores are relevance measures, not calibrated probabilities or confidence percentages.
-
-## 9. Evaluate the Default Threshold
-
-Evaluate at least the following threshold values:
-
-- Current effective threshold.
-- 0.0
-- 0.4
-- 0.5
-- 0.6
-- 0.7
-- 0.8
-
-Keep all other search parameters unchanged during the comparison.
-
-Use representative technical queries, including:
-
-- Light
-- Light Probe
-- Global Illumination
-- Shader
-- Shadow Map
-- GPU
-- Render Target
-- 間接照明
-- 光源
-- 影の描画
-
-Include exact technical identifiers, short keyword queries, Japanese queries, and natural-language queries.
-
-Include deliberately unrelated documents in the evaluation corpus.
-
-For each threshold, record:
-
-- Returned document count.
-- Relevant document count.
-- Irrelevant document count.
-- Precision at 5 and 10.
-- Recall against the labeled evaluation corpus.
-- Relevant semantic matches excluded by the threshold.
-- Search latency.
-
-Do not evaluate search quality solely by result count.
-
-Select a default that provides a reasonable balance between precision and recall, with preference given to precision for ordinary technical searches.
-
-Do not overfit the threshold exclusively to the `Light` query.
-
-## 10. Investigate Embedding Score Distribution
-
-Lantern uses a local multilingual embedding model.
-
-Inspect the observed score distribution for:
-
-- Clearly relevant documents.
-- Partially relevant documents.
-- Unrelated documents.
-- Very short documents.
-- Long technical documents.
-- English documents.
-- Japanese documents.
-
-Determine whether low-relevance results receive unexpectedly high ranking scores.
-
-Inspect any existing Meilisearch embedder `distribution` configuration.
-
-Do not assume that raw cosine similarity and Meilisearch ranking scores are interchangeable.
-
-Do not modify embedding distribution settings during this phase unless measurements demonstrate that threshold adjustment alone is insufficient.
-
-Do not change the embedding model.
-
-Do not regenerate existing document embeddings solely to adjust the query-time relevance threshold.
-
-Document any recommended future score calibration separately.
-
-## 11. Preserve Pagination and Result Counts
-
-Ensure that relevance filtering occurs consistently before final result pagination.
-
-Verify that:
-
-- Page sizes represent eligible unique documents.
-- Low-scoring documents do not appear on subsequent pages.
-- Document-level deduplication remains correct.
-- Result counts do not misleadingly include excluded documents.
-- Empty result pages are handled correctly.
-- Category filtering remains consistent.
-
-Preserve the existing distinction between exact and estimated result counts.
-
-Do not implement UI-only relevance filtering.
-
-## 12. Automated Regression Tests
-
-Add tests using the existing unit and integration test infrastructure.
-
-Cover at least the following scenarios:
-
-| Scenario | Expected Behavior |
-|---|---|
-| Default Hybrid configuration | Valid configured threshold applied |
-| Explicit threshold override | Override applied to search request |
-| Threshold 0.0 | Threshold filtering disabled |
-| Negative threshold | Configuration validation failure |
-| Threshold greater than 1.0 | Configuration validation failure |
-| Relevant keyword match | Remains discoverable |
-| Relevant semantic match | Remains discoverable above threshold |
-| Unrelated low-scoring document | Excluded |
-| Score equal to threshold | Included according to Meilisearch semantics |
-| All results below threshold | Valid empty result |
-| Keyword Search | Existing behavior preserved |
-| Multiple matching chunks | Correct document-level aggregation |
-| Pagination | No low-scoring results on later pages |
-| Diagnostics disabled | No verbose ranking score logs |
-| Diagnostics enabled | Bounded ranking score diagnostics |
-| Production release | Same default relevance policy |
-
-Use actual Meilisearch integration tests to verify native threshold behavior.
-
-Use controlled embeddings or deterministic fixtures where necessary.
-
-Avoid tests that depend on unstable rankings from arbitrary real-world documents.
-
-## 13. Release Package Verification
-
-Verify the implementation using the actual published release package running in Production.
-
-Confirm that:
-
-- The configured threshold is included in distributed configuration.
-- Existing user configuration overrides are preserved.
-- Missing new configuration properties receive the validated application default.
-- Existing indexes remain usable.
-- No index rebuild is required for query-time threshold changes.
-- Keyword Search remains functional.
-- Hybrid Search returns fewer unrelated results.
-- Relevant semantic matches remain discoverable.
-- Query-aware highlighting continues to work.
-
-Preserve the existing release smoke test workflow.
-
-Do not force Development mode.
-
-## 14. Documentation
-
-Update English and Japanese documentation and configuration examples.
-
-Explain:
-
-- The purpose of the Hybrid Search relevance threshold.
-- The accepted range of values.
-- The selected default value.
-- The distinction between semantic ratio and ranking score threshold.
-- How administrators can override the threshold.
-- How to enable ranking diagnostics.
-- How to evaluate the precision and recall trade-off.
-- Whether configuration changes require an application restart.
-
-Document that increasing the threshold may exclude useful semantic matches.
-
-Do not describe the ranking score as a probability of correctness.
-
-## 15. Non-Goals
-
-The following items are outside the scope of this task:
-
-- Embedding model replacement.
-- Mandatory reindexing.
-- Embedding regeneration.
-- Search ranking architecture redesign.
-- Query-dependent dynamic thresholds.
-- Cross-encoder reranking.
-- LLM-based result filtering.
-- New relevance controls in the normal search UI.
-- Document format exclusions.
-
-Do not blacklist filenames or file extensions to remove the reported unrelated documents.
-
-Correct the underlying relevance filtering behavior.
-
-## 16. Acceptance Criteria
-
-The implementation is complete when:
-
-1. Hybrid Search has a configurable minimum ranking score threshold.
-2. The default threshold is validated against representative technical queries.
-3. The threshold is passed to Meilisearch correctly.
-4. Low-relevance results are excluded.
-5. Relevant lexical and semantic matches remain discoverable.
-6. Keyword Search behavior remains unchanged.
-7. Deduplication, pagination, and highlighting remain functional.
-8. Ranking score diagnostics are available when enabled.
-9. Existing indexes do not require unnecessary rebuilding.
-10. Regression tests pass.
-11. The Production release package uses the intended default settings.
-12. English and Japanese documentation is updated.
-
-## 17. Implementation Report
-
-### Implemented (2026-12-03)
-
-**Previous effective relevance threshold:** None — no `rankingScoreThreshold` was sent to Meilisearch.
-
-**Previous effective semantic ratio:** 0.5 (unchanged).
-
-**Selected default threshold:** 0.6
-
-**Reasons:** 0.6 is the mid-range proposal from the spec. It is above the noise floor where clearly unrelated short documents tend to score, while remaining below 0.7 which risks excluding legitimate semantic matches. The final value must be validated against representative queries with `LogRankingScores: true`.
-
-**Actual Meilisearch request changes:**
-- Hybrid search requests now include `"rankingScoreThreshold": 0.6` (omitted when threshold is 0.0).
-- When `LogRankingScores: true`, requests also include `"showRankingScore": true`.
-
-**Modified files:**
-- `src/Lantern.Core/Search/HybridSearchOptions.cs` — added `RankingScoreThreshold` (default 0.6), `LogRankingScores` (default false), `GetValidationError()`.
-- `src/Lantern.Web/appsettings.json` — added `RankingScoreThreshold: 0.6`, `LogRankingScores: false`.
-- `src/Lantern.Web/Program.cs` — added startup validation of `HybridSearchOptions`.
-- `src/Lantern.Infrastructure/Search/MeilisearchSearchService.cs` — passes threshold to Meilisearch, requests `showRankingScore` when diagnostics enabled, logs per-hit ranking scores, adds `RankingScore` field to `MeiliChunkDocument`.
-- `tests/Lantern.IntegrationTests/MeilisearchSearchHttpTests.cs` — updated existing test + 3 new threshold HTTP tests.
-- `tests/Lantern.Core.Tests/Search/HybridSearchOptionsTests.cs` — 8 new unit tests for validation.
-
-**Regression test results:** 136 unit tests pass, 316 component tests pass (1 Linux-only skip).
-
-**Remaining items (require live Meilisearch + embedder):**
-- Sections 9–11: threshold evaluation against representative queries with actual ranking score measurements.
-- Section 13: release package verification.
-- Section 14: documentation update.
-- Before-and-after `Light` query results, precision/recall comparison, and latency comparison require live testing.
+Verify:
+
+1. Existing search functionality works with document access disabled.
+2. Existing clipboard operations remain functional.
+3. Document access can be explicitly enabled.
+4. Approved crawler documents can be accessed.
+5. Unapproved crawler documents cannot be accessed.
+6. PDFs can be viewed when permitted.
+7. Office documents can be downloaded.
+8. Japanese filenames are preserved.
+9. Files outside approved roots cannot be retrieved.
+10. Search state is preserved when documents are opened.
+11. Existing indexes remain usable.
+12. No external presentation resources are required.
+
+Extend the existing release smoke test with deterministic document access coverage.
+
+Preserve all existing mandatory release validation steps.
+
+Do not weaken release tests to accommodate the new feature.
+
+## 25. Documentation
+
+Update English and Japanese documentation.
+
+Include:
+
+- Document access overview.
+- Configuration reference.
+- Crawler-level access settings.
+- Inline viewing behavior.
+- Download behavior.
+- Supported file formats.
+- Browser restrictions.
+- Network-share behavior.
+- Authorization limitations.
+- Service account security implications.
+- Troubleshooting.
+- Reverse proxy considerations.
+
+Clearly explain that downloading a document creates a local copy and does not open the original file for editing.
+
+Document whether configuration changes require an application restart.
+
+Update relevant search result screenshots.
+
+## 26. Non-Goals
+
+The following items are outside the scope of this phase:
+
+- Desktop helper application.
+- Custom URI protocol.
+- Browser extensions.
+- File uploads.
+- Document editing.
+- File deletion or modification.
+- Server-side Office conversion.
+- LibreOffice integration.
+- Full document preview panels.
+- PDF page-level navigation.
+- Source code line-level navigation.
+- Search ranking changes.
+- Embedding model changes.
+- Index schema redesign.
+- Authentication architecture replacement.
+- Frontend framework replacement.
+
+Keep the implementation focused on secure document access.
+
+## 27. Acceptance Criteria
+
+The task is complete when:
+
+1. Accessible filesystem document titles are clickable.
+2. Web document titles link to their original URLs.
+3. Supported documents can be viewed inline.
+4. Other permitted documents can be downloaded.
+5. Original filenames are preserved.
+6. Large documents are streamed efficiently.
+7. Document access uses canonical document identifiers.
+8. Arbitrary filesystem paths cannot be requested.
+9. Unauthorized files cannot be retrieved.
+10. Document access is disabled by default.
+11. Existing crawlers are not automatically exposed.
+12. Existing clipboard operations remain available.
+13. Existing search behavior remains unchanged.
+14. Existing Lantern branding is preserved.
+15. Light and dark themes remain functional.
+16. Existing installations remain compatible.
+17. Functional and security regression tests pass.
+18. Windows and Linux Production release packages are verified.
+19. English and Japanese documentation is updated.
+
+## 28. Implementation Report
+
+Provide a final implementation report containing:
+
+- Implementation summary.
+- Selected endpoint architecture.
+- Configuration changes.
+- Crawler access policy.
+- Document identity resolution.
+- Authorization strategy.
+- Filesystem containment strategy.
+- Symbolic link and reparse point handling.
+- Content type and response policy.
+- Streaming implementation.
+- Search result UI changes.
+- Before-and-after screenshots.
+- Modified files.
+- Database migration requirements.
+- Index migration requirements.
+- Functional test results.
+- Security test results.
+- Performance measurements.
+- Windows and Linux release verification results.
+- Remaining limitations.
+- Recommended future enhancements.
+
+Clearly distinguish verified implementation results from assumptions and untested scenarios.

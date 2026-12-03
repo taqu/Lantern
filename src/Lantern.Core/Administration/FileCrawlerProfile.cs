@@ -12,6 +12,7 @@ public sealed class FileCrawlerProfile
     public IReadOnlyList<string> ExcludedDirectories { get; set; } = [];
     public int MaxFileSizeMB { get; set; } = 100;
     public int MaxConcurrentFiles { get; set; } = 2;
+    public bool AllowDocumentAccess { get; set; } = false;
 
     public FileCrawlerConfiguration ToConfiguration(string name) => new()
     {

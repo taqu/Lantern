@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Lantern.Core.DocumentAccess;
 using Lantern.Core.Search;
 using Meilisearch;
 using Microsoft.Extensions.Logging;
@@ -30,13 +31,17 @@ public sealed class MeilisearchSearchService : ISearchService
     private readonly ILogger<MeilisearchSearchService> _logger;
     private readonly IDocumentIndexingService _indexing;
     private readonly HybridSearchOptions _hybridOptions;
+    private readonly DocumentAccessOptions _documentAccessOptions;
+    private readonly IDocumentAccessService? _documentAccessService;
 
     public MeilisearchSearchService(
         IMeilisearchClientFactory clientFactory,
         MeilisearchOptions options,
         ILogger<MeilisearchSearchService> logger,
         IDocumentIndexingService? indexing = null,
-        HybridSearchOptions? hybridOptions = null)
+        HybridSearchOptions? hybridOptions = null,
+        DocumentAccessOptions? documentAccessOptions = null,
+        IDocumentAccessService? documentAccessService = null)
     {
         _clientFactory = clientFactory;
         _indexName = options.IndexName;
@@ -44,6 +49,8 @@ public sealed class MeilisearchSearchService : ISearchService
         _indexing = indexing ?? new MeilisearchIndexingService(_clientFactory, options,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<MeilisearchIndexingService>.Instance);
         _hybridOptions = hybridOptions ?? new HybridSearchOptions();
+        _documentAccessOptions = documentAccessOptions ?? new DocumentAccessOptions();
+        _documentAccessService = documentAccessService;
     }
 
     private void EnsureClient()
@@ -100,10 +107,14 @@ public sealed class MeilisearchSearchService : ISearchService
             ISearchable<MeiliDocument> searchable = await index.SearchAsync<MeiliDocument>(query, searchQuery, cancellationToken);
             SearchResult<MeiliDocument> results = (Meilisearch.SearchResult<MeiliDocument>)searchable;
 
+            IReadOnlySet<Guid> allowedCrawlerIds = _documentAccessService != null && _documentAccessOptions.Enabled
+                ? await _documentAccessService.GetAllowedCrawlerIdsAsync(cancellationToken)
+                : new HashSet<Guid>();
+
             List<SearchPageItem> items = results.Hits.Select(h =>
             {
                 var (snippet, segments) = BuildDocumentSnippetWithSegments(h);
-                return new SearchPageItem(
+                SearchPageItem item = new SearchPageItem(
                     Id: h.Id,
                     Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
                     Url: h.Uri ?? h.Url,
@@ -114,11 +125,12 @@ public sealed class MeilisearchSearchService : ISearchService
                     MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
                     CategoryIds: h.CategoryIds,
                     SnippetSegments: segments);
+                return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
             }).ToList();
 
             long totalHits = results.EstimatedTotalHits;
-            LogSearch(SearchMode.Keyword, _indexName, 0, null, MeilisearchIndexingService.SearchableAttributes,
-                searchQuery, results.Hits.Count, items.Count, started);
+            LogSearch(SearchMode.Keyword, _indexName, 0, MeilisearchIndexingService.SearchableAttributes,
+                searchQuery, results.Hits.Count, results.Hits.Count, items.Count, started);
 
             return new SearchPageResponse(
                 Items: items,
@@ -199,10 +211,6 @@ public sealed class MeilisearchSearchService : ISearchService
                     Embedder = _hybridOptions.EmbedderName,
                     SemanticRatio = _hybridOptions.SemanticRatio
                 };
-                if (_hybridOptions.RankingScoreThreshold > 0.0)
-                    searchQuery.RankingScoreThreshold = (decimal?)_hybridOptions.RankingScoreThreshold;
-                if (_hybridOptions.LogRankingScores)
-                    searchQuery.ShowRankingScore = true;
             }
 
             long started = Stopwatch.GetTimestamp();
@@ -220,10 +228,14 @@ public sealed class MeilisearchSearchService : ISearchService
             if (results.Hits.Any(hit => string.IsNullOrWhiteSpace(hit.DocumentId)))
                 throw new SearchException("The chunk index returned a hit without a valid document ID. Recrawl the affected source.");
 
+            IReadOnlySet<Guid> allowedCrawlerIds = _documentAccessService != null && _documentAccessOptions.Enabled
+                ? await _documentAccessService.GetAllowedCrawlerIdsAsync(cancellationToken)
+                : new HashSet<Guid>();
+
             List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h =>
             {
                 var (snippet, segments) = BuildChunkSnippetWithSegments(h);
-                return new SearchPageItem(
+                SearchPageItem item = new SearchPageItem(
                     Id: h.DocumentId!,
                     Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
                     Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
@@ -234,13 +246,12 @@ public sealed class MeilisearchSearchService : ISearchService
                     MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
                     CategoryIds: h.CategoryIds,
                     SnippetSegments: segments);
+                return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
             }).ToList();
 
             LogSearch(mode, _hybridOptions.ChunkIndexName, searchQuery.Hybrid?.SemanticRatio ?? 0,
-                searchQuery.RankingScoreThreshold, MeilisearchChunkIndexingService.SearchableAttributes,
-                searchQuery, results.Hits.Count, items.Count, started);
-            if (_hybridOptions.LogRankingScores && hybrid)
-                LogChunkRankingScores(results.Hits);
+                MeilisearchChunkIndexingService.SearchableAttributes, searchQuery, results.Hits.Count,
+                results.Hits.Count, items.Count, started);
 
             return new SearchPageResponse(
                 Items: items,
@@ -263,30 +274,17 @@ public sealed class MeilisearchSearchService : ISearchService
         }
     }
 
-    private void LogSearch(SearchMode mode, string indexName, double semanticRatio, decimal? rankingScoreThreshold,
-        string[] searchableAttributes, SearchQuery request, int rawHitCount, int returnedPageCount, long started)
+    private void LogSearch(SearchMode mode, string indexName, double semanticRatio, string[] searchableAttributes,
+        SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started)
     {
         if (!_logger.IsEnabled(LogLevel.Debug)) return;
 
         _logger.LogDebug(
-            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} threshold {Threshold} searched {SearchableAttributes} " +
-            "with filter {Filter} and distinct {Distinct}. Meilisearch returned {RawHitCount} hits. " +
+            "Search {SearchMode} on {IndexUid} ratio {SemanticRatio} searched {SearchableAttributes} with filter {Filter} " +
+            "and distinct {Distinct}. Meilisearch returned {RawHitCount} hits and {UniqueDocumentCount} unique documents. " +
             "Page contains {ReturnedPageCount} documents. Duration {ElapsedMs} ms.",
-            mode, indexName, semanticRatio, rankingScoreThreshold, string.Join(", ", searchableAttributes),
-            (string?)request.Filter, request.Distinct, rawHitCount, returnedPageCount,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-    }
-
-    private void LogChunkRankingScores(IEnumerable<MeiliChunkDocument> hits)
-    {
-        if (!_logger.IsEnabled(LogLevel.Debug)) return;
-        int rank = 0;
-        foreach (MeiliChunkDocument hit in hits)
-        {
-            _logger.LogDebug(
-                "  Rank {Rank}: score {Score:F4} doc {DocumentId}",
-                ++rank, hit.RankingScore, hit.DocumentId);
-        }
+            mode, indexName, semanticRatio, string.Join(", ", searchableAttributes), (string?)request.Filter, request.Distinct,
+            rawHitCount, uniqueDocumentCount, returnedPageCount, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
     }
 
     private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)
@@ -368,6 +366,35 @@ public sealed class MeilisearchSearchService : ISearchService
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    private DocumentAccessInfo? BuildDocumentAccessInfo(SearchPageItem item, IReadOnlySet<Guid> allowedCrawlerIds)
+    {
+        if (_documentAccessService == null || !_documentAccessOptions.Enabled) return null;
+
+        // Web results: link directly to the original URL
+        if (SourcePathHelper.IsWebResult(item))
+        {
+            if (!UrlValidator.IsSafeDisplayUrl(item.Url)) return null;
+            return new DocumentAccessInfo(CanOpen: true, CanDownload: false, OpenUrl: item.Url, DownloadUrl: null);
+        }
+
+        // File results: check crawler-level permission
+        if (!Guid.TryParse(item.SourceId, out Guid crawlerId)) return null;
+        if (!allowedCrawlerIds.Contains(crawlerId)) return null;
+
+        string encoded = DocumentAccessId.Encode(item.Id);
+        string openUrl = $"/documents/{encoded}/open";
+        string downloadUrl = $"/documents/{encoded}/download";
+
+        bool isInline = InlineContentTypes.IsInline(item.Extension);
+        bool canOpen = _documentAccessOptions.AllowInlinePreview || _documentAccessOptions.AllowDownload;
+        // Show a separate Download button only for inline formats (title opens inline, download is additional)
+        bool canDownload = isInline && _documentAccessOptions.AllowDownload;
+
+        if (!canOpen) return null;
+
+        return new DocumentAccessInfo(canOpen, canDownload, openUrl, downloadUrl);
+    }
 
     private static string? DecodeFileUri(string? uri)
     {
@@ -504,7 +531,6 @@ internal sealed class MeiliChunkDocument
     public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
     [JsonPropertyName("_formatted")] public FormattedChunkDocument? Formatted { get; set; }
-    [JsonPropertyName("_rankingScore")] public double? RankingScore { get; set; }
 }
 
 internal sealed class FormattedChunkDocument

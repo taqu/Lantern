@@ -25,6 +25,8 @@ public sealed class CrawlerFormModel
     [Range(1, 32, ErrorMessage = "Maximum concurrent files must be between 1 and 32.")]
     public int MaxConcurrentFiles { get; set; } = 2;
 
+    public bool AllowDocumentAccess { get; set; } = false;
+
     public FileCrawlerProfile ToProfile(Guid crawlerId = default) => new()
     {
         CrawlerId = crawlerId,
@@ -34,7 +36,8 @@ public sealed class CrawlerFormModel
         IncludedExtensions = ParseExtensions(),
         ExcludedDirectories = ParseList(ExcludedDirectoriesRaw),
         MaxFileSizeMB = MaxFileSizeMB,
-        MaxConcurrentFiles = MaxConcurrentFiles
+        MaxConcurrentFiles = MaxConcurrentFiles,
+        AllowDocumentAccess = AllowDocumentAccess
     };
 
     public IReadOnlyList<string> ParseExtensions() =>
@@ -58,6 +61,7 @@ public sealed class CrawlerFormModel
         IncludedExtensionsRaw = string.Join(", ", profile.IncludedExtensions),
         ExcludedDirectoriesRaw = string.Join(", ", profile.ExcludedDirectories),
         MaxFileSizeMB = profile.MaxFileSizeMB,
-        MaxConcurrentFiles = profile.MaxConcurrentFiles
+        MaxConcurrentFiles = profile.MaxConcurrentFiles,
+        AllowDocumentAccess = profile.AllowDocumentAccess
     };
 }

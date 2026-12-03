@@ -122,6 +122,14 @@ else if (_saveError != null)
             </div>
         </div>
 
+        <div class="mb-3">
+            <div class="form-check">
+                <InputCheckbox id="allowDocumentAccess" class="form-check-input" @bind-Value="_model.AllowDocumentAccess" />
+                <label class="form-check-label" for="allowDocumentAccess">Allow Document Access</label>
+            </div>
+            <div class="form-text">Allow files from this crawler to be opened or downloaded directly from search results. Only applies when document access is globally enabled.</div>
+        </div>
+
         @if (_allCategories.Count > 0)
         {
             <div class="mb-3">

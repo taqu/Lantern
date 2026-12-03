@@ -156,6 +156,8 @@ namespace Lantern.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CrawlerId", "LastSeenScanId");
 
+                    b.HasIndex("DocumentId");
+
                     b.HasIndex("SyncStatus");
 
                     b.ToTable("CrawledFileStates", (string)null);
@@ -379,6 +381,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                 {
                     b.Property<Guid>("CrawlerId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("AllowDocumentAccess")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("ExcludedDirectories")
                         .HasColumnType("TEXT");
