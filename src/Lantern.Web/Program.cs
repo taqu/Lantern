@@ -251,9 +251,7 @@ if (subcommand == "setup")
     Console.WriteLine($"  Config : {portableConfig ?? PlatformDirectories.ProductionConfigFile}");
     Console.WriteLine($"  Data   : {setupDataRoot ?? PlatformDirectories.DefaultDataRoot}");
     Console.WriteLine();
-    Console.WriteLine(portable
-        ? "Start Lantern with: Lantern.Web --portable"
-        : "Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
+    Console.WriteLine("Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
     return 0;
 }
 
@@ -393,9 +391,9 @@ static void PrintHelp()
           LANTERN_ADMIN_USERNAME                   Initial administrator username
           LANTERN_ADMIN_PASSWORD                   Initial administrator password
 
-        Default data directories:
-          Windows  : %ProgramData%\Lantern
-          Linux    : /var/lib/lantern  (data)  /etc/lantern  (config/secrets)
+        Default data directory:
+          Portable : installation directory (config/, secrets/, data/, logs/, …)
+          Legacy   : %ProgramData%\Lantern  (Windows)  /var/lib/lantern  (Linux)
         """);
 }
 

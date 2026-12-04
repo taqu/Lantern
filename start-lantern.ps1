@@ -39,9 +39,26 @@ $AppExe          = Join-Path $AppDir      'Lantern.Web.exe'
 $MeiliExe        = Join-Path $InstallRoot 'bin\meilisearch\meilisearch.exe'
 $ModelFile       = Join-Path $InstallRoot 'models\granite-embedding-97M-multilingual-r2.gguf'
 
-if (-not $DataRoot) { $DataRoot = Join-Path $env:ProgramData 'Lantern' }
+# Determine configuration file and data root with portable-first precedence:
+#   1. Portable: config alongside this script (config\appsettings.json)
+#   2. Legacy:   %ProgramData%\Lantern  (existing installation from a previous version)
+#   3. Default:  portable (fresh install)
+$PortableConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
+$LegacyConfigFile   = Join-Path $env:ProgramData 'Lantern\config\appsettings.json'
 
-$ConfigFile = Join-Path $env:ProgramData 'Lantern\config\appsettings.json'
+if (Test-Path -LiteralPath $PortableConfigFile -PathType Leaf) {
+    $ConfigFile = $PortableConfigFile
+    if (-not $DataRoot) { $DataRoot = $InstallRoot }
+} elseif (Test-Path -LiteralPath $LegacyConfigFile -PathType Leaf) {
+    $ConfigFile = $LegacyConfigFile
+    if (-not $DataRoot) { $DataRoot = Join-Path $env:ProgramData 'Lantern' }
+    Write-Host "    WARN Legacy installation detected at: $(Split-Path $LegacyConfigFile -Parent)" -ForegroundColor Yellow
+    Write-Host "    WARN Run Migrate-Lantern.ps1 to move data into this installation directory." -ForegroundColor Yellow
+} else {
+    # Fresh install: use portable defaults
+    $ConfigFile = $PortableConfigFile
+    if (-not $DataRoot) { $DataRoot = $InstallRoot }
+}
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -69,12 +86,7 @@ Write-OK "Installation verified."
 
 # ── First-run setup ────────────────────────────────────────────────────────────
 
-$localConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
-if (-not (Test-Path -LiteralPath $localConfigFile -PathType Leaf)) {
-    $localConfigFile = Join-Path $AppDir 'config\appsettings.json'
-}
-$isFirstRun = -not ((Test-Path -LiteralPath $ConfigFile -PathType Leaf) -or
-                    (Test-Path -LiteralPath $localConfigFile -PathType Leaf))
+$isFirstRun = -not (Test-Path -LiteralPath $ConfigFile -PathType Leaf)
 if ($isFirstRun) {
     Write-Step "First-run initialisation..."
     Push-Location -LiteralPath $AppDir
@@ -90,7 +102,7 @@ if ($isFirstRun) {
 
 $lanternUrl = 'http://127.0.0.1:5000'
 $requireHttps = $false
-foreach ($urlConfigFile in @($ConfigFile, $localConfigFile)) {
+foreach ($urlConfigFile in @($ConfigFile)) {
     if (-not (Test-Path -LiteralPath $urlConfigFile -PathType Leaf)) { continue }
     try {
         $settings = Get-Content -LiteralPath $urlConfigFile -Raw | ConvertFrom-Json

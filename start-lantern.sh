@@ -39,46 +39,52 @@ while (( $# > 0 )); do
     esac
 done
 
-# ── First-run detection ───────────────────────────────────────────────────────
-# Setup is required if the master key file has not been created yet.
-MASTER_KEY_FILE="/etc/lantern/secrets/meili-master-key.txt"
+# ── Deployment mode detection ─────────────────────────────────────────────────
+# Portable (default): config and data are beneath this script's directory.
+# Legacy:             config is at /etc/lantern (existing installation).
+PORTABLE_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
+LEGACY_CONFIG_FILE="/etc/lantern/appsettings.json"
+LEGACY_MASTER_KEY="/etc/lantern/secrets/meili-master-key.txt"
 
-if [[ ! -f "$MASTER_KEY_FILE" ]]; then
+if [[ -f "$PORTABLE_CONFIG_FILE" ]]; then
+    CONFIG_FILE="$PORTABLE_CONFIG_FILE"
+    if [[ -z "$DATA_ROOT" ]]; then DATA_ROOT="$SCRIPT_DIR"; fi
+elif [[ -f "$LEGACY_CONFIG_FILE" ]]; then
+    CONFIG_FILE="$LEGACY_CONFIG_FILE"
+    if [[ -z "$DATA_ROOT" ]]; then DATA_ROOT="/var/lib/lantern"; fi
+    echo "    WARN Legacy installation detected at /etc/lantern." >&2
+    echo "    WARN Run migrate-lantern.sh to move data into this installation directory." >&2
+else
+    # Fresh install: use portable defaults
+    CONFIG_FILE="$PORTABLE_CONFIG_FILE"
+    if [[ -z "$DATA_ROOT" ]]; then DATA_ROOT="$SCRIPT_DIR"; fi
+fi
+
+# ── First-run detection ───────────────────────────────────────────────────────
+if [[ ! -f "$CONFIG_FILE" ]]; then
     echo "==> First-run setup..."
-    SETUP_ARGS=(setup)
-    if [[ -n "$DATA_ROOT" ]]; then
-        SETUP_ARGS+=(--data-dir "$DATA_ROOT")
-    fi
-    (cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${SETUP_ARGS[@]}")
+    SETUP_ARGS=(setup --data-dir "$DATA_ROOT")
+    (cd "$SCRIPT_DIR/app" && "$APP_EXE" "${SETUP_ARGS[@]}")
     echo
 fi
 
 # ── Read application URL from config ─────────────────────────────────────────
-CONFIG_FILE="/etc/lantern/appsettings.json"
 LANTERN_URL="http://127.0.0.1:5000"
-LOCAL_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
-if [[ ! -f "$LOCAL_CONFIG_FILE" ]]; then
-    LOCAL_CONFIG_FILE="$PWD/config/appsettings.json"
-fi
 REQUIRE_HTTPS=false
-for url_config_file in "$CONFIG_FILE" "$LOCAL_CONFIG_FILE"; do
-    [[ -f "$url_config_file" ]] || continue
-    URL_VALUE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("Urls","").split(";")[0].strip().rstrip("/"))' "$url_config_file" 2>/dev/null || true)
+if [[ -f "$CONFIG_FILE" ]]; then
+    URL_VALUE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("Urls","").split(";")[0].strip().rstrip("/"))' "$CONFIG_FILE" 2>/dev/null || true)
     if [[ -n "$URL_VALUE" ]]; then
         LANTERN_URL="$URL_VALUE"
     fi
-    HTTPS_VALUE=$(python3 -c 'import json,sys; value=json.load(open(sys.argv[1])).get("Security",{}).get("RequireHttps",""); print(str(value).lower())' "$url_config_file" 2>/dev/null || true)
+    HTTPS_VALUE=$(python3 -c 'import json,sys; value=json.load(open(sys.argv[1])).get("Security",{}).get("RequireHttps",""); print(str(value).lower())' "$CONFIG_FILE" 2>/dev/null || true)
     if [[ "$HTTPS_VALUE" =~ ^(true|false)$ ]]; then
         REQUIRE_HTTPS="$HTTPS_VALUE"
     fi
-done
+fi
 
 # ── Launch Lantern ────────────────────────────────────────────────────────────
 echo "==> Starting Lantern..."
 START_ARGS=()
-if [[ -n "$DATA_ROOT" ]]; then
-    START_ARGS+=(--data-dir "$DATA_ROOT")
-fi
 
 (cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${START_ARGS[@]+"${START_ARGS[@]}"}") &
 LANTERN_PID=$!

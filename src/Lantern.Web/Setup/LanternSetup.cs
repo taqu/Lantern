@@ -32,15 +32,19 @@ public static class LanternSetup
     /// </summary>
     public static async Task<string> RunPhase1Async(string[] args, string? portableConfig = null, CancellationToken ct = default)
     {
-        string dataRoot = Path.GetFullPath(GetArg(args, "--data-dir") ??
-            (portableConfig == null ? PlatformDirectories.DefaultDataRoot :
-                Path.Combine(Path.GetDirectoryName(portableConfig)!, "..", "data")));
+        string? explicitDataDir = GetArg(args, "--data-dir");
+        string dataRoot = Path.GetFullPath(explicitDataDir ??
+            (portableConfig != null
+                // --portable: install root is parent of config dir
+                ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(portableConfig)!, ".."))
+                : PlatformDirectories.DefaultDataRoot));
         bool showMasterKey = args.Contains("--show-master-key");
         string configFile = portableConfig ?? PlatformDirectories.ProductionConfigFile;
 
-        string secretsDir = OperatingSystem.IsWindows() || portableConfig != null
+        // Use resolved default secrets dir unless an explicit data-dir or portable override was given
+        string secretsDir = (explicitDataDir != null || portableConfig != null)
             ? Path.Combine(dataRoot, "secrets")
-            : "/etc/lantern/secrets";
+            : PlatformDirectories.DefaultSecretsDir;
 
         Console.WriteLine($"Lantern setup — data root: {dataRoot}");
 
@@ -240,18 +244,12 @@ public static class LanternSetup
 
     private static async Task EnsureDirectoriesAsync(string dataRoot, string secretsDir)
     {
-        string[] dirs = OperatingSystem.IsWindows()
+        // Legacy Linux: use the old /etc/lantern + /var/lib/lantern convention
+        bool isLegacyLinux = OperatingSystem.IsLinux()
+            && PlatformDirectories.Resolved.Mode == Lantern.Core.Deployment.DeploymentMode.Legacy;
+
+        string[] dirs = isLegacyLinux
             ? [
-                dataRoot,
-                Path.Combine(dataRoot, "config"),
-                Path.Combine(dataRoot, "database"),
-                Path.Combine(dataRoot, "meilisearch"),
-                Path.Combine(dataRoot, "keys"),
-                Path.Combine(dataRoot, "logs"),
-                Path.Combine(dataRoot, "backups"),
-                secretsDir,
-            ]
-            : [
                 "/etc/lantern",
                 secretsDir,
                 dataRoot,
@@ -260,6 +258,18 @@ public static class LanternSetup
                 Path.Combine(dataRoot, "keys"),
                 Path.Combine(dataRoot, "logs"),
                 Path.Combine(dataRoot, "backups"),
+            ]
+            : [
+                dataRoot,
+                Path.Combine(dataRoot, "config"),
+                Path.Combine(dataRoot, "data", "lantern"),
+                Path.Combine(dataRoot, "data", "meilisearch"),
+                Path.Combine(dataRoot, "logs"),
+                Path.Combine(dataRoot, "backups"),
+                Path.Combine(dataRoot, "temp"),
+                Path.Combine(dataRoot, "runtime"),
+                secretsDir,
+                Path.Combine(secretsDir, "data-protection"),
             ];
 
         foreach (string dir in dirs)
@@ -379,7 +389,7 @@ public static class LanternSetup
             {
                 ["Managed"] = true,
                 ["ExecutablePath"] = meiliExe,
-                ["DataDirectory"] = Path.Combine(dataRoot, "meilisearch"),
+                ["DataDirectory"] = Path.Combine(dataRoot, "data", "meilisearch"),
                 ["MasterKeyFile"] = masterKeyFile,
                 ["BindAddress"] = "127.0.0.1",
                 ["Port"] = 7700,
@@ -389,8 +399,8 @@ public static class LanternSetup
             },
             ["Storage"] = new JsonObject
             {
-                ["DatabasePath"] = Path.Combine(dataRoot, "database", "lantern.db"),
-                ["DataProtectionKeysPath"] = Path.Combine(dataRoot, "keys"),
+                ["DatabasePath"] = Path.Combine(dataRoot, "data", "lantern", "lantern.db"),
+                ["DataProtectionKeysPath"] = Path.Combine(secretsDir, "data-protection"),
             },
             ["Embedding"] = new JsonObject
             {
