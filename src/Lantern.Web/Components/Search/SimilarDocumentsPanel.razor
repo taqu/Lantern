@@ -1,0 +1,141 @@
+@using Lantern.Core.Search
+@using Lantern.Web.DocumentPreview
+@implements IDisposable
+@inject ISimilarDocumentService SimilarDocs
+
+<div class="similar-docs" role="region" aria-label="@($"{T("SimilarDocuments")}: {Item.Title}")" aria-busy="@(_loading ? "true" : "false")">
+    @if (_loading)
+    {
+        <p class="similar-docs-status" role="status">@T("LoadingSimilarDocs")</p>
+    }
+    else if (_response is { IsSuccess: false } failed)
+    {
+        <p class="similar-docs-status similar-docs-status--error" role="alert">
+            @Message(failed.Status)
+            @if (failed.Status == SimilarDocumentStatus.Unavailable)
+            {
+                <button type="button" class="passages-link" @onclick="LoadAsync">@T("Retry")</button>
+            }
+        </p>
+    }
+    else if (_response != null)
+    {
+        @if (_response.Results.Count == 0)
+        {
+            <p class="similar-docs-status" role="status">@T("NoSimilarDocs")</p>
+        }
+        else
+        {
+            <div class="similar-docs-header">
+                <h3 class="similar-docs-title">@T("SimilarDocuments") <span class="passages-count">(@_response.Results.Count)</span></h3>
+                <span class="similar-docs-scope">@ScopeLabel(_response.EffectiveScope)</span>
+            </div>
+            <ol class="similar-docs-list">
+                @foreach (SimilarDocumentResult doc in _response.Results.Take(_shown))
+                {
+                    <li class="similar-doc" @key="doc.DocumentId">
+                        <div class="similar-doc-title">
+                            @{
+                                string? href = doc.DocumentAccess?.CanOpen == true ? doc.DocumentAccess.OpenUrl : null;
+                            }
+                            @if (href != null)
+                            {
+                                <a href="@href" target="_blank" rel="noopener noreferrer">@doc.Title</a>
+                            }
+                            else
+                            {
+                                <span>@(doc.Title.Length > 0 ? doc.Title : "(Untitled)")</span>
+                            }
+                        </div>
+                        @if (doc.SourceLocation != null)
+                        {
+                            <div class="similar-doc-location">
+                                <SourceLocationLabel Location="doc.SourceLocation" Title="@doc.Title"
+                                    CanJump="doc.DocumentAccess != null" OnJump="@(() => OnPreview.InvokeAsync(ToPageItem(doc)))" />
+                            </div>
+                        }
+                        @if (doc.Snippet.Count > 0)
+                        {
+                            <div class="similar-doc-snippet">@foreach (SnippetSegment seg in doc.Snippet)
+                                {
+                                    @seg.Text
+                                }</div>
+                        }
+                        @if (doc.DocumentAccess != null)
+                        {
+                            <button type="button" class="copy-btn passage-preview"
+                                aria-label="@($"Preview {doc.Title}")"
+                                @onclick="() => OnPreview.InvokeAsync(ToPageItem(doc))">Preview</button>
+                        }
+                    </li>
+                }
+            </ol>
+            @if (_response.Results.Count > _shown)
+            {
+                <button type="button" class="passages-link" @onclick="() => _shown = _response.Results.Count">@T("ShowMore") (@(_response.Results.Count - _shown))</button>
+            }
+            @if (_response.IsTruncated)
+            {
+                <p class="passages-note">@T("SimilarDocsLimited")</p>
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SearchPageItem Item { get; set; } = null!;
+    [Parameter] public SimilarityScope Scope { get; set; } = SimilarityScope.Passage;
+    [Parameter] public string? CategoryId { get; set; }
+    [Parameter] public int InitialCount { get; set; } = 5;
+    [Parameter] public EventCallback<SearchPageItem> OnPreview { get; set; }
+
+    private readonly PreviewRequestGate _gate = new();
+    private SimilarDocumentResponse? _response;
+    private bool _loading;
+    private int _shown;
+
+    private static string T(string key) => SourceLocationFormatter.Text(key);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _shown = Math.Max(1, InitialCount);
+        SimilarDocumentResponse? response = await _gate.RunAsync(ct =>
+            SimilarDocs.GetSimilarAsync(Item.Id, Item.RepresentativeChunkId!, Scope, CategoryId, ct));
+        if (response == null) return;
+        _response = response;
+        _loading = false;
+    }
+
+    private static string ScopeLabel(SimilarityScope scope) => scope switch
+    {
+        SimilarityScope.Document => T("ScopeEntireDocument"),
+        _ => T("ScopeThisPassage"),
+    };
+
+    private SearchPageItem ToPageItem(SimilarDocumentResult doc) => new(
+        Id: doc.DocumentId,
+        Title: doc.Title,
+        Url: doc.DocumentAccess?.OpenUrl,
+        Path: null,
+        Snippet: null,
+        DocumentType: null,
+        RepresentativeChunkId: doc.RepresentativeChunkId,
+        SourceLocation: doc.SourceLocation,
+        DocumentAccess: doc.DocumentAccess);
+
+    private static string Message(SimilarDocumentStatus status) => status switch
+    {
+        SimilarDocumentStatus.Forbidden or SimilarDocumentStatus.Disabled => T("SimilarDocsForbidden"),
+        SimilarDocumentStatus.NotFound => T("SimilarDocsNotFound"),
+        _ => T("SimilarDocsUnavailable"),
+    };
+
+    public void Dispose()
+    {
+        _gate.Invalidate();
+        _gate.Dispose();
+    }
+}

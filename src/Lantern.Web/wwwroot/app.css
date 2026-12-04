@@ -381,3 +381,235 @@ body.preview-overlay-open {
     cursor: pointer;
     padding: 0 0.25rem;
 }
+
+/* ── Search autocomplete ─────────────────────────────────────────── */
+
+.search-input-row {
+    position: relative;
+}
+
+.suggestion-dropdown {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 0;
+    right: 0;
+    z-index: 200;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    max-height: 380px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.suggestion-group-label {
+    padding: 0.4rem 0.75rem 0.2rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    user-select: none;
+}
+
+.suggestion-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.75rem;
+    cursor: pointer;
+    border-radius: 0;
+    transition: background 0.08s;
+    min-width: 0;
+}
+
+.suggestion-item:hover,
+.suggestion-item--selected {
+    background: var(--hover);
+}
+
+.suggestion-icon {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+}
+
+.suggestion-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.9rem;
+}
+
+.suggestion-match {
+    background: transparent;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.suggestion-remove {
+    flex-shrink: 0;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: var(--text-secondary);
+    padding: 0.1rem 0.2rem;
+    border-radius: var(--radius-sm);
+    opacity: 0;
+    transition: opacity 0.1s;
+    display: flex;
+    align-items: center;
+}
+
+.suggestion-item:hover .suggestion-remove,
+.suggestion-item--selected .suggestion-remove {
+    opacity: 1;
+}
+
+.suggestion-remove:hover {
+    color: var(--clr-error);
+    background: rgba(185, 28, 28, 0.08);
+}
+
+.suggestion-footer {
+    padding: 0.35rem 0.75rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: flex-end;
+}
+
+.suggestion-clear-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    padding: 0.1rem 0.2rem;
+    border-radius: var(--radius-sm);
+}
+
+.suggestion-clear-btn:hover {
+    color: var(--clr-error);
+    background: rgba(185, 28, 28, 0.08);
+}
+
+/* ── Zero-result assistance ─────────────────────────────────────── */
+
+.zero-result-assistance {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: center;
+    margin-top: 1rem;
+}
+
+.zero-result-action {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    color: var(--link);
+    text-decoration: none;
+    background: var(--bg-surface);
+    transition: background 0.1s, border-color 0.1s;
+}
+
+.zero-result-action:hover {
+    background: var(--hover);
+    border-color: var(--accent);
+}
+
+/* ── Similar Documents (UX-10) ──────────────────────────────────── */
+
+.similar-docs {
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+}
+
+.similar-docs-header {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.similar-docs-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.similar-docs-scope {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    opacity: 0.75;
+}
+
+.similar-docs-status {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin: 0;
+    padding: 0.25rem 0;
+}
+
+.similar-docs-status--error {
+    color: var(--clr-error);
+}
+
+.similar-docs-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.similar-doc {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+}
+
+.similar-doc-title {
+    font-size: 0.925rem;
+    font-weight: 500;
+    margin-bottom: 0.2rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.similar-doc-title a {
+    color: var(--link);
+    text-decoration: none;
+}
+
+.similar-doc-title a:hover {
+    text-decoration: underline;
+}
+
+.similar-doc-location {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.2rem;
+}
+
+.similar-doc-snippet {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    line-height: 1.4;
+}

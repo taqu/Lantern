@@ -99,6 +99,24 @@ public static class ServiceCollectionExtensions
                 docAccessOptions, docAccess);
         });
 
+        services.AddOptions<SimilarDocumentOptions>()
+            .Bind(configuration.GetSection(SimilarDocumentOptions.SectionName))
+            .Validate(o => o.GetValidationError() == null, "Invalid SimilarDocuments configuration.")
+            .ValidateOnStart();
+        services.AddSingleton<ISimilarDocumentService, SimilarDocumentService>();
+
+        services.AddOptions<SearchAssistanceOptions>()
+            .Bind(configuration.GetSection(SearchAssistanceOptions.SectionName))
+            .Validate(o => o.GetValidationError() == null, "Invalid Search:Assistance configuration.")
+            .ValidateOnStart();
+        services.AddSingleton<ISearchSuggestionService>(sp =>
+        {
+            HybridSearchOptions hybridOpts = sp.GetRequiredService<IOptions<HybridSearchOptions>>().Value;
+            ILogger<SearchSuggestionService> logger = sp.GetRequiredService<ILogger<SearchSuggestionService>>();
+            return new SearchSuggestionService(
+                sp.GetRequiredService<IMeilisearchClientFactory>(), hybridOpts, logger);
+        });
+
         services.AddSingleton<ITextChunkingService, TextChunkingService>();
         services.AddSingleton<IChunkIndexingService, MeilisearchChunkIndexingService>();
         services.AddSingleton<EmbedderConfigurationService>();
