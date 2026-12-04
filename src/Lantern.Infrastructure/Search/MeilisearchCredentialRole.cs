@@ -27,4 +27,11 @@ public enum MeilisearchCredentialRole
     /// <c>keys.*</c>, which remains with the master key alone.
     /// </summary>
     Admin = 3,
+
+    /// <summary>
+    /// Read-only upstream credential forwarded to Meilisearch native MCP.
+    /// Actions: <c>search</c>, <c>indexes.get</c>, <c>documents.get</c>.
+    /// Never exposed to external clients.
+    /// </summary>
+    Mcp = 4,
 }

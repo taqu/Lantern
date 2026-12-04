@@ -30,4 +30,11 @@ public interface IMeilisearchClientFactory
     /// excludes <c>keys.*</c>, which stays with the master key.
     /// </summary>
     MeilisearchClient GetAdminClient();
+
+    /// <summary>
+    /// Read-only upstream client for the native MCP gateway.
+    /// Actions: <c>search</c>, <c>indexes.get</c>, <c>documents.get</c>.
+    /// Never expose this client's key to external callers.
+    /// </summary>
+    MeilisearchClient GetMcpClient();
 }

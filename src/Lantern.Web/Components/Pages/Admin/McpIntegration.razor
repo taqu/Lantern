@@ -1,0 +1,220 @@
+@page "/admin/mcp"
+@using Lantern.Core.Mcp
+@using Lantern.Infrastructure.Mcp
+@using Microsoft.Extensions.Options
+@inject IOptions<McpOptions> McpOptionsSnapshot
+@inject IMcpTokenService TokenService
+@inject McpFeatureService FeatureService
+@inject NavigationManager Navigation
+@inject ILogger<McpIntegration> Logger
+
+<PageTitle>MCP Integration · Lantern Administration</PageTitle>
+<h1>MCP Integration</h1>
+
+@if (_error != null)
+{
+    <p class="alert alert-danger" role="alert">@_error</p>
+}
+@if (_success != null)
+{
+    <p class="alert alert-success" role="status">@_success</p>
+}
+
+<h2 class="h5 mt-4">Status</h2>
+<dl class="row">
+    <dt class="col-sm-4">Access mode</dt>
+    <dd class="col-sm-8">@_options.AccessMode</dd>
+    <dt class="col-sm-4">MCP route</dt>
+    <dd class="col-sm-8">@(_options.AccessMode == McpAccessMode.Disabled ? "Not initialized" : (FeatureService.IsEnabled ? "Active" : ($"Unavailable — {FeatureService.FailureReason ?? "unknown error"}")))</dd>
+    <dt class="col-sm-4">Gateway endpoint</dt>
+    <dd class="col-sm-8"><code>@GatewayUrl</code></dd>
+    <dt class="col-sm-4">Allowed indexes</dt>
+    <dd class="col-sm-8">@(_options.AllowedIndexes.Count == 0 ? "None configured" : string.Join(", ", _options.AllowedIndexes))</dd>
+    <dt class="col-sm-4">Document read</dt>
+    <dd class="col-sm-8">@(_options.AllowDocumentRead ? "Enabled" : "Disabled")</dd>
+</dl>
+
+<div class="alert alert-secondary" role="note" style="font-size:.875rem">
+    <strong>Note:</strong> Access mode and allowed-index configuration are managed in <code>appsettings.json</code>
+    or environment-specific configuration. Restart Lantern after changing these values.
+</div>
+
+<h2 class="h5 mt-4">Client Credentials</h2>
+
+@if (_tokenStatus != null)
+{
+    @if (_options.AccessMode == McpAccessMode.Disabled)
+    {
+        <p class="text-secondary">MCP is disabled. Enable it in configuration to manage credentials.</p>
+    }
+    else
+    {
+        <h3 class="h6 mt-3">Restricted Token</h3>
+        @if (_tokenStatus.HasRestrictedToken)
+        {
+            <dl class="row mb-2">
+                <dt class="col-sm-4">Status</dt><dd class="col-sm-8">Active</dd>
+                @if (_tokenStatus.RestrictedTokenIssuedAt.HasValue)
+                {
+                    <dt class="col-sm-4">Issued</dt>
+                    <dd class="col-sm-8">@_tokenStatus.RestrictedTokenIssuedAt.Value.ToString("yyyy-MM-dd HH:mm:ss") UTC</dd>
+                }
+            </dl>
+            @if (_newRestrictedToken != null)
+            {
+                <div class="alert alert-warning" role="alert">
+                    <strong>New token (shown once):</strong><br />
+                    <code>@_newRestrictedToken</code>
+                    <p class="mb-0 mt-1" style="font-size:.8rem">Copy this token now. It will not be shown again.</p>
+                </div>
+            }
+            <form method="post" action="/admin/mcp/actions/regenerate-restricted" data-enhance="false" class="d-inline-flex gap-2 flex-wrap">
+                <AntiforgeryToken />
+                <button class="btn btn-outline-secondary btn-sm" type="submit">Regenerate token</button>
+            </form>
+            <form method="post" action="/admin/mcp/actions/revoke-restricted" data-enhance="false" class="d-inline-flex gap-2">
+                <AntiforgeryToken />
+                <button class="btn btn-outline-danger btn-sm" type="submit">Revoke token</button>
+            </form>
+        }
+        else
+        {
+            <p class="text-secondary">No restricted token issued.</p>
+            @if (_newRestrictedToken != null)
+            {
+                <div class="alert alert-warning" role="alert">
+                    <strong>New token (shown once):</strong><br />
+                    <code>@_newRestrictedToken</code>
+                    <p class="mb-0 mt-1" style="font-size:.8rem">Copy this token now. It will not be shown again.</p>
+                </div>
+            }
+            <form method="post" action="/admin/mcp/actions/generate-restricted" data-enhance="false">
+                <AntiforgeryToken />
+                <button class="btn btn-primary btn-sm" type="submit">Generate token</button>
+            </form>
+        }
+
+        @if (_options.AccessMode == McpAccessMode.Public)
+        {
+            <h3 class="h6 mt-4">Public Token</h3>
+            @if (_options.AllowedIndexes.Count == 0)
+            {
+                <p class="alert alert-warning">Configure at least one allowed index before enabling Public mode.</p>
+            }
+            @if (_tokenStatus.HasPublicToken)
+            {
+                <dl class="row mb-2">
+                    <dt class="col-sm-4">Status</dt><dd class="col-sm-8">Active</dd>
+                    @if (_tokenStatus.PublicTokenIssuedAt.HasValue)
+                    {
+                        <dt class="col-sm-4">Issued</dt>
+                        <dd class="col-sm-8">@_tokenStatus.PublicTokenIssuedAt.Value.ToString("yyyy-MM-dd HH:mm:ss") UTC</dd>
+                    }
+                </dl>
+                @if (_newPublicToken != null)
+                {
+                    <div class="alert alert-warning" role="alert">
+                        <strong>New public token:</strong><br />
+                        <code>@_newPublicToken</code>
+                    </div>
+                }
+                <form method="post" action="/admin/mcp/actions/regenerate-public" data-enhance="false" class="d-inline-flex gap-2 flex-wrap">
+                    <AntiforgeryToken />
+                    <button class="btn btn-outline-secondary btn-sm" type="submit">Regenerate public token</button>
+                </form>
+                <form method="post" action="/admin/mcp/actions/revoke-public" data-enhance="false" class="d-inline-flex gap-2">
+                    <AntiforgeryToken />
+                    <button class="btn btn-outline-danger btn-sm" type="submit">Revoke public token</button>
+                </form>
+            }
+            else
+            {
+                @if (_newPublicToken != null)
+                {
+                    <div class="alert alert-warning" role="alert">
+                        <strong>New public token:</strong><br />
+                        <code>@_newPublicToken</code>
+                    </div>
+                }
+                <div class="alert alert-warning" role="note">
+                    <strong>Warning:</strong> Public MCP access allows anonymous users to obtain a shared
+                    connection token and retrieve indexed content from approved indexes. This content may
+                    be processed by external AI services. Enable this mode only for data intended for the
+                    exposed audience.
+                </div>
+                <form method="post" action="/admin/mcp/actions/generate-public" data-enhance="false">
+                    <AntiforgeryToken />
+                    <button class="btn btn-warning btn-sm" type="submit">Generate public token</button>
+                </form>
+            }
+        }
+    }
+}
+
+<h2 class="h5 mt-4">Rate Limiting</h2>
+<dl class="row">
+    <dt class="col-sm-4">Enabled</dt><dd class="col-sm-8">@(_options.RateLimiting.Enabled ? "Yes" : "No")</dd>
+    <dt class="col-sm-4">Requests/min</dt><dd class="col-sm-8">@_options.RateLimiting.RequestsPerMinute</dd>
+    <dt class="col-sm-4">Max concurrent</dt><dd class="col-sm-8">@_options.RateLimiting.MaxConcurrentRequests</dd>
+</dl>
+
+<h2 class="h5 mt-4">Limits</h2>
+<dl class="row">
+    <dt class="col-sm-4">Max body size</dt><dd class="col-sm-8">@(_options.Limits.MaxRequestBodyBytes / 1024) KB</dd>
+    <dt class="col-sm-4">Max results/query</dt><dd class="col-sm-8">@_options.Limits.MaxSearchResultsPerQuery</dd>
+    <dt class="col-sm-4">Max queries/request</dt><dd class="col-sm-8">@_options.Limits.MaxQueriesPerRequest</dd>
+    <dt class="col-sm-4">Request timeout</dt><dd class="col-sm-8">@_options.Limits.RequestTimeoutSeconds s</dd>
+</dl>
+
+@code {
+    [SupplyParameterFromQuery] public string? NewToken { get; set; }
+    [SupplyParameterFromQuery] public string? Success { get; set; }
+    [SupplyParameterFromQuery] public string? Err { get; set; }
+
+    private McpOptions _options = new();
+    private McpTokenStatus? _tokenStatus;
+    private string? _error;
+    private string? _success;
+    private string? _newRestrictedToken;
+    private string? _newPublicToken;
+    private string GatewayUrl =>
+        Navigation.BaseUri.TrimEnd('/') + "/mcp";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = McpOptionsSnapshot.Value;
+        _error = Err switch
+        {
+            "revoke_failed" => "Token revocation failed. Check server logs.",
+            "generate_failed" => "Token generation failed. Check server logs.",
+            _ => null
+        };
+        _success = Success switch
+        {
+            "revoked_restricted" => "Restricted token revoked.",
+            "revoked_public" => "Public token revoked.",
+            _ => null
+        };
+
+        // Decode newly issued token passed via query parameter (base64url).
+        if (!string.IsNullOrEmpty(NewToken))
+        {
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(
+                    NewToken.Replace('-', '+').Replace('_', '/'));
+                string token = System.Text.Encoding.UTF8.GetString(bytes);
+                if (Success == "generated_restricted") _newRestrictedToken = token;
+                else if (Success == "generated_public") _newPublicToken = token;
+            }
+            catch { }
+        }
+
+        try { _tokenStatus = await TokenService.GetStatusAsync(default); }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load MCP token status.");
+            _tokenStatus = new McpTokenStatus(false, null, false, null);
+        }
+    }
+}

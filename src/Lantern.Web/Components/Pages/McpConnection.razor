@@ -1,0 +1,140 @@
+@page "/integrations/mcp"
+@using Lantern.Core.Mcp
+@using Microsoft.Extensions.Options
+@layout MainLayout
+@inject IOptions<McpOptions> McpOptionsSnapshot
+@inject IMcpTokenService TokenService
+@inject NavigationManager Navigation
+@inject ILogger<McpConnection> Logger
+
+<PageTitle>MCP Integration — Lantern</PageTitle>
+
+@if (!_permitted)
+{
+    <div class="container py-4" style="max-width: 48rem">
+        <h1>MCP Integration</h1>
+        <p>MCP access is not currently available on this Lantern installation.</p>
+        <p><a href="/search">Go to search</a></p>
+    </div>
+}
+else
+{
+    <div class="container py-4" style="max-width: 56rem">
+        <h1>MCP Integration</h1>
+        <p class="lead">
+            Connect AI agents and coding assistants to Lantern's search index using the
+            Model Context Protocol.
+        </p>
+
+        <h2 class="h5 mt-4">Connection Details</h2>
+        <dl class="row">
+            <dt class="col-sm-3">Transport</dt><dd class="col-sm-9">HTTP (Streamable HTTP)</dd>
+            <dt class="col-sm-3">Endpoint</dt>
+            <dd class="col-sm-9"><code>@GatewayUrl</code></dd>
+            <dt class="col-sm-3">Authentication</dt><dd class="col-sm-9">Bearer Token</dd>
+            <dt class="col-sm-3">MCP version</dt><dd class="col-sm-9">2025-03-26</dd>
+        </dl>
+
+        @if (_publicToken != null)
+        {
+            <h2 class="h5 mt-4">Connection Token</h2>
+            <div class="alert alert-secondary" role="note">
+                This token grants read access to the approved search indexes.
+                Treat it like a password — do not share it beyond your intended audience.
+            </div>
+            <div class="mb-3">
+                <code>@_publicToken</code>
+            </div>
+        }
+
+        <h2 class="h5 mt-4">Available Tools</h2>
+        <dl class="row">
+            <dt class="col-sm-3"><code>listIndexes</code></dt>
+            <dd class="col-sm-9">List approved search indexes.</dd>
+            <dt class="col-sm-3"><code>searchInIndexes</code></dt>
+            <dd class="col-sm-9">Search documents by keyword or semantic query.</dd>
+            <dt class="col-sm-3"><code>facetSearch</code></dt>
+            <dd class="col-sm-9">Search for facet values within an index.</dd>
+            @if (_options.AllowDocumentRead)
+            {
+                <dt class="col-sm-3"><code>describeIndex</code></dt>
+                <dd class="col-sm-9">Retrieve index structure and sample documents.</dd>
+            }
+        </dl>
+
+        <h2 class="h5 mt-4">Claude Code Setup</h2>
+        <p>Add Lantern as an MCP server in Claude Code:</p>
+        <pre class="bg-light p-3 rounded border"><code>claude mcp add --transport http lantern @(GatewayUrl) --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
+        <p class="text-secondary" style="font-size:.875rem">
+            Replace <code>YOUR_TOKEN</code> with your Lantern MCP token.
+            Tokens passed on the command line may be retained in shell history.
+            Consider using an environment variable instead.
+        </p>
+        <p>Verify the server is connected:</p>
+        <pre class="bg-light p-3 rounded border"><code>claude mcp list</code></pre>
+
+        <h2 class="h5 mt-4">Codex Setup</h2>
+        <p>Add the following to your Codex configuration (<code>codex.toml</code>):</p>
+        <pre class="bg-light p-3 rounded border"><code>[mcp_servers.lantern]
+url = "@(GatewayUrl)"
+http_headers = &#123; Authorization = "Bearer YOUR_TOKEN" &#125;</code></pre>
+        <p class="text-secondary" style="font-size:.875rem">
+            Merge this into an existing <code>[mcp_servers]</code> table if one already exists.
+            Restart Codex after adding the server.
+        </p>
+
+        <h2 class="h5 mt-4">Generic MCP Client</h2>
+        <pre class="bg-light p-3 rounded border"><code>Transport : HTTP
+Endpoint  : @(GatewayUrl)
+Auth      : Bearer Token
+Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
+        <p class="text-secondary" style="font-size:.875rem">
+            This integration requires an HTTP-capable MCP client.
+            stdio-only clients are not supported.
+            Remote services require network connectivity to this Lantern installation.
+        </p>
+
+        <h2 class="h5 mt-4">Privacy and Security</h2>
+        <ul>
+            <li>This MCP server provides read-only access to indexed search content.</li>
+            <li>Search queries and retrieved passages may be sent to external AI model providers by your client.</li>
+            <li>Revoking a token does not delete information previously retrieved by a connected client.</li>
+            <li>Lantern indexes text extracted from documents; original files are not accessible through MCP.</li>
+        </ul>
+    </div>
+}
+
+@code {
+    private McpOptions _options = new();
+    private bool _permitted;
+    private string? _publicToken;
+    private string GatewayUrl =>
+        (!string.IsNullOrEmpty(_options.ExternalBaseUrl)
+            ? _options.ExternalBaseUrl.TrimEnd('/')
+            : Navigation.BaseUri.TrimEnd('/')) + "/mcp";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = McpOptionsSnapshot.Value;
+
+        bool isPublic = _options.AccessMode == McpAccessMode.Public
+            && _options.ExposeConnectionInfo
+            && _options.AllowedIndexes.Count > 0;
+
+        if (!isPublic)
+        {
+            _permitted = false;
+            return;
+        }
+
+        _permitted = true;
+        try
+        {
+            _publicToken = await TokenService.TryGetPublicTokenAsync(default);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Could not load public MCP token for connection page.");
+        }
+    }
+}

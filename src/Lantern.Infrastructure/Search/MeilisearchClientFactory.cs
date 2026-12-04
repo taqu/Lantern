@@ -59,6 +59,8 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
 
     public MeilisearchClient GetAdminClient() => Get(MeilisearchCredentialRole.Admin);
 
+    public MeilisearchClient GetMcpClient() => Get(MeilisearchCredentialRole.Mcp);
+
     private MeilisearchClient Get(MeilisearchCredentialRole role)
     {
         lock (_gate)

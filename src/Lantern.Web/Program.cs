@@ -1,11 +1,14 @@
+using Lantern.Core.Mcp;
 using Lantern.Core.Search;
 using Lantern.Crawling;
 using Lantern.Embedding;
 using Lantern.Infrastructure;
+using Lantern.Infrastructure.Mcp;
 using Lantern.Web;
 using Lantern.Web.Administration;
 using Lantern.Web.Components;
 using Lantern.Web.DocumentAccess;
+using Lantern.Web.Mcp;
 using Lantern.Web.Setup;
 
 // ── Subcommand detection ──────────────────────────────────────────────────────
@@ -282,6 +285,17 @@ if (subcommand == "meilisearch")
 // ── Normal web application startup ───────────────────────────────────────────
 await app.InitializeAdministrationAsync();
 
+// Initialize MCP feature when access mode is not Disabled.
+{
+    McpOptions mcpOpts = app.Configuration.GetSection(McpOptions.SectionName).Get<McpOptions>() ?? new();
+    if (mcpOpts.AccessMode != McpAccessMode.Disabled)
+    {
+        McpFeatureService mcpFeature = app.Services.GetRequiredService<McpFeatureService>();
+        try { await mcpFeature.EnsureEnabledAsync(CancellationToken.None); }
+        catch (Exception ex) { app.Logger.LogWarning(ex, "MCP feature initialization failed at startup."); }
+    }
+}
+
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
 
@@ -320,6 +334,7 @@ app.UseAntiforgery();
 app.MapHealthEndpoints();
 app.MapAdministrationEndpoints();
 app.MapDocumentAccessEndpoints();
+app.MapMcpEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 

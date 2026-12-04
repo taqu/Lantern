@@ -118,7 +118,11 @@ public sealed class MeilisearchCredentialManager : IMeilisearchCredentialManager
         foreach (RolePolicy policy in RolePolicy.All)
         {
             string? value = await _secretStore.TryReadAsync(policy.SecretName, ct);
-            if (string.IsNullOrEmpty(value)) return false;
+            if (string.IsNullOrEmpty(value))
+            {
+                if (policy.Optional) continue; // optional roles may be absent on existing installs
+                return false;
+            }
             _credentials[policy.Role] = new MeilisearchCredential(policy.Role, value, null, null);
         }
         return true;
@@ -202,7 +206,8 @@ public sealed class MeilisearchCredentialManager : IMeilisearchCredentialManager
         string Description,
         string SecretName,
         IReadOnlyList<KeyAction> Actions,
-        IReadOnlyList<string> Indexes)
+        IReadOnlyList<string> Indexes,
+        bool Optional = false)
     {
         public static readonly IReadOnlyList<RolePolicy> All =
         [
@@ -246,6 +251,19 @@ public sealed class MeilisearchCredentialManager : IMeilisearchCredentialManager
                     // them on index-scoped keys (index_scoped_api_key_with_global_action).
                 ],
                 Indexes: ["lantern-*"]),
+
+            new(MeilisearchCredentialRole.Mcp,
+                Name: "Lantern Internal MCP",
+                Description: "Read-only upstream credential for Lantern MCP Gateway. Never exposed to external clients.",
+                SecretName: "meili-mcp-key",
+                Actions:
+                [
+                    KeyAction.Search,
+                    KeyAction.IndexesGet,
+                    KeyAction.DocumentsGet,
+                ],
+                Indexes: ["lantern-*"],
+                Optional: true),
         ];
     }
 }
