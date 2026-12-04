@@ -194,7 +194,7 @@ public sealed class SimilarDocumentService : ISimilarDocumentService
                 Embedder = _hybrid.EmbedderName,
                 Limit = _options.CandidateLimitPerSource,
                 Filter = filter,
-                RankingScoreThreshold = _options.RankingScoreThreshold,
+                RankingScoreThreshold = (decimal)_options.RankingScoreThreshold,
                 ShowRankingScore = true,
                 RetrieveVectors = false,
                 AttributesToRetrieve = ["id", "documentId", "title", "content", "uri", "categoryIds", "sourceLocation"],
