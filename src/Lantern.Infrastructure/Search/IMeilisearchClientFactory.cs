@@ -37,4 +37,10 @@ public interface IMeilisearchClientFactory
     /// Never expose this client's key to external callers.
     /// </summary>
     MeilisearchClient GetMcpClient();
+
+    /// <summary>
+    /// Exact-ID document retrieval client for authorized previews.
+    /// Actions: <c>documents.get</c>. Never expose this client's key to browsers.
+    /// </summary>
+    MeilisearchClient GetPreviewClient();
 }

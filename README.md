@@ -14,6 +14,7 @@ local AI-powered semantic search — entirely offline, with no cloud dependencie
 - Full-text keyword search (Meilisearch)
 - Hybrid search — keyword + local semantic embeddings (Granite 97M)
 - Administrator-managed search categories
+- Document preview panel: native PDF/image view and extracted text, starting at the matching passage
 - Document extraction: PDF, DOCX, XLSX, PPTX, legacy DOC/XLS/PPT (Office 97–2003), OpenDocument ODT/ODS/ODP (plus OTT/OTS/OTP templates), HTML, plain text
 - Windows Service support
 - Offline operation — no internet required after installation
@@ -54,6 +55,13 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service
 | [operations.md](docs/operations.md) | Operations reference |
 | [backup-recovery.md](docs/backup-recovery.md) | Backup and restore |
 | [security.md](docs/security.md) | Security model |
+| [Document preview](docs/document-preview.md) / [日本語](docs/document-preview.ja.md) | Previewing search results, access requirements, configuration |
+| [Source locations](docs/source-locations.md) / [日本語](docs/source-locations.ja.md) | Pages, slides, worksheet ranges, lines and sections of search results; refreshing older indexes |
+| [Matching passages](docs/matching-passages.md) / [日本語](docs/matching-passages.ja.md) | Expanding a result into its other relevant passages; policy, limits, access |
+| [Desktop Helper](docs/desktop-helper.md) / [日本語](docs/desktop-helper.ja.md) | Optional per-user helper: open originals, reveal in folder, open in VS Code |
+| [Desktop integration](docs/desktop-integration.md) / [日本語](docs/desktop-integration.ja.md) | Administrator setup, authorization and launch-ticket protocol |
+| [Passage retrieval](docs/passage-retrieval.md) / [日本語](docs/passage-retrieval.ja.md) | Developer reference: document-scoped search, query vector reuse, deduplication |
+| [Source location model](docs/source-location-model.md) / [日本語](docs/source-location-model.ja.md) | Developer reference: location model, provenance, index fields, migration |
 | [deployment.ja.md](docs/deployment.ja.md) | インストール、管理、HTTPS、トラブルシューティング |
 | [dependencies.md](docs/dependencies.md) | Third-party components and licenses |
 | [Release](docs/release.md) / [日本語](docs/release.ja.md) | Building and verifying release packages |

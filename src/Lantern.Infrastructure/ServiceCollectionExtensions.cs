@@ -1,11 +1,13 @@
 using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
 using Lantern.Core.DocumentAccess;
+using Lantern.Core.DocumentPreview;
 using Lantern.Core.Extraction;
 using Lantern.Core.Jobs;
 using Lantern.Core.Mcp;
 using Lantern.Core.Search;
 using Lantern.Infrastructure.DocumentAccess;
+using Lantern.Infrastructure.DocumentPreview;
 using Lantern.Infrastructure.Extraction;
 using Lantern.Infrastructure.Mcp;
 using Lantern.Infrastructure.Persistence;
@@ -39,6 +41,14 @@ public static class ServiceCollectionExtensions
             configuration.GetSection(SecretStoreOptions.SectionName));
         services.Configure<DocumentAccessOptions>(
             configuration.GetSection(DocumentAccessOptions.SectionName));
+        services.AddOptions<DocumentPreviewOptions>()
+            .Bind(configuration.GetSection(DocumentPreviewOptions.SectionName))
+            .Validate(o => o.GetValidationError() == null, "Invalid DocumentPreview configuration.")
+            .ValidateOnStart();
+        services.AddOptions<MatchingPassageOptions>()
+            .Bind(configuration.GetSection(MatchingPassageOptions.SectionName))
+            .Validate(o => o.GetValidationError() == null, "Invalid MatchingPassages configuration.")
+            .ValidateOnStart();
         services.AddOptions<McpOptions>()
             .Bind(configuration.GetSection(McpOptions.SectionName))
             .Validate(o => o.GetValidationError() == null, "Invalid Mcp configuration.");
@@ -66,8 +76,15 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<MeilisearchOptions>>().Value));
 
         services.AddSingleton<IDocumentAccessService, DocumentAccessService>();
+        services.AddSingleton<Lantern.Core.Desktop.IDesktopSourceResolver, Lantern.Infrastructure.Desktop.DesktopSourceResolver>();
+        services.AddSingleton<IDocumentContentStore, MeilisearchDocumentContentStore>();
+        services.AddSingleton<IDocumentPreviewService, DocumentPreviewService>();
         services.AddSingleton<IMcpTokenService, McpTokenService>();
         services.AddSingleton<McpFeatureService>();
+        // Document-scoped passage retrieval is provided by the search engine integration itself.
+        services.AddSingleton<IDocumentPassageSearch>(sp =>
+            sp.GetRequiredService<ISearchService>() as IDocumentPassageSearch ?? new UnavailablePassageSearch());
+        services.AddSingleton<IMatchingPassageService, MatchingPassageService>();
 
         services.AddSingleton<ISearchService>(sp =>
         {

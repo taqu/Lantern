@@ -1,0 +1,155 @@
+/* Matching passages of one search result (UX-7). */
+.passages {
+    margin-top: 0.6rem;
+    padding: 0.6rem 0 0.2rem 0.85rem;
+    border-left: 2px solid var(--border);
+}
+
+.passages-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem 1rem;
+    margin-bottom: 0.4rem;
+}
+
+.passages-title {
+    margin: 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+}
+
+.passages-count {
+    font-weight: 400;
+}
+
+.passages-order {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+
+.passages-order-btn {
+    font-size: 0.75rem;
+    font-family: var(--font-body);
+    padding: 0.1rem 0.55rem;
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    cursor: pointer;
+}
+
+.passages-order-btn + .passages-order-btn {
+    border-left: 1px solid var(--border);
+}
+
+.passages-order-btn.active {
+    color: var(--accent);
+    font-weight: 600;
+    background-color: var(--hover);
+}
+
+.passages-order-btn:focus-visible,
+.passages-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.passages-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.passage {
+    min-width: 0;
+}
+
+.passage-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0.15rem;
+}
+
+.passage-badge {
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.05rem 0.4rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+}
+
+.passage-snippet {
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.passage-snippet ::deep .search-highlight,
+.passage-snippet .search-highlight {
+    font-weight: 700;
+}
+
+/* Same look as the result card's action buttons (.copy-btn is scoped to the search page). */
+.passage-preview {
+    display: inline-block;
+    margin-top: 0.3rem;
+    font-size: 0.75rem;
+    font-family: var(--font-body);
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    background: transparent;
+    cursor: pointer;
+    line-height: 1.5;
+}
+
+.passage-preview:hover {
+    background-color: var(--hover);
+    color: var(--text);
+}
+
+.passage-preview:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.passages-status {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.passages-status--error {
+    color: var(--text);
+}
+
+.passages-note {
+    margin: 0.4rem 0 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.passages-link {
+    margin-top: 0.4rem;
+    padding: 0.1rem 0.2rem;
+    font-size: 0.8rem;
+    font-family: var(--font-body);
+    color: var(--link);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    text-decoration: underline;
+}

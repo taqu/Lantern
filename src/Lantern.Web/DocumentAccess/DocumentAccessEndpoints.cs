@@ -32,6 +32,7 @@ public static class DocumentAccessEndpoints
         HttpContext ctx,
         CancellationToken ct)
     {
+        // Authorization runs on every request, including range and conditional requests.
         DocumentAccessOutcome outcome = await service.ResolveAsync(encodedId, preferAttachment, ct);
 
         if (!outcome.IsSuccess)
@@ -57,10 +58,18 @@ public static class DocumentAccessEndpoints
         string filePath = outcome.FilePath!;
         string contentType = outcome.ContentType!;
         string fileName = outcome.FileName!;
-        bool isAttachment = preferAttachment || !InlineContentTypes.IsInline(Path.GetExtension(filePath));
+        bool isAttachment = !outcome.IsInline;
 
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
         ctx.Response.Headers["Cache-Control"] = "no-store, private";
+
+        // The preview panel embeds inline PDFs from the Lantern origin. Permit same-origin
+        // framing for that single response type only; everything else stays X-Frame-Options: DENY.
+        if (outcome.IsInline && string.Equals(contentType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+            ctx.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'self'";
+        }
 
         string encodedFileName = Uri.EscapeDataString(fileName);
         string disposition = isAttachment

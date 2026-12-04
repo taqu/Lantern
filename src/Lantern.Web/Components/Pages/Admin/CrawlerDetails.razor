@@ -10,6 +10,7 @@
 @inject PathTestService PathTest
 @inject NavigationManager Nav
 @inject ILogger<CrawlerDetails> Logger
+@inject Microsoft.Extensions.Options.IOptions<Lantern.Core.Desktop.DesktopIntegrationOptions> DesktopOptions
 
 <PageTitle>@(_item?.Definition.Name ?? "Crawler") · Lantern Administration</PageTitle>
 
@@ -113,6 +114,10 @@ else if (_item != null)
             <dd class="col-sm-9">@(profile?.MaxFileSizeMB ?? 100) MB</dd>
             <dt class="col-sm-3">Max Concurrent</dt>
             <dd class="col-sm-9">@(profile?.MaxConcurrentFiles ?? 2)</dd>
+            <dt class="col-sm-3">Document Access</dt>
+            <dd class="col-sm-9">@(profile?.AllowDocumentAccess == true ? "Allowed" : "Not allowed")</dd>
+            <dt class="col-sm-3">Desktop Helper</dt>
+            <dd class="col-sm-9">@(profile?.AllowDesktopAccess == true ? "Allowed" : "Not allowed")@(profile?.AllowDesktopAccess == true && !DesktopOptions.Value.Enabled ? " (desktop integration is disabled in configuration)" : "")</dd>
             <dt class="col-sm-3">Created</dt>
             <dd class="col-sm-9">@def.CreatedAt.ToLocalTime().ToString("g")</dd>
             <dt class="col-sm-3">Updated</dt>
@@ -133,6 +138,20 @@ else if (_item != null)
         </div>
         <p class="form-text mt-1">Verifies the server process can access the directory without modifying files or the search index.
             Browser credentials do not grant server access to UNC shares — the Lantern process identity is used.</p>
+
+        @if (profile?.AllowDesktopAccess == true)
+        {
+            <h2 class="h5 mt-4" id="desktop-helper-heading">Desktop Helper</h2>
+            <p class="small mb-1">Each user approves a local folder for this crawler in their own Lantern Desktop Helper. The folder must contain the same files as the root directory above (for example the same share or a synchronized copy). Lantern never sends absolute server paths to the Helper.</p>
+            <dl class="row small mb-1">
+                <dt class="col-sm-3">Server ID</dt>
+                <dd class="col-sm-9"><code>@DesktopOptions.Value.ServerId</code></dd>
+                <dt class="col-sm-3">Root ID</dt>
+                <dd class="col-sm-9"><code>@Id.ToString("D")</code></dd>
+            </dl>
+            <p class="small mb-0">Command for each user (replace the folder):</p>
+            <pre class="small mb-0"><code>lantern-helper root add --server @DesktopOptions.Value.ServerId --root-id @Id.ToString("D") --path "&lt;local folder&gt;"</code></pre>
+        }
     }
 
     <h2 class="h5 mt-4">Execution</h2>
@@ -204,6 +223,44 @@ else if (_item != null)
         <button class="btn btn-primary mt-2" @onclick="RunAsync" disabled="@_busy">Run Now</button>
     }
 
+    @if (_locationScope is { } scope && def.Enabled && hasConfig)
+    {
+        <section class="mt-4" aria-labelledby="source-locations-heading">
+            <h2 class="h6" id="source-locations-heading">Source locations</h2>
+            @if (scope.OutdatedSources == 0)
+            {
+                <p class="text-muted small mb-0">
+                    All @scope.IndexedSources indexed @(isWeb ? "pages" : "files") have structured source locations
+                    @(scope.MarkedForRefresh > 0 ? $"({scope.MarkedForRefresh} more are queued for the next run)" : "").
+                </p>
+            }
+            else
+            {
+                <p class="small mb-2">
+                    @scope.OutdatedSources of @scope.IndexedSources indexed @(isWeb ? "pages" : "files") were indexed before
+                    structured source locations (pages, slides, worksheet ranges, lines and sections). They remain searchable;
+                    refreshing re-extracts them from their @(isWeb ? "web pages (they are fetched again)" : "original files")
+                    in a normal crawl job. Unchanged passages keep their embeddings.
+                </p>
+                @if (_confirmRefresh)
+                {
+                    <div class="alert alert-warning small" role="alert">
+                        Re-extract @scope.OutdatedSources @(isWeb ? "pages" : "files") now? This runs as a crawl job that can be cancelled;
+                        anything not processed stays queued for the next run.
+                        <div class="mt-2">
+                            <button class="btn btn-warning btn-sm me-2" @onclick="RefreshLocationsAsync" disabled="@_busy">Refresh @scope.OutdatedSources</button>
+                            <button class="btn btn-secondary btn-sm" @onclick="() => _confirmRefresh = false">Cancel</button>
+                        </div>
+                    </div>
+                }
+                else if (_activeJob?.Status != JobStatus.Running && _activeJob?.Status != JobStatus.Pending)
+                {
+                    <button class="btn btn-outline-primary btn-sm" @onclick="() => _confirmRefresh = true" disabled="@_busy">Refresh source locations&hellip;</button>
+                }
+            }
+        </section>
+    }
+
     @if (_runMessage != null)
     {
         <div class="alert @(_runError ? "alert-danger" : "alert-success") mt-3" role="@(_runError ? "alert" : "status")">
@@ -239,6 +296,41 @@ else if (_item != null)
     private bool _runError;
     private PeriodicTimer? _pollTimer;
     private readonly CancellationTokenSource _cts = new();
+    private SourceLocationRefreshScope? _locationScope;
+    private bool _confirmRefresh;
+
+    private async Task RefreshLocationsAsync()
+    {
+        _busy = true;
+        _runMessage = null;
+        try
+        {
+            SourceLocationRefreshResult result = await Management.RefreshSourceLocationsAsync(Id);
+            _confirmRefresh = false;
+            if (result.Job.Status == JobSubmissionStatus.Submitted && result.Job.JobId.HasValue)
+            {
+                Nav.NavigateTo($"/admin/jobs/{result.Job.JobId.Value}");
+                return;
+            }
+            _runError = true;
+            _runMessage = result.Job.Status switch
+            {
+                JobSubmissionStatus.AlreadyActive => "This crawler already has an active or pending job. Try again when it finishes.",
+                JobSubmissionStatus.Disabled => "This crawler is disabled.",
+                _ => result.MarkedSources > 0
+                    ? $"{result.MarkedSources} sources were queued but the crawl could not be started; they will be processed by the next run."
+                    : "Could not start the refresh."
+            };
+            _locationScope = await Management.GetSourceLocationScopeAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to refresh source locations for crawler {Id}", Id);
+            _runMessage = "Could not refresh source locations. Check server logs.";
+            _runError = true;
+        }
+        finally { _busy = false; }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -247,6 +339,7 @@ else if (_item != null)
             _item = await Management.GetAsync(Id);
             if (_item == null) { _notFound = true; return; }
             _activeJob = await Jobs.GetActiveJobForCrawlerAsync(Id);
+            _locationScope = await Management.GetSourceLocationScopeAsync(Id);
         }
         catch (Exception ex) when (ex is not UnauthorizedAccessException)
         {

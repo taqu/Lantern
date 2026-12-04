@@ -28,6 +28,13 @@ public sealed record SearchChunk
     [JsonPropertyName("endLine")] public int? EndLine { get; init; }
     [JsonPropertyName("categoryIds")] public string[] CategoryIds { get; init; } = [];
 
+    /// <summary>Structured source location (UX-6). Not searchable and not part of the embedding template.</summary>
+    [JsonPropertyName("sourceLocation"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DocumentSourceLocation? SourceLocation { get; init; }
+    /// <summary><see cref="SourceLocationSchema.CurrentVersion"/> when written by UX-6 or later; absent on legacy records.</summary>
+    [JsonPropertyName("sourceLocationVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? SourceLocationVersion { get; init; }
+    /// <summary>Packed <see cref="SourceLineSpan"/> triples mapping content lines to source lines or rows.</summary>
+    [JsonPropertyName("sourceSpans"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int[]? SourceSpans { get; init; }
+
     public SearchChunk WithDocumentMetadata(SearchDocument document) => this with
     {
         Title = document.Title,

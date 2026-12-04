@@ -78,6 +78,7 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         LastIndexedAt = e.LastIndexedAt,
         SyncStatus = Enum.Parse<CrawlSyncStatus>(e.SyncStatus),
         LastError = e.LastError,
+        SourceLocationVersion = e.SourceLocationVersion,
         PendingMeilisearchTaskUid = e.PendingMeilisearchTaskUid
     };
 
@@ -92,6 +93,7 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         LastIndexedAt = s.LastIndexedAt,
         SyncStatus = s.SyncStatus.ToString(),
         LastError = s.LastError,
+        SourceLocationVersion = s.SourceLocationVersion,
         PendingMeilisearchTaskUid = s.PendingMeilisearchTaskUid
     };
 
@@ -104,6 +106,7 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         e.LastIndexedAt = s.LastIndexedAt;
         e.SyncStatus = s.SyncStatus.ToString();
         e.LastError = s.LastError;
+        e.SourceLocationVersion = s.SourceLocationVersion;
         e.PendingMeilisearchTaskUid = s.PendingMeilisearchTaskUid;
     }
 }

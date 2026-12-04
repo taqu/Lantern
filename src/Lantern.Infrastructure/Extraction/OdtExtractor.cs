@@ -34,7 +34,7 @@ public sealed class OdtExtractor : IDocumentExtractor
             XElement? body = content.Root.Element(OdfNamespaces.OfficeNs + "body");
             XElement? textBody = body?.Element(OdfNamespaces.OfficeNs + "text");
             if (textBody is not null)
-                ExtractBlocks(textBody, blocks, currentSection: null, cancellationToken);
+                ExtractBlocks(textBody, blocks, currentSection: null, new HeadingTracker(), cancellationToken);
         }
 
         string title = !string.IsNullOrEmpty(meta.Title)
@@ -55,7 +55,7 @@ public sealed class OdtExtractor : IDocumentExtractor
     }
 
     private static void ExtractBlocks(XElement container, List<ExtractedBlock> blocks,
-        string? currentSection, CancellationToken cancellationToken)
+        string? currentSection, HeadingTracker headings, CancellationToken cancellationToken)
     {
         foreach (XElement element in container.Elements())
         {
@@ -76,8 +76,9 @@ public sealed class OdtExtractor : IDocumentExtractor
                             int level = ParseHeadingLevel(element);
                             text = TextNormalizer.Normalize(text);
                             if (level <= 2) currentSection = text;
+                            headings.Enter(level, text);
                             blocks.Add(new ExtractedBlock(BlockType.Heading, text,
-                                SectionTitle: currentSection, HeadingLevel: level));
+                                SectionTitle: currentSection, HeadingLevel: level, HeadingPath: headings.Path));
                             break;
                         }
                     case "p":
@@ -86,7 +87,7 @@ public sealed class OdtExtractor : IDocumentExtractor
                             if (text.Length == 0) continue;
                             text = TextNormalizer.Normalize(text);
                             blocks.Add(new ExtractedBlock(BlockType.Paragraph, text,
-                                SectionTitle: currentSection));
+                                SectionTitle: currentSection, HeadingPath: headings.Path));
                             break;
                         }
                     case "list":
@@ -95,16 +96,16 @@ public sealed class OdtExtractor : IDocumentExtractor
                             if (!string.IsNullOrWhiteSpace(listText))
                                 blocks.Add(new ExtractedBlock(BlockType.List,
                                     TextNormalizer.NormalizeAll(listText),
-                                    SectionTitle: currentSection));
+                                    SectionTitle: currentSection, HeadingPath: headings.Path));
                             break;
                         }
                     case "section":
                         // Named sections group content — descend without emitting a block.
-                        ExtractBlocks(element, blocks, currentSection, cancellationToken);
+                        ExtractBlocks(element, blocks, currentSection, headings, cancellationToken);
                         break;
                     default:
                         // Includes text:soft-page-break, bookmarks, etc. Descend for safety.
-                        ExtractBlocks(element, blocks, currentSection, cancellationToken);
+                        ExtractBlocks(element, blocks, currentSection, headings, cancellationToken);
                         break;
                 }
             }
@@ -114,7 +115,7 @@ public sealed class OdtExtractor : IDocumentExtractor
                 if (!string.IsNullOrWhiteSpace(tableText))
                     blocks.Add(new ExtractedBlock(BlockType.Table,
                         TextNormalizer.NormalizeAll(tableText),
-                        SectionTitle: currentSection));
+                        SectionTitle: currentSection, HeadingPath: headings.Path));
             }
         }
     }

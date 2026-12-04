@@ -13,4 +13,6 @@ public sealed class CrawledFileState
     public string SyncStatus { get; set; } = "Indexed";
     public string? LastError { get; set; }
     public int? PendingMeilisearchTaskUid { get; set; }
+    // Source location schema version of the indexed passages (0 = written before UX-6).
+    public int SourceLocationVersion { get; set; }
 }

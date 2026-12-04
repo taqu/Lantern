@@ -47,6 +47,10 @@ All HTTP responses include the following headers:
 HSTS is enabled for HTTPS requests when `Security:RequireHttps=true`, with the
 ASP.NET Core default loopback exclusions.
 
+Exception: inline PDF responses from `/documents/{id}/open` use `X-Frame-Options: SAMEORIGIN`
+and `Content-Security-Policy: frame-ancestors 'self'` so the document preview panel can
+embed them. No other response may be framed.
+
 ## HTTPS deployment
 
 Release packages use the `Production` environment by default. Local or isolated
@@ -153,6 +157,34 @@ The file crawler enforces the following:
 - Meilisearch filter expressions are constructed from server-controlled field names only. User-supplied values (category keys, source types) are escaped via `EscapeFilterValue` before embedding in filter strings.
 - Search result titles, paths, and snippets are rendered as plain text in Blazor components — HTML encoding is applied automatically by Razor; no raw `@Html.Raw` is used.
 - External source URLs are validated by `UrlValidator.IsSafeDisplayUrl` before rendering as hyperlinks.
+
+## Document Access and Preview
+
+Matching passages (expanding a search result into its other relevant passages) are indexed text
+beyond the snippet and follow the extracted-text preview policy on every expansion. They use
+server-held search context only; document identifiers are authorized before use and the
+`documentId` filter is built on the server. See [matching-passages.md](matching-passages.md).
+
+Source locations shown in search results (pages, slides, worksheet ranges, lines, sections) are
+metadata of the result and grant no access. The preview API accepts no location parameters:
+locations are derived from the authorized passage, stored values are validated before use, web
+section links are built only from anchors that exist in the indexed page and only for HTTP(S)
+URLs, and all location text is rendered with normal Razor encoding. See
+[source-locations.md](source-locations.md).
+
+Original files (`/documents/{id}/open`, `/download`) and extended document text
+(`/documents/{id}/preview` and the search page preview panel) are only served when
+`DocumentAccess:Enabled` is `true` and the indexing file crawler has *Allow document
+access* enabled. Every request is re-authorized against the database: the file must still
+exist inside the crawler root, and paths that pass through a reparse point (symbolic link,
+junction, mount point) are rejected. Preview never accepts paths or URLs, verifies that a
+requested passage belongs to the requested document, and returns
+`Cache-Control: no-store, private`. Extracted content is always rendered as encoded text.
+Web page text requires the separate `DocumentPreview:AllowWebContentPreview` opt-in.
+
+Indexed passages are read with the **Lantern Document Preview** Meilisearch key, which holds
+only `documents.get`; it is never exposed to browsers. See
+[document-preview.md](document-preview.md).
 
 ## Search Access Model (v1.0 Limitation)
 

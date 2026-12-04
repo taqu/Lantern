@@ -34,6 +34,8 @@ public sealed class PptxExtractor : IDocumentExtractor
         for (int i = 0; i < slideshow.Slides.Count; i++)
         {
             ToxySlide slide = slideshow.Slides[i];
+            // Toxy returns slides in presentation order (p:sldIdLst), including hidden slides; empty
+            // slides are skipped below without renumbering, so slide numbers stay one-based positions.
             int slideNumber = i + 1;
             if (slide?.Texts == null || slide.Texts.Count == 0) continue;
 
@@ -58,9 +60,9 @@ public sealed class PptxExtractor : IDocumentExtractor
             {
                 // Heading block for slide title if available
                 if (!string.IsNullOrEmpty(slideTitle))
-                    blocks.Add(new ExtractedBlock(BlockType.Heading, slideTitle, SlideNumber: slideNumber, HeadingLevel: 2, SectionTitle: slideTitle));
+                    blocks.Add(new ExtractedBlock(BlockType.Heading, slideTitle, SlideNumber: slideNumber, HeadingLevel: 2, SectionTitle: slideTitle, SlideTitle: slideTitle));
 
-                blocks.Add(new ExtractedBlock(BlockType.Paragraph, slideText, SlideNumber: slideNumber, SectionTitle: slideTitle));
+                blocks.Add(new ExtractedBlock(BlockType.Paragraph, slideText, SlideNumber: slideNumber, SectionTitle: slideTitle, SlideTitle: slideTitle));
             }
         }
 

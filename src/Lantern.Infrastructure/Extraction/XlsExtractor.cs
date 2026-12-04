@@ -89,6 +89,7 @@ public sealed class XlsExtractor : IDocumentExtractor
                 if (row == null) continue;
 
                 List<string> cellTexts = new List<string>();
+                int firstPopulated = 0, lastPopulated = 0; // one-based original columns
                 int lastCol = Math.Min((int)row.LastCellNum, MaxCellsPerRow);
                 for (int c = row.FirstCellNum; c < lastCol; c++)
                 {
@@ -103,6 +104,8 @@ public sealed class XlsExtractor : IDocumentExtractor
                         cellText = cellText.Substring(0, MaxCellTextLength);
 
                     cellTexts.Add(cellText);
+                    if (firstPopulated == 0) firstPopulated = c + 1;
+                    lastPopulated = c + 1;
                 }
 
                 if (cellTexts.Count == 0) continue;
@@ -115,8 +118,15 @@ public sealed class XlsExtractor : IDocumentExtractor
                     Text: rowText,
                     SheetName: sheetName,
                     SectionTitle: sheetName,
+                    // Legacy flat field (rows); kept for compatibility with pre-UX-6 readers.
                     StartLine: r + 1,
-                    EndLine: r + 1));
+                    EndLine: r + 1,
+                    // Every line of the row text (a cell may contain line breaks) is original row r + 1.
+                    LineMap: new BlockLineMap(
+                        Enumerable.Repeat(r + 1, BlockLineMap.CountLines(rowText)).ToArray(),
+                        Enumerable.Repeat(firstPopulated, BlockLineMap.CountLines(rowText)).ToArray(),
+                        Enumerable.Repeat(lastPopulated, BlockLineMap.CountLines(rowText)).ToArray(),
+                        verbatim: true)));
             }
         }
 

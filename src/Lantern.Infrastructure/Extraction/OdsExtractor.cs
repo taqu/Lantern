@@ -52,11 +52,14 @@ public sealed class OdsExtractor : IDocumentExtractor
                     cancellationToken.ThrowIfCancellationRequested();
                     string sheetName = table.Attribute(OdfNamespaces.TableNs + "name")?.Value ?? "Sheet";
                     worksheetNames.Add(sheetName);
-                    string sheetText = BuildSheetText(sheetName, table, cancellationToken);
+                    SheetLineMapBuilder lineMap = new();
+                    string sheetText = BuildSheetText(sheetName, table, lineMap, cancellationToken);
                     if (!string.IsNullOrWhiteSpace(sheetText))
-                        blocks.Add(new ExtractedBlock(BlockType.Table,
-                            TextNormalizer.NormalizeAll(sheetText),
-                            SheetName: sheetName));
+                    {
+                        string normalized = TextNormalizer.NormalizeAll(sheetText);
+                        blocks.Add(new ExtractedBlock(BlockType.Table, normalized,
+                            SheetName: sheetName, LineMap: lineMap.Build(normalized)));
+                    }
                 }
             }
         }
@@ -79,10 +82,11 @@ public sealed class OdsExtractor : IDocumentExtractor
         };
     }
 
-    private static string BuildSheetText(string sheetName, XElement table, CancellationToken cancellationToken)
+    private static string BuildSheetText(string sheetName, XElement table, SheetLineMapBuilder lineMap, CancellationToken cancellationToken)
     {
         StringBuilder sb = new StringBuilder();
         sb.Append('[').Append(sheetName).Append(']').Append('\n');
+        lineMap.AddSyntheticLines(BlockLineMap.CountLines(sheetName));
 
         int logicalRow = 0;
         int rowsEmitted = 0;
@@ -121,6 +125,8 @@ public sealed class OdsExtractor : IDocumentExtractor
                 cellsEmitted++;
                 if (cellsEmitted >= MaxNonEmptyCellsPerSheet) { truncated = true; break; }
             }
+            // Logical (repeat-expanded) coordinates; a repeated non-empty row is recorded at its first row.
+            lineMap.AddRow(startRow, lineBuilder.ToString(), cellValues.FindIndex(v => v.Length > 0) + 1, lastNonEmpty + 1);
             lineBuilder.Append('\n');
             sb.Append(lineBuilder);
             rowsEmitted++;
@@ -130,7 +136,11 @@ public sealed class OdsExtractor : IDocumentExtractor
             if (sb.Length >= MaxTextBytesPerSheet) truncated = true;
         }
 
-        if (truncated) sb.Append("… (truncated)\n");
+        if (truncated)
+        {
+            sb.Append("… (truncated)\n");
+            lineMap.AddSyntheticLines(1);
+        }
         return sb.ToString();
     }
 

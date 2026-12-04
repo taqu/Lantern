@@ -64,7 +64,7 @@ public sealed class PptExtractor : IDocumentExtractor
             if (IsLikelyEncrypted(storage, data))
                 throw new InvalidOperationException("DOC_ENCRYPTED: Presentation is password-protected");
 
-            WalkState state = new WalkState();
+            WalkState state = new WalkState { SlideOrder = PptSlideOrder.Read(storage, data) };
             WalkRecords(data, 0, data.Length, state, depth: 0, cancellationToken);
 
             List<ExtractedBlock> blocks = state.Blocks;
@@ -99,7 +99,13 @@ public sealed class PptExtractor : IDocumentExtractor
 
     private sealed class WalkState
     {
+        // Sequential count of SlideContainer records in stream order (pre-UX-6 numbering; still used for
+        // the legacy notes section title so indexed text is unchanged).
         public int SlideNumber { get; set; } = 0;
+        // Presentation-order slide numbers keyed by SlideContainer stream offset, when resolvable.
+        public IReadOnlyDictionary<int, int>? SlideOrder { get; init; }
+        // One-based presentation slide of the current SlideContainer; null when not known.
+        public int? PresentationSlide { get; set; }
         public bool InNotes { get; set; } = false;
         public bool InMaster { get; set; } = false;
         public bool InSlideListWithText { get; set; } = false;
@@ -139,6 +145,8 @@ public sealed class PptExtractor : IDocumentExtractor
                 {
                     case RtSlide:
                         state.SlideNumber++;
+                        state.PresentationSlide = state.SlideOrder != null && state.SlideOrder.TryGetValue(i, out int presentationSlide)
+                            ? presentationSlide : null;
                         state.InNotes = false;
                         state.InMaster = false;
                         break;
@@ -156,6 +164,8 @@ public sealed class PptExtractor : IDocumentExtractor
 
                 WalkRecords(data, bodyStart, bodyEnd, state, depth + 1, ct);
 
+                // Text after a slide container is not part of that slide.
+                if (recType == RtSlide) state.PresentationSlide = null;
                 state.InNotes = prevInNotes;
                 state.InMaster = prevInMaster;
                 state.InSlideListWithText = prevInSlwt;
@@ -221,6 +231,10 @@ public sealed class PptExtractor : IDocumentExtractor
 
         int slide = state.SlideNumber > 0 ? state.SlideNumber : 1;
         string? sectionTitle = state.InNotes ? $"Slide {slide} Notes" : null;
+        // Source location: the presentation-order slide when the persist directory could be resolved;
+        // otherwise the stream-order count (pre-UX-6 behaviour). Text outside any slide (master or
+        // document-level text before the first slide) has no slide number instead of slide 1.
+        int? location = state.SlideOrder != null ? state.PresentationSlide : (state.SlideNumber > 0 ? state.SlideNumber : null);
 
         foreach (string paragraph in SplitParagraphs(raw))
         {
@@ -230,7 +244,8 @@ public sealed class PptExtractor : IDocumentExtractor
                 Type: BlockType.Paragraph,
                 Text: normalized,
                 SectionTitle: sectionTitle,
-                SlideNumber: slide));
+                SlideNumber: location,
+                IsSpeakerNotes: state.InNotes));
             state.TotalChars += normalized.Length;
         }
     }

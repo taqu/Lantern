@@ -149,6 +149,7 @@ if (!isCommandMode)
 builder.Services.AddLanternInfrastructure(builder.Configuration);
 builder.Services.AddLanternCrawling(builder.Configuration);
 builder.AddLanternAdministration(requireHttps);
+Lantern.Web.Desktop.DesktopEndpoints.AddLanternDesktopIntegration(builder);
 
 if (!isCommandMode)
 {
@@ -177,7 +178,11 @@ if (!isCommandMode)
         {
             builder.Services.AddLanternEmbedding(builder.Configuration);
             if (hybridEnabled)
+            {
                 builder.Services.AddHostedService<EmbedderSetupService>();
+                // UX-7: one query embedding per search context for matching passage expansion.
+                builder.Services.AddSingleton<Lantern.Infrastructure.Search.IQueryEmbeddingProvider, Lantern.Web.Search.QueryEmbeddingClient>();
+            }
         }
         else
         {
@@ -334,6 +339,8 @@ app.UseAntiforgery();
 app.MapHealthEndpoints();
 app.MapAdministrationEndpoints();
 app.MapDocumentAccessEndpoints();
+app.MapDocumentPreviewEndpoints();
+Lantern.Web.Desktop.DesktopEndpoints.MapDesktopEndpoints(app);
 app.MapMcpEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();

@@ -27,6 +27,8 @@ public sealed class CrawlerFormModel
 
     public bool AllowDocumentAccess { get; set; } = false;
 
+    public bool AllowDesktopAccess { get; set; } = false;
+
     public FileCrawlerProfile ToProfile(Guid crawlerId = default) => new()
     {
         CrawlerId = crawlerId,
@@ -37,7 +39,8 @@ public sealed class CrawlerFormModel
         ExcludedDirectories = ParseList(ExcludedDirectoriesRaw),
         MaxFileSizeMB = MaxFileSizeMB,
         MaxConcurrentFiles = MaxConcurrentFiles,
-        AllowDocumentAccess = AllowDocumentAccess
+        AllowDocumentAccess = AllowDocumentAccess,
+        AllowDesktopAccess = AllowDesktopAccess
     };
 
     public IReadOnlyList<string> ParseExtensions() =>
@@ -62,6 +65,7 @@ public sealed class CrawlerFormModel
         ExcludedDirectoriesRaw = string.Join(", ", profile.ExcludedDirectories),
         MaxFileSizeMB = profile.MaxFileSizeMB,
         MaxConcurrentFiles = profile.MaxConcurrentFiles,
-        AllowDocumentAccess = profile.AllowDocumentAccess
+        AllowDocumentAccess = profile.AllowDocumentAccess,
+        AllowDesktopAccess = profile.AllowDesktopAccess
     };
 }

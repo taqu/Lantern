@@ -22,6 +22,8 @@ internal sealed class TestMeilisearchClientFactory : IMeilisearchClientFactory
     public MeilisearchClient GetAdminClient() => _client;
 
     public MeilisearchClient GetMcpClient() => _client;
+
+    public MeilisearchClient GetPreviewClient() => _client;
 }
 
 internal sealed class ReadyMeilisearchCredentials(string apiKey) : IMeilisearchCredentialManager

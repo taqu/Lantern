@@ -23,4 +23,6 @@ public sealed record SearchPageItem(
     IReadOnlyList<SnippetSegment>? TitleSegments = null,
     IReadOnlyList<SnippetSegment>? SnippetSegments = null,
     string? LocationLabel = null,
-    DocumentAccessInfo? DocumentAccess = null);
+    DocumentAccessInfo? DocumentAccess = null,
+    string? RepresentativeChunkId = null,
+    DocumentSourceLocation? SourceLocation = null);

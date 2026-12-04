@@ -1,0 +1,48 @@
+@using Lantern.Core.Search
+@* Source location of the representative passage of a search result (UX-6).
+   The location is actionable only when a matching authorized capability exists:
+   - "Jump to location" opens the document preview at the representative passage, and is only
+     rendered when the document can be previewed (the preview endpoint re-checks authorization);
+   - for indexed web pages with a real anchor, the original page section opens in a new tab.
+   Otherwise the location is plain text. All values are rendered with normal Razor encoding. *@
+
+@if (_label != null)
+{
+    @if (CanJump)
+    {
+        <button type="button" class="result-location result-location--action"
+                aria-label="@($"{SourceLocationFormatter.Text("JumpToLocation")}: {_label} — {Title}")"
+                title="@SourceLocationFormatter.Text("JumpToLocation")"
+                @onclick="OnJump" @onclick:stopPropagation="true">@Icon<span class="result-location-text">@_label</span></button>
+    }
+    else if (_webUrl != null)
+    {
+        <a class="result-location result-location--action" href="@_webUrl" target="_blank" rel="noopener noreferrer"
+           aria-label="@($"{SourceLocationFormatter.Text("OpenSectionOnSite")}: {_label} — {Title}")"
+           title="@SourceLocationFormatter.Text("OpenSectionOnSite")">@Icon<span class="result-location-text">@_label</span></a>
+    }
+    else
+    {
+        <span class="result-location" title="@SourceLocationFormatter.Text("IndexedLocation")">@Icon<span class="visually-hidden">@SourceLocationFormatter.Text("IndexedLocation"): </span><span class="result-location-text">@_label</span></span>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public DocumentSourceLocation? Location { get; set; }
+    [Parameter] public string? Url { get; set; }
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public bool CanJump { get; set; }
+    [Parameter] public EventCallback OnJump { get; set; }
+
+    private string? _label;
+    private string? _webUrl;
+
+    protected override void OnParametersSet()
+    {
+        _label = SourceLocationFormatter.Format(Location, SourceLocationFormatter.English);
+        _webUrl = SourceLocationLinks.WebFragmentUrl(Url, Location);
+    }
+
+    // Lucide "map-pin" outline, matching the existing inline icon style.
+    private static readonly RenderFragment Icon = @<svg class="result-location-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>;
+}

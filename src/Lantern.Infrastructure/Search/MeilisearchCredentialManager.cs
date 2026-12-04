@@ -264,6 +264,17 @@ public sealed class MeilisearchCredentialManager : IMeilisearchCredentialManager
                 ],
                 Indexes: ["lantern-*"],
                 Optional: true),
+
+            new(MeilisearchCredentialRole.Preview,
+                Name: "Lantern Document Preview",
+                Description: "Exact-ID document retrieval for authorized search result previews. Never exposed to browsers.",
+                SecretName: "meili-preview-key",
+                Actions:
+                [
+                    KeyAction.DocumentsGet,
+                ],
+                Indexes: ["lantern-*"],
+                Optional: true),
         ];
     }
 }

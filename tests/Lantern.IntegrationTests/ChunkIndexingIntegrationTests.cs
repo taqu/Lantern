@@ -44,6 +44,95 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
         Assert.Equal(_chunkIndex, index.Uid);
     }
 
+    private static SearchChunk LocatedChunk(string docId, int index, string content) => new()
+    {
+        Id = ChunkIdentity.Generate(docId, index),
+        DocumentId = docId,
+        SourceId = "test-source",
+        SourceType = "file",
+        Title = "Located",
+        Content = content,
+        ChunkIndex = index,
+        PageNumber = index + 1,
+        SourceLocationVersion = SourceLocationSchema.CurrentVersion,
+        SourceLocation = new DocumentSourceLocation { StartPage = index + 1, EndPage = index + 1, PageLabel = "iv" }.Validate(),
+        SourceSpans = [0, 1, 7],
+    };
+
+    private sealed class StoredLocation
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("id")] public string Id { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("content")] public string Content { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("sourceLocation")] public DocumentSourceLocation? SourceLocation { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("sourceLocationVersion")] public int? SourceLocationVersion { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("sourceSpans")] public int[]? SourceSpans { get; set; }
+    }
+
+    private async Task<List<StoredLocation>> StoredAsync(string docId)
+    {
+        await Task.Delay(100);
+        ResourceResults<IEnumerable<StoredLocation>> page = await Client.Index(_chunkIndex).GetDocumentsAsync<StoredLocation>(
+            new Meilisearch.QueryParameters.DocumentsQuery { Filter = $"documentId = \"{docId}\"", Limit = 100 });
+        return page.Results.OrderBy(r => r.Id).ToList();
+    }
+
+    private async Task WaitForIdleAsync()
+    {
+        // Tasks run FIFO per index: waiting for the newest one means every earlier one has finished.
+        var tasks = await Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery { IndexUids = [_chunkIndex], Limit = 1 });
+        int latest = tasks.Results.First().Uid;
+        TaskResource done = await Client.WaitForTaskAsync(latest, timeoutMs: _session.Settings.TimeoutSeconds * 1000d);
+        Assert.Equal(TaskInfoStatus.Succeeded, done.Status);
+    }
+
+    [Fact]
+    public async Task ReplaceDocumentChunks_UpsertsInPlaceAndDeletesOnlyStaleChunks()
+    {
+        string docId = new('e', 64);
+        await _service.ReplaceDocumentChunksAsync(docId, [LocatedChunk(docId, 0, "zero"), LocatedChunk(docId, 1, "one"), LocatedChunk(docId, 2, "two")]);
+        await WaitForIdleAsync();
+        Assert.Equal(3, (await StoredAsync(docId)).Count);
+
+        // The document now produces two chunks: chunk 2 is stale, chunks 0 and 1 are replaced in place.
+        await _service.ReplaceDocumentChunksAsync(docId, [LocatedChunk(docId, 0, "zero"), LocatedChunk(docId, 1, "one changed")]);
+        await WaitForIdleAsync();
+        List<StoredLocation> stored = await StoredAsync(docId);
+        Assert.Equal(new[] { ChunkIdentity.Generate(docId, 0), ChunkIdentity.Generate(docId, 1) }.Order(), stored.Select(s => s.Id));
+        Assert.Contains(stored, s => s.Content == "one changed");
+
+        // Removing every chunk deletes them all.
+        await _service.ReplaceDocumentChunksAsync(docId, []);
+        await WaitForIdleAsync();
+        Assert.Empty(await StoredAsync(docId));
+    }
+
+    [Fact]
+    public async Task StructuredLocationsRoundTripButAreNeitherSearchableNorReturnedInResultLists()
+    {
+        string docId = new('f', 64);
+        await _service.ReplaceDocumentChunksAsync(docId, [LocatedChunk(docId, 0, "structured location body")]);
+        await WaitForIdleAsync();
+
+        StoredLocation stored = Assert.Single(await StoredAsync(docId));
+        Assert.Equal(SourceLocationSchema.CurrentVersion, stored.SourceLocationVersion);
+        Assert.Equal(new DocumentSourceLocation { Kind = SourceLocationKind.PdfPage, StartPage = 1, EndPage = 1, PageLabel = "iv" }, stored.SourceLocation);
+        Assert.Equal([0, 1, 7], stored.SourceSpans);
+
+        Meilisearch.Index index = Client.Index(_chunkIndex);
+        // Location values are not searchable text: neither the kind nor the page label matches.
+        foreach (string term in new[] { "PdfPage", "iv", "sourceLocation" })
+        {
+            ISearchable<StoredLocation> none = await index.SearchAsync<StoredLocation>(term);
+            Assert.Empty(none.Hits);
+        }
+        // The result-list projection used by search omits the line-span map.
+        ISearchable<StoredLocation> hits = await index.SearchAsync<StoredLocation>("structured",
+            new SearchQuery { AttributesToRetrieve = MeilisearchSearchService.ChunkResultAttributes });
+        StoredLocation hit = Assert.Single(hits.Hits);
+        Assert.NotNull(hit.SourceLocation);
+        Assert.Null(hit.SourceSpans);
+    }
+
     [Fact]
     public async Task UpsertAndDeleteChunks_WorksEndToEnd()
     {

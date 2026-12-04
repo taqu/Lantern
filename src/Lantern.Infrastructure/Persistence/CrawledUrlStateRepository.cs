@@ -46,6 +46,7 @@ public sealed class CrawledUrlStateRepository(IDbContextFactory<LanternDbContext
             existing.LastHttpStatus = state.LastHttpStatus;
             existing.SyncStatus = state.SyncStatus.ToString();
             existing.LastError = state.LastError;
+            existing.SourceLocationVersion = state.SourceLocationVersion;
             state.Id = existing.Id;
         }
         await db.SaveChangesAsync(ct);
@@ -77,7 +78,8 @@ public sealed class CrawledUrlStateRepository(IDbContextFactory<LanternDbContext
         LastIndexedAt = r.LastIndexedAt,
         LastHttpStatus = r.LastHttpStatus,
         SyncStatus = Enum.TryParse<UrlSyncStatus>(r.SyncStatus, out var s) ? s : UrlSyncStatus.Pending,
-        LastError = r.LastError
+        LastError = r.LastError,
+        SourceLocationVersion = r.SourceLocationVersion
     };
 
     private static CrawledUrlState FromDomain(UrlState s) => new()
@@ -94,6 +96,7 @@ public sealed class CrawledUrlStateRepository(IDbContextFactory<LanternDbContext
         LastIndexedAt = s.LastIndexedAt,
         LastHttpStatus = s.LastHttpStatus,
         SyncStatus = s.SyncStatus.ToString(),
-        LastError = s.LastError
+        LastError = s.LastError,
+        SourceLocationVersion = s.SourceLocationVersion
     };
 }

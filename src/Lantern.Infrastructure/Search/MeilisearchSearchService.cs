@@ -11,7 +11,7 @@ namespace Lantern.Infrastructure.Search;
 /// <summary>
 /// ISearchService implementation backed by a Meilisearch instance.
 /// </summary>
-public sealed class MeilisearchSearchService : ISearchService
+public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageSearch
 {
     private const int PageSize = 10;
     private const int HybridPageSize = 20;
@@ -19,6 +19,13 @@ public sealed class MeilisearchSearchService : ISearchService
     private const string MatchStart = "\u0001";
     private const string MatchEnd = "\u0002";
     private const int SnippetCropLength = 40;
+
+    internal static readonly string[] ChunkResultAttributes =
+    [
+        "id", "documentId", "sourceId", "sourceType", "title", "content", "chunkIndex", "sectionTitle",
+        "pageNumber", "slideNumber", "sheetName", "startLine", "endLine", "uri", "extension", "mimeType",
+        "size", "modifiedAt", "indexedAt", "categoryIds", "sourceLocation", "sourceLocationVersion",
+    ];
     private static readonly string[] DocumentPageAttributes =
     [
         "id", "title", "uri", "url", "path", "sourcePath", "documentType", "sourceId", "sourceType",
@@ -197,6 +204,9 @@ public sealed class MeilisearchSearchService : ISearchService
                 Offset = (int)offset,
                 Distinct = "documentId",
                 Filter = BuildFilter(filters, requireDocumentId: true),
+                // Retrieve only what the result list needs; sourceSpans (line maps used by the
+                // preview) are not sent with search results.
+                AttributesToRetrieve = ChunkResultAttributes,
                 AttributesToCrop = ["content"],
                 AttributesToHighlight = ["title", "content"],
                 CropLength = SnippetCropLength,
@@ -240,7 +250,7 @@ public sealed class MeilisearchSearchService : ISearchService
 
             List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h =>
             {
-                var (snippet, segments, titleSegments, locationLabel) = BuildChunkSnippetWithSegments(h);
+                var (snippet, segments, titleSegments, location) = BuildChunkSnippetWithSegments(h);
                 SearchPageItem item = new SearchPageItem(
                     Id: h.DocumentId!,
                     Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
@@ -253,7 +263,10 @@ public sealed class MeilisearchSearchService : ISearchService
                     CategoryIds: h.CategoryIds,
                     TitleSegments: titleSegments,
                     SnippetSegments: segments,
-                    LocationLabel: locationLabel);
+                    LocationLabel: location?.ToLabel(),
+                    // The best-ranked chunk of this document (distinct on documentId): the actual hit.
+                    RepresentativeChunkId: string.IsNullOrEmpty(h.Id) ? null : h.Id,
+                    SourceLocation: location);
                 return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
             }).ToList();
 
@@ -268,7 +281,12 @@ public sealed class MeilisearchSearchService : ISearchService
                 Page: page,
                 PageSize: pageSize,
                 Query: query,
-                HasNextPage: results.Hits.Count > pageSize);
+                HasNextPage: results.Hits.Count > pageSize,
+                // Server-held context for lazy passage retrieval (UX-7); ordinary search sends nothing extra.
+                Context: new SearchContext(query, mode, filters,
+                    hybrid ? _hybridOptions.EmbedderName : null,
+                    hybrid ? _hybridOptions.SemanticRatio : 0.0,
+                    hybrid ? _hybridOptions.RankingScoreThreshold : 0.0));
         }
         catch (MeilisearchApiError ex)
         {
@@ -281,6 +299,92 @@ public sealed class MeilisearchSearchService : ISearchService
             throw new SearchException("Could not reach the Meilisearch server.", ex);
         }
     }
+
+    // -----------------------------------------------------------------------
+    // UX-7: document-scoped passage retrieval
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Searches the chunks of one document with the original query and effective configuration of
+    /// <paramref name="context"/>. Differences from ordinary search, by design: no <c>distinct</c>
+    /// (several chunks of the document are wanted), a mandatory server-built <c>documentId</c> filter
+    /// combined with the original category filter, keyword matching on passage body text only
+    /// (<c>content</c>; titles repeated in every chunk must not make every chunk a match), ranking
+    /// scores returned, and the context's captured query vector supplied when available so the
+    /// engine does not embed the query again.
+    /// </summary>
+    public async Task<PassageCandidateBatch> SearchDocumentPassagesAsync(SearchContext context, string documentId, int limit, double? rankingScoreThreshold, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (string.IsNullOrEmpty(documentId) || documentId.Length > 2048 || documentId.Any(char.IsControl))
+            throw new ArgumentException("Invalid document identifier.", nameof(documentId));
+        if (limit is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(limit));
+        bool hybrid = context.Mode == SearchMode.Hybrid;
+        if (hybrid && !_hybridOptions.Enabled) throw new SearchException("Hybrid search is disabled.");
+        if (!SearchQueryValidator.IsValid(context.Query)) return new PassageCandidateBatch([], false);
+
+        EnsureClient();
+        string documentClause = $"documentId = \"{documentId.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+        string? baseFilter = BuildFilter(context.Filters);
+        SearchQuery searchQuery = new()
+        {
+            Limit = limit + 1,
+            Filter = baseFilter == null ? documentClause : $"{documentClause} AND {baseFilter}",
+            AttributesToRetrieve = PassageAttributes,
+            AttributesToSearchOn = ["content"],
+            AttributesToCrop = ["content"],
+            AttributesToHighlight = ["content"],
+            CropLength = SnippetCropLength,
+            CropMarker = "\u2026",
+            HighlightPreTag = MatchStart,
+            HighlightPostTag = MatchEnd,
+            ShowRankingScore = true,
+        };
+        if (hybrid)
+        {
+            searchQuery.Hybrid = new HybridSearch { Embedder = context.Embedder ?? _hybridOptions.EmbedderName, SemanticRatio = context.SemanticRatio };
+            if (context.QueryVector is { } vector) searchQuery.Vector = Array.ConvertAll(vector, v => (double)v);
+            if (rankingScoreThreshold is double threshold && threshold > 0.0) searchQuery.RankingScoreThreshold = (decimal)threshold;
+        }
+
+        try
+        {
+            ISearchable<MeiliChunkDocument> searchable = await _client.Index(_hybridOptions.ChunkIndexName)
+                .SearchAsync<MeiliChunkDocument>(context.Query, searchQuery, cancellationToken);
+            List<MeiliChunkDocument> hits = searchable.Hits?.ToList() ?? [];
+            List<PassageCandidate> candidates = [];
+            foreach (MeiliChunkDocument hit in hits.Take(limit))
+            {
+                // The filter guarantees this; the check keeps a misconfigured index from leaking other documents.
+                if (!string.Equals(hit.DocumentId, documentId, StringComparison.Ordinal) || string.IsNullOrEmpty(hit.Id)) continue;
+                string? marked = hit.Formatted?.Content;
+                IReadOnlyList<SnippetSegment> snippet = !string.IsNullOrEmpty(marked)
+                    ? ParseSnippetSegments(marked) ?? [new SnippetSegment(RemoveMatchMarkers(marked), false)]
+                    : [new SnippetSegment(BuildSnippet(hit.Content) ?? "", false)];
+                candidates.Add(new PassageCandidate(
+                    hit.Id, documentId, hit.ChunkIndex, hit.Content ?? "", snippet,
+                    DocumentSourceLocation.Resolve(hit.SourceLocation, hit.SourceLocationVersion, hit.PageNumber, hit.SlideNumber, hit.SheetName, hit.StartLine, hit.EndLine),
+                    hit.SourceSpans, hit.RankingScore, hit.ModifiedAt));
+            }
+            return new PassageCandidateBatch(candidates, hits.Count > limit);
+        }
+        catch (MeilisearchApiError ex)
+        {
+            _logger.LogError(ex, "Meilisearch API error during document passage search");
+            throw new SearchException("Meilisearch returned an error during passage search.", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "HTTP error contacting Meilisearch during document passage search");
+            throw new SearchException("Could not reach the Meilisearch server.", ex);
+        }
+    }
+
+    internal static readonly string[] PassageAttributes =
+    [
+        "id", "documentId", "content", "chunkIndex", "sectionTitle", "pageNumber", "slideNumber", "sheetName",
+        "startLine", "endLine", "modifiedAt", "sourceLocation", "sourceLocationVersion", "sourceSpans",
+    ];
 
     private void LogSearch(SearchMode mode, string indexName, double semanticRatio, string[] searchableAttributes,
         SearchQuery request, int rawHitCount, int uniqueDocumentCount, int returnedPageCount, long started,
@@ -485,12 +589,14 @@ public sealed class MeilisearchSearchService : ISearchService
         return (BuildSnippet(hit.Content), null, titleSegments?.Count > 0 ? titleSegments : null);
     }
 
-    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments, IReadOnlyList<SnippetSegment>? titleSegments, string? locationLabel) BuildChunkSnippetWithSegments(MeiliChunkDocument hit)
+    private static (string? snippet, IReadOnlyList<SnippetSegment>? segments, IReadOnlyList<SnippetSegment>? titleSegments, DocumentSourceLocation? location) BuildChunkSnippetWithSegments(MeiliChunkDocument hit)
     {
         string? markedText = hit.Formatted?.Content;
         string? markedTitle = hit.Formatted?.Title;
         var titleSegments = ParseSnippetSegments(markedTitle);
-        string? locationLabel = BuildLocationLabel(hit);
+        // The location of the same chunk that produced the snippet (the representative hit), never another chunk.
+        DocumentSourceLocation? locationLabel = DocumentSourceLocation.Resolve(hit.SourceLocation, hit.SourceLocationVersion,
+            hit.PageNumber, hit.SlideNumber, hit.SheetName, hit.StartLine, hit.EndLine);
         if (!string.IsNullOrEmpty(markedText))
         {
             var segments = ParseSnippetSegments(markedText);
@@ -499,16 +605,6 @@ public sealed class MeilisearchSearchService : ISearchService
                 titleSegments?.Count > 0 ? titleSegments : null, locationLabel);
         }
         return (BuildSnippet(hit.Content), null, titleSegments?.Count > 0 ? titleSegments : null, locationLabel);
-    }
-
-    private static string? BuildLocationLabel(MeiliChunkDocument hit)
-    {
-        if (hit.PageNumber is int page) return $"Page {page}";
-        if (hit.SlideNumber is int slide) return $"Slide {slide}";
-        if (!string.IsNullOrWhiteSpace(hit.SheetName)) return $"Sheet: {hit.SheetName}";
-        if (hit.StartLine is int start && hit.EndLine is int end && start > 0)
-            return start == end ? $"Line {start}" : $"Lines {start}–{end}";
-        return null;
     }
 
     private static IReadOnlyList<SnippetSegment>? ParseSnippetSegments(string? text) =>
@@ -573,6 +669,9 @@ internal sealed class MeiliChunkDocument
     public DateTimeOffset? ModifiedAt { get; set; }
     public DateTimeOffset? IndexedAt { get; set; }
     public string[]? CategoryIds { get; set; }
+    [JsonPropertyName("sourceLocation")] public DocumentSourceLocation? SourceLocation { get; set; }
+    [JsonPropertyName("sourceLocationVersion")] public int? SourceLocationVersion { get; set; }
+    [JsonPropertyName("sourceSpans")] public int[]? SourceSpans { get; set; }
     [JsonPropertyName("_formatted")] public FormattedChunkDocument? Formatted { get; set; }
     [JsonPropertyName("_rankingScore")] public double? RankingScore { get; set; }
 }

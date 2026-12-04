@@ -190,6 +190,16 @@ Crawlers is a read-only list of persisted definitions with a clear scope notice.
 is an informational page. Creation/editing, execution, scheduling, history and extraction
 remain later-phase features. No destructive index management controls were added.
 
+## Refreshing source locations
+
+Upgrading to a release with structured source locations runs a schema migration only; it does
+not recrawl or re-embed anything, and existing documents stay searchable with the locations they
+already had. Each crawler's details page has a **Source locations** section showing how many
+indexed sources were indexed before structured locations. **Refresh source locations…** (with
+confirmation) re-extracts only those sources of that crawler in a normal, cancellable crawl job;
+unchanged passages keep their embeddings. It is refused while the crawler has an active job and is
+safe to repeat. Details: [source-locations.md](source-locations.md#upgrading-existing-installations).
+
 ## Password Recovery
 
 Use `reset-admin.ps1` (at the root of the release package) to reset the administrator

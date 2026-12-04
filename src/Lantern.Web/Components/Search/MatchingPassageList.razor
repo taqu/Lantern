@@ -1,0 +1,149 @@
+@using Lantern.Core.Search
+@using Lantern.Web.DocumentPreview
+@implements IDisposable
+@inject IMatchingPassageService Passages
+@* Additional matching passages of one search result (UX-7). Rendered only when the result is
+   expanded, so nothing is requested for collapsed results. The ordinary representative snippet
+   stays in the result card; this list shows the other distinct passages. All text is rendered
+   with Razor encoding from structured snippet segments. *@
+
+<div class="passages" id="@Id" role="region" aria-label="@($"{T("AdditionalMatchingPassages")}: {Item.Title}")" aria-busy="@(_loading ? "true" : "false")">
+    @if (_loading)
+    {
+        <p class="passages-status" role="status">@T("LoadingPassages")</p>
+    }
+    else if (_result is { IsSuccess: false } failed)
+    {
+        <p class="passages-status passages-status--error" role="alert">
+            @Message(failed.Status)
+            @if (failed.Status == MatchingPassageStatus.Unavailable)
+            {
+                <button type="button" class="passages-link" @onclick="LoadAsync">@T("Retry")</button>
+            }
+        </p>
+    }
+    else if (_result != null)
+    {
+        IReadOnlyList<MatchingPassage> additional = Ordered(_result.Additional);
+        @if (additional.Count == 0)
+        {
+            <p class="passages-status" role="status">@T("NoAdditionalMatchingPassages")</p>
+        }
+        else
+        {
+            <div class="passages-header">
+                <h3 class="passages-title">@T("AdditionalMatchingPassages") <span class="passages-count">(@additional.Count)</span></h3>
+                <div class="passages-order" role="group" aria-label="Passage order">
+                    <button type="button" class="passages-order-btn @(_sourceOrder ? "" : "active")" aria-pressed="@(_sourceOrder ? "false" : "true")" @onclick="() => _sourceOrder = false">@T("Relevance")</button>
+                    <button type="button" class="passages-order-btn @(_sourceOrder ? "active" : "")" aria-pressed="@(_sourceOrder ? "true" : "false")" @onclick="() => _sourceOrder = true">@T("SourceOrder")</button>
+                </div>
+            </div>
+            <ol class="passages-list">
+                @foreach (MatchingPassage passage in additional.Take(_shown))
+                {
+                    SearchPageItem target = ForPassage(passage);
+                    <li class="passage" @key="passage.ChunkId">
+                        <div class="passage-meta">
+                            @if (passage.RelevanceRank == BestRank)
+                            {
+                                <span class="passage-badge">@T("BestMatch")</span>
+                            }
+                            <SourceLocationLabel Location="passage.Location" Title="@Item.Title" CanJump="true" OnJump="@(() => OnPreview.InvokeAsync(target))" />
+                        </div>
+                        <div class="passage-snippet">@foreach (SnippetSegment seg in passage.Snippet)
+                            {
+                                if (seg.IsHighlighted)
+                                {
+                                    <strong class="search-highlight">@seg.Text</strong>
+                                }
+                                else
+                                {
+                                    @seg.Text
+                                }
+                            }</div>
+                        <button type="button" class="passage-preview"
+                                aria-label="@($"{T("PreviewThisPassage")}: {SourceLocationFormatter.Format(passage.Location) ?? Item.Title}")"
+                                @onclick="() => OnPreview.InvokeAsync(target)">@T("PreviewThisPassage")</button>
+                        <DesktopDocumentActions DocumentId="@Item.Id" Title="@Item.Title" ChunkId="@passage.ChunkId" Operations="@PassageOperations(passage)" Inline="true" />
+                    </li>
+                }
+            </ol>
+            @if (additional.Count > _shown)
+            {
+                <button type="button" class="passages-link" @onclick="() => _shown = additional.Count">@T("ShowMore") (@(additional.Count - _shown))</button>
+            }
+            @if (_result.HasMoreCandidates || _result.IsTruncated)
+            {
+                <p class="passages-note">@T("PassagesLimited")</p>
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SearchPageItem Item { get; set; } = null!;
+    [Parameter, EditorRequired] public SearchContext Context { get; set; } = null!;
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public int InitialCount { get; set; } = 3;
+    [Parameter] public EventCallback<SearchPageItem> OnPreview { get; set; }
+    [Parameter] public Lantern.Web.Desktop.DesktopActionContext Desktop { get; set; } = Lantern.Web.Desktop.DesktopActionContext.None;
+
+    // Each passage activates its own validated location: an editor line range for text and source
+    // files, otherwise the original document when the passage has a page or slide.
+    private IReadOnlyList<Lantern.DesktopProtocol.DesktopLaunchOperation> PassageOperations(MatchingPassage passage)
+    {
+        IReadOnlyList<Lantern.DesktopProtocol.DesktopLaunchOperation> allowed = Desktop.For(Item);
+        if (allowed.Contains(Lantern.DesktopProtocol.DesktopLaunchOperation.OpenInEditor) && passage.Location?.StartLine != null)
+            return [Lantern.DesktopProtocol.DesktopLaunchOperation.OpenInEditor];
+        if (allowed.Contains(Lantern.DesktopProtocol.DesktopLaunchOperation.OpenOriginal) && (passage.Location?.StartPage != null || passage.Location?.StartSlide != null))
+            return [Lantern.DesktopProtocol.DesktopLaunchOperation.OpenOriginal];
+        return [];
+    }
+
+    private readonly PreviewRequestGate _gate = new();
+    private MatchingPassageResult? _result;
+    private bool _loading;
+    private bool _sourceOrder;
+    private int _shown;
+    private int BestRank => _result?.Additional.Count > 0 ? _result.Additional.Min(p => p.RelevanceRank) : 0;
+
+    private static string T(string key) => SourceLocationFormatter.Text(key);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _shown = Math.Max(1, InitialCount);
+        // Only the latest request for this result may update it; collapsing disposes the component and cancels it.
+        MatchingPassageResult? result = await _gate.RunAsync(ct => Passages.GetPassagesAsync(Context, Item, ct));
+        if (result == null) return;
+        _result = result;
+        _loading = false;
+    }
+
+    /// <summary>Relevance order is the engine's order; source order uses the extraction order (numeric, never display strings).</summary>
+    private IReadOnlyList<MatchingPassage> Ordered(IReadOnlyList<MatchingPassage> passages) =>
+        _sourceOrder ? MatchingPassageOrder.BySource(passages) : MatchingPassageOrder.ByRelevance(passages);
+
+    private SearchPageItem ForPassage(MatchingPassage passage) => Item with
+    {
+        RepresentativeChunkId = passage.ChunkId,
+        SourceLocation = passage.Location,
+        LocationLabel = passage.Location?.ToLabel(),
+    };
+
+    private static string Message(MatchingPassageStatus status) => status switch
+    {
+        MatchingPassageStatus.Forbidden or MatchingPassageStatus.Disabled => T("PassagesForbidden"),
+        MatchingPassageStatus.Stale => T("PassagesStale"),
+        MatchingPassageStatus.NotFound => T("PassagesNotFound"),
+        _ => T("PassagesUnavailable"),
+    };
+
+    public void Dispose()
+    {
+        _gate.Invalidate();
+        _gate.Dispose();
+    }
+}

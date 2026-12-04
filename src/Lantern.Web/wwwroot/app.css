@@ -204,3 +204,180 @@ html[data-theme-pref="dark"] [data-theme-value="dark"] {
     background-color: var(--nav-active-bg) !important;
     border-color: rgba(233, 182, 92, 0.25) !important;
 }
+
+/* ── Document preview overlay (narrow screens) ───────────────── */
+body.preview-overlay-open {
+    overflow: hidden;
+}
+
+/* Text for assistive technology only (UX-6 source location labels). */
+.visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Source location of a search result (rendered by SourceLocationLabel inside the result footer). */
+.result-location {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    max-width: 100%;
+    min-width: 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    padding: 0.1rem 0.4rem;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    text-decoration: none;
+}
+
+.result-location-icon { flex-shrink: 0; }
+
+.result-location-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.result-location--action {
+    color: var(--link);
+    border-color: var(--border);
+    cursor: pointer;
+}
+
+.result-location--action:hover {
+    background-color: var(--hover);
+    text-decoration: underline;
+}
+
+.result-location--action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ── UX-8 Desktop Helper actions (global: rendered by a child component and by desktop.js) ── */
+.desktop-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.75rem;
+    padding: 0.1rem 0.5rem;
+    border: 1px dashed var(--accent);
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    background: transparent;
+    cursor: pointer;
+    line-height: 1.5;
+    font-family: inherit;
+}
+
+.desktop-btn:hover,
+.desktop-btn:focus-visible {
+    background-color: var(--hover);
+}
+
+.desktop-btn:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+.desktop-btn-icon {
+    flex: none;
+}
+
+.desktop-menu {
+    position: relative;
+    display: inline-block;
+}
+
+.desktop-menu > summary {
+    list-style: none;
+}
+
+.desktop-menu > summary::-webkit-details-marker {
+    display: none;
+}
+
+.desktop-menu-items {
+    position: absolute;
+    z-index: 50;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    min-width: 12rem;
+    display: flex;
+    flex-direction: column;
+    padding: 0.25rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.preview-actions .desktop-menu-items {
+    top: auto;
+    bottom: calc(100% + 0.25rem);
+}
+
+.desktop-menu-item {
+    text-align: left;
+    font-size: 0.8125rem;
+    padding: 0.35rem 0.6rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.desktop-menu-item:hover,
+.desktop-menu-item:focus-visible {
+    background-color: var(--hover);
+}
+
+.desktop-toast {
+    position: fixed;
+    bottom: 1.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(40rem, calc(100vw - 2rem));
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.6rem 0.75rem 0.6rem 1rem;
+    border-radius: var(--radius-md);
+    border-left: 4px solid var(--accent);
+    background: var(--bg-surface);
+    color: var(--text);
+    box-shadow: var(--shadow-md);
+    font-size: 0.875rem;
+    z-index: 9998;
+}
+
+.desktop-toast.error {
+    border-left-color: var(--clr-error);
+}
+
+.desktop-toast-action {
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.desktop-toast-close {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.25rem;
+}

@@ -172,6 +172,7 @@ public sealed class FileSynchronizationService(
         state.LastWriteTimeUtc = file.LastWriteTimeUtc;
         state.LastSeenScanId = scanId;
         state.LastIndexedAt = DateTimeOffset.UtcNow;
+        state.SourceLocationVersion = SourceLocationSchema.CurrentVersion;
         state.LastError = null;
 
         if (sizeAfter != file.FileSize || lwAfter != file.LastWriteTimeUtc)

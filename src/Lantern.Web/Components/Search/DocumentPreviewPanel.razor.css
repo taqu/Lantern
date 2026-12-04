@@ -1,0 +1,474 @@
+/* ── Panel shell: sticky side panel on wide screens ───────────── */
+.preview-panel {
+    position: sticky;
+    top: 1rem;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-height: calc(100vh - 2rem);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+}
+
+/* ── Overlay on narrow screens (role="dialog" is applied by preview.js) ── */
+@media (max-width: 1199.98px) {
+    .preview-panel {
+        position: fixed;
+        inset: 0;
+        z-index: 1050;
+        max-height: none;
+        border-radius: 0;
+        border: none;
+    }
+}
+
+/* ── Header ───────────────────────────────────────────────────── */
+.preview-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.preview-heading {
+    flex: 1;
+    min-width: 0;
+}
+
+.preview-eyebrow {
+    margin: 0 0 0.15rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+
+.preview-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.preview-title:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.preview-subtitle {
+    margin: 0.2rem 0 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.preview-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.preview-close:hover {
+    background-color: var(--hover);
+    color: var(--text);
+}
+
+.preview-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────── */
+.preview-tabs {
+    display: flex;
+    gap: 0;
+    padding: 0 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.preview-tab {
+    padding: 0.5rem 0.85rem;
+    margin-bottom: -1px;
+    font-size: 0.875rem;
+    font-family: var(--font-body);
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+}
+
+.preview-tab:hover {
+    color: var(--accent);
+}
+
+.preview-tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+}
+
+.preview-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+/* ── Body ─────────────────────────────────────────────────────── */
+.preview-body {
+    flex: 1;
+    min-height: 12rem;
+    overflow: auto;
+    padding: 0.9rem 1rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.preview-body:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.preview-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+.preview-spinner {
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: preview-spin 0.8s linear infinite;
+}
+
+@keyframes preview-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .preview-spinner { animation: none; }
+}
+
+.preview-message {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background-color: var(--bg);
+}
+
+.preview-message-title {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.preview-message-text {
+    margin: 0 0 0.25rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.preview-note {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.preview-note--warning {
+    padding: 0.4rem 0.6rem;
+    border-left: 3px solid var(--clr-warning);
+    background-color: color-mix(in srgb, var(--clr-warning) 8%, var(--bg-surface));
+    color: var(--text);
+}
+
+/* ── Native views ─────────────────────────────────────────────── */
+.preview-frame {
+    flex: 1;
+    width: 100%;
+    /* Grow to fill the panel body so the action footer stays visible. */
+    min-height: 22rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background-color: var(--bg);
+}
+
+.preview-image-frame {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    overflow: auto;
+}
+
+.preview-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    /* The original image is shown as-is; no colour inversion in dark mode. */
+    background-color: #fff;
+}
+
+/* ── Extracted text ───────────────────────────────────────────── */
+.preview-section {
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    scroll-margin-top: 0.5rem;
+}
+
+.preview-section--match {
+    border-color: var(--accent);
+    border-left-width: 4px;
+}
+
+.preview-section-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.preview-match-badge {
+    padding: 0.05rem 0.4rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.preview-location {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.preview-section-heading {
+    overflow-wrap: anywhere;
+}
+
+.preview-text {
+    font-size: 0.9rem;
+    line-height: 1.65;
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.preview-text--mono {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    white-space: pre;
+    overflow-x: auto;
+    overflow-wrap: normal;
+    tab-size: 4;
+}
+
+.preview-truncated {
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+.search-highlight {
+    font-weight: 700;
+    font-style: normal;
+}
+
+.preview-more {
+    align-self: center;
+    padding: 0.3rem 0.9rem;
+    font-size: 0.82rem;
+    font-family: var(--font-body);
+    color: var(--accent);
+    background: transparent;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+
+.preview-more:hover:not(:disabled) {
+    background-color: var(--hover);
+}
+
+.preview-more:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.preview-more--link {
+    border-color: transparent;
+}
+
+.preview-more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+/* ── Snippet fallback ─────────────────────────────────────────── */
+::deep .preview-fallback {
+    padding: 0.6rem 0.75rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
+}
+
+::deep .preview-fallback-label {
+    margin: 0 0 0.25rem;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+::deep .preview-fallback-text {
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--text);
+}
+
+::deep .preview-fallback-text .search-highlight {
+    font-weight: 700;
+}
+
+/* ── Info ─────────────────────────────────────────────────────── */
+.preview-info {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.35rem 1rem;
+    margin: 0;
+    font-size: 0.875rem;
+}
+
+.preview-info dt {
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.preview-info dd {
+    margin: 0;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.preview-info-path {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+}
+
+.preview-info a {
+    color: var(--link);
+}
+
+/* ── Footer actions ───────────────────────────────────────────── */
+.preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.6rem 1rem;
+    border-top: 1px solid var(--border);
+}
+
+.preview-action {
+    display: inline-block;
+    font-size: 0.8rem;
+    padding: 0.2rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    background: transparent;
+    text-decoration: none;
+    cursor: pointer;
+    line-height: 1.5;
+}
+
+.preview-action:hover {
+    background-color: var(--hover);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.preview-action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ── Original line / row numbers (UX-6) ───────────────────────── */
+.preview-lines {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    overflow-x: auto;
+    tab-size: 4;
+}
+
+.preview-line {
+    display: flex;
+    /* Keep blank lines (such as separators without a source number) visible as empty rows. */
+    min-height: 1.5em;
+}
+
+.preview-lines--mono .preview-line {
+    min-width: max-content;
+}
+
+.preview-line-number {
+    flex: 0 0 auto;
+    min-width: 3.5ch;
+    padding-right: 0.75rem;
+    margin-right: 0.5rem;
+    text-align: right;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border);
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.preview-line-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    /* Prose wraps visually; wrapping never adds line numbers. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text);
+}
+
+.preview-lines--mono .preview-line-text {
+    white-space: pre;
+    overflow-wrap: normal;
+}
+
+.preview-section--match .preview-line-number {
+    color: var(--accent);
+}
+
+.preview-info-note {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}

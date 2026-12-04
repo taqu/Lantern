@@ -14,4 +14,6 @@ public sealed class FileState
     public string? LastError { get; set; }
     // Meilisearch task UID for the pending document upsert. Set while SyncStatus == IndexingPending.
     public int? PendingMeilisearchTaskUid { get; set; }
+    // Source location schema version of the indexed passages (0 = written before UX-6).
+    public int SourceLocationVersion { get; set; }
 }

@@ -144,6 +144,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.Property<int?>("PendingMeilisearchTaskUid")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("SourceLocationVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SyncStatus")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -203,6 +206,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("LastSeenScanId")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("SourceLocationVersion")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("SyncStatus")
                         .IsRequired()
@@ -383,6 +389,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("AllowDocumentAccess")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AllowDesktopAccess")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ExcludedDirectories")

@@ -1,0 +1,47 @@
+@using Lantern.Core.Search
+@using Lantern.DesktopProtocol
+@*
+    Desktop Helper actions (UX-8). The buttons carry only the document ID, the operation and an
+    optional passage ID; desktop.js requests a launch ticket and activates lantern:// from the
+    user's own click. Nothing here touches the filesystem.
+*@
+@if (Operations.Count > 0)
+{
+    @if (Inline)
+    {
+        @foreach (DesktopLaunchOperation op in Operations)
+        {
+            <button class="copy-btn desktop-btn" type="button" data-desktop-op="@op" data-desktop-doc="@DocumentId" data-desktop-chunk="@ChunkId"
+                    aria-label="@($"{Label(op, true)}: {Title}")">@Icon(op)@Label(op, true)</button>
+        }
+    }
+    else
+    {
+        <details class="desktop-menu">
+            <summary class="copy-btn desktop-btn" aria-label="@($"{SourceLocationFormatter.Text("DesktopActionsLabel")}: {Title}")">@Icon(null)@SourceLocationFormatter.Text("DesktopActions")</summary>
+            <div class="desktop-menu-items" role="group" aria-label="@SourceLocationFormatter.Text("DesktopActionsLabel")">
+                @foreach (DesktopLaunchOperation op in Operations)
+                {
+                    <button class="desktop-menu-item" type="button" data-desktop-op="@op" data-desktop-doc="@DocumentId" data-desktop-chunk="@ChunkId"
+                            aria-label="@($"{Label(op, false)}: {Title}")">@Label(op, false)</button>
+                }
+            </div>
+        </details>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string DocumentId { get; set; } = "";
+    [Parameter] public string Title { get; set; } = "";
+    /// <summary>Passage whose validated source location the action should use.</summary>
+    [Parameter] public string? ChunkId { get; set; }
+    [Parameter] public IReadOnlyList<DesktopLaunchOperation> Operations { get; set; } = [];
+    /// <summary>Separate buttons instead of a compact menu (matching passages).</summary>
+    [Parameter] public bool Inline { get; set; }
+
+    private static string Label(DesktopLaunchOperation op, bool passage) =>
+        passage && op == DesktopLaunchOperation.OpenInEditor ? SourceLocationFormatter.Text("OpenPassageInEditor") : SourceLocationFormatter.Text(op.ToString());
+
+    // A monitor-with-arrow glyph marks actions that leave the browser.
+    private static RenderFragment Icon(DesktopLaunchOperation? op) => @<svg class="desktop-btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>;
+}

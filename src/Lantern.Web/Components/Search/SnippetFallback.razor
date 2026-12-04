@@ -1,0 +1,31 @@
+@using Lantern.Core.Search
+
+@* Shows the already-authorized search snippet when a fuller preview is not available. *@
+@if (Item.SnippetSegments is { Count: > 0 } || !string.IsNullOrEmpty(Item.Snippet))
+{
+    <div class="preview-fallback">
+        <p class="preview-fallback-label">Search snippet</p>
+        <div class="preview-fallback-text">@if (Item.SnippetSegments is { Count: > 0 } segments)
+            {
+                foreach (SnippetSegment seg in segments)
+                {
+                    if (seg.IsHighlighted)
+                    {
+                        <strong class="search-highlight">@seg.Text</strong>
+                    }
+                    else
+                    {
+                        @seg.Text
+                    }
+                }
+            }
+            else
+            {
+                @Item.Snippet
+            }</div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public SearchPageItem Item { get; set; } = null!;
+}

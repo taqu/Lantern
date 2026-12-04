@@ -46,7 +46,18 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
                 {
                     BaseAddress = new Uri(_options.Url),
                 };
-                MeilisearchCredential credential = _credentialManager.GetCredential(role);
+                MeilisearchCredential credential;
+                try
+                {
+                    credential = _credentialManager.GetCredential(role);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Optional roles (MCP, Preview) may be absent when keys were loaded from the
+                    // local secret store without a master key. Requests on that role fail later.
+                    http.Dispose();
+                    continue;
+                }
                 MeilisearchClient client = new MeilisearchClient(http, credential.KeyValue);
                 _clients[role] = client;
             }
@@ -60,6 +71,8 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
     public MeilisearchClient GetAdminClient() => Get(MeilisearchCredentialRole.Admin);
 
     public MeilisearchClient GetMcpClient() => Get(MeilisearchCredentialRole.Mcp);
+
+    public MeilisearchClient GetPreviewClient() => Get(MeilisearchCredentialRole.Preview);
 
     private MeilisearchClient Get(MeilisearchCredentialRole role)
     {

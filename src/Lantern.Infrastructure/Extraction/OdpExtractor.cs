@@ -102,14 +102,14 @@ public sealed class OdpExtractor : IDocumentExtractor
         if (!string.IsNullOrWhiteSpace(slideTitle))
             blocks.Add(new ExtractedBlock(BlockType.Heading,
                 TextNormalizer.Normalize(slideTitle!),
-                SlideNumber: slideNumber, SectionTitle: sectionLabel, HeadingLevel: 2));
+                SlideNumber: slideNumber, SectionTitle: sectionLabel, HeadingLevel: 2, SlideTitle: slideTitle));
 
         if (slideTexts.Count > 0)
         {
             string joined = string.Join('\n', slideTexts);
             blocks.Add(new ExtractedBlock(BlockType.Paragraph,
                 TextNormalizer.NormalizeAll(joined),
-                SlideNumber: slideNumber, SectionTitle: sectionLabel));
+                SlideNumber: slideNumber, SectionTitle: sectionLabel, SlideTitle: slideTitle));
         }
 
         // Speaker notes — section title carries the slide label plus a
@@ -123,7 +123,9 @@ public sealed class OdpExtractor : IDocumentExtractor
                 blocks.Add(new ExtractedBlock(BlockType.Paragraph,
                     TextNormalizer.NormalizeAll(notesText),
                     SlideNumber: slideNumber,
-                    SectionTitle: $"{sectionLabel} — Notes"));
+                    SectionTitle: $"{sectionLabel} — Notes",
+                    SlideTitle: slideTitle,
+                    IsSpeakerNotes: true));
         }
     }
 

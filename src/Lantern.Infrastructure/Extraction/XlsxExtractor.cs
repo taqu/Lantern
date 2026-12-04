@@ -48,6 +48,8 @@ public sealed class XlsxExtractor : IDocumentExtractor
             StringBuilder sb = new System.Text.StringBuilder();
             sb.AppendLine($"[{sheetName}]");
 
+            SheetLineMapBuilder lineMap = new();
+            lineMap.AddSyntheticLines(1);
             bool hasContent = false;
             foreach (ToxyRow? row in table.Rows)
             {
@@ -57,14 +59,18 @@ public sealed class XlsxExtractor : IDocumentExtractor
                     .ToList();
                 // Skip entirely empty rows
                 if (cellValues.All(string.IsNullOrEmpty)) continue;
-                sb.AppendLine(string.Join("\t", cellValues));
+                string rowText = string.Join("\t", cellValues);
+                sb.AppendLine(rowText);
                 hasContent = true;
+                // Toxy reports the record's zero-based row index; cell values are compacted, so
+                // only the row (not the column range) is recorded for CSV.
+                lineMap.AddRow(row.RowIndex + 1, rowText, 0, 0);
             }
 
             if (hasContent)
             {
                 string text = TextNormalizer.NormalizeAll(sb.ToString());
-                blocks.Add(new ExtractedBlock(BlockType.Table, text, SheetName: sheetName));
+                blocks.Add(new ExtractedBlock(BlockType.Table, text, SheetName: sheetName, LineMap: lineMap.Build(text)));
             }
         }
 
@@ -93,6 +99,8 @@ public sealed class XlsxExtractor : IDocumentExtractor
             ISheet sheet = workbook.GetSheetAt(i);
             sheetNames.Add(sheet.SheetName);
             StringBuilder text = new StringBuilder().AppendLine($"[{sheet.SheetName}]");
+            SheetLineMapBuilder lineMap = new();
+            lineMap.AddSyntheticLines(1);
             bool hasContent = false;
             foreach (IRow row in sheet)
             {
@@ -105,10 +113,18 @@ public sealed class XlsxExtractor : IDocumentExtractor
                 if (values.All(string.IsNullOrEmpty)) continue;
 
                 hasContent = true;
-                text.AppendLine(string.Join("\t", values));
+                string rowText = string.Join("\t", values);
+                text.AppendLine(rowText);
+                // Original worksheet coordinates (NPOI row and cell indexes are zero-based).
+                lineMap.AddRow(row.RowNum + 1, rowText,
+                    Array.FindIndex(values, v => v.Length > 0) + 1,
+                    Array.FindLastIndex(values, v => v.Length > 0) + 1);
             }
             if (hasContent)
-                blocks.Add(new ExtractedBlock(BlockType.Table, TextNormalizer.NormalizeAll(text.ToString()), SheetName: sheet.SheetName));
+            {
+                string sheetText = TextNormalizer.NormalizeAll(text.ToString());
+                blocks.Add(new ExtractedBlock(BlockType.Table, sheetText, SheetName: sheet.SheetName, LineMap: lineMap.Build(sheetText)));
+            }
         }
 
         string title = Path.GetFileNameWithoutExtension(input.FileName) ?? "Untitled";

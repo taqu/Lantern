@@ -272,8 +272,15 @@ FileSynchronizationService.SyncAsync()
   └─ DocumentProcessingService.ProcessAsync()     → returns Document + Chunks
        ├─ MeilisearchIndexingService.UpsertAsync() → lantern-documents (parent)
        └─ MeilisearchChunkIndexingService.ReplaceDocumentChunksAsync()
-              → lantern-chunks (Meilisearch calls http://127.0.0.1:7701/embed per chunk)
+              → lantern-chunks (deletes chunk IDs the document no longer produces, then upserts;
+                Meilisearch calls http://127.0.0.1:7701/embed only for chunks whose
+                title, section title or content changed)
 ```
+
+Each chunk also carries a structured `sourceLocation` (page, slide, worksheet range, line range
+or heading path), a `sourceLocationVersion` and optional `sourceSpans` line maps. These fields are
+not searchable and are not part of the embedder template. See
+[source-location-model.md](source-location-model.md).
 
 The parent document index supports keyword search only. The chunk index supports both
 keyword and hybrid search.
@@ -404,7 +411,7 @@ needs to operate without vectors, set `HybridSearch.Enabled = true` and
 - Snippet highlighting — keyword matches produce highlighted `SnippetSegments`.
 - Title highlighting — title matches produce highlighted `TitleSegments`.
 - XSS safety — match markers in content are not interpreted as HTML.
-- Location labels — `Page N`, `Slide N`, `Lines M–N` populated from chunk metadata.
+- Location labels — `Page N`, `Slide N`, `Lines M–N` populated from chunk metadata (legacy flat fields; structured locations are covered by `ChunkIndexingIntegrationTests` and the `SourceLocations` test folder).
 - Multilingual keyword — mixed EN/JA documents containing "Light" are returned.
 - Document deduplication — multiple chunks from the same document produce one result.
 
