@@ -125,7 +125,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
-    public async Task HybridRequest_LogRankingScoresDisabled_OmitsShowRankingScore()
+    public async Task KeywordSearch_LogRankingScoresDisabled_OmitsShowRankingScore()
     {
         bool showRankingScorePresent = false;
         using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
@@ -137,9 +137,95 @@ public sealed class MeilisearchSearchHttpTests
         }))
         { BaseAddress = new Uri("https://search.test") };
 
+        await CreateSearchService(http, logRankingScores: false).SearchChunksPageAsync("test", 1, SearchMode.Keyword);
+
+        Assert.False(showRankingScorePresent, "showRankingScore must not be sent for keyword search when LogRankingScores is disabled.");
+    }
+
+    [Fact]
+    public async Task HybridRequest_AlwaysSendsShowRankingScore()
+    {
+        bool showRankingScorePresent = false;
+        using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
+        {
+            using JsonDocument payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            JsonElement body = payload.RootElement;
+            showRankingScorePresent = body.TryGetProperty("showRankingScore", out JsonElement v) && v.GetBoolean();
+            return Json(HttpStatusCode.OK, """{"hits":[],"estimatedTotalHits":0}""");
+        }))
+        { BaseAddress = new Uri("https://search.test") };
+
+        // Even with LogRankingScores=false, hybrid search must request scores for app-side filtering.
         await CreateSearchService(http, logRankingScores: false).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
 
-        Assert.False(showRankingScorePresent, "showRankingScore must not be sent when LogRankingScores is disabled.");
+        Assert.True(showRankingScorePresent, "Hybrid search must always send showRankingScore:true for app-side filtering.");
+    }
+
+    [Fact]
+    public async Task HybridRequest_AppSideFiltering_ExcludesChunksBelowThreshold()
+    {
+        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
+            {"hits":[
+              {"id":"chunk-high","documentId":"doc-high","title":"Relevant","content":"Light Probe","sourceType":"file","uri":"file:///C:/docs/relevant.pptx","_rankingScore":0.85},
+              {"id":"chunk-low","documentId":"doc-low","title":"Unrelated","content":"test placeholder","sourceType":"file","uri":"file:///C:/docs/unrelated.ods","_rankingScore":0.52}
+            ],"estimatedTotalHits":2}
+            """))))
+        { BaseAddress = new Uri("https://search.test") };
+
+        SearchPageResponse response = await CreateSearchService(http, rankingScoreThreshold: 0.6).SearchChunksPageAsync("Light", 1, SearchMode.Hybrid);
+
+        SearchPageItem included = Assert.Single(response.Items);
+        Assert.Equal("doc-high", included.Id);
+        Assert.Equal("Relevant", included.Title);
+    }
+
+    [Fact]
+    public async Task HybridRequest_AppSideFiltering_IncludesChunksAtExactThreshold()
+    {
+        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
+            {"hits":[
+              {"id":"chunk-exact","documentId":"doc-exact","title":"Exact","content":"something","sourceType":"file","uri":"file:///C:/docs/exact.pdf","_rankingScore":0.6},
+              {"id":"chunk-below","documentId":"doc-below","title":"Below","content":"something else","sourceType":"file","uri":"file:///C:/docs/below.pdf","_rankingScore":0.5999}
+            ],"estimatedTotalHits":2}
+            """))))
+        { BaseAddress = new Uri("https://search.test") };
+
+        SearchPageResponse response = await CreateSearchService(http, rankingScoreThreshold: 0.6).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        SearchPageItem included = Assert.Single(response.Items);
+        Assert.Equal("doc-exact", included.Id);
+    }
+
+    [Fact]
+    public async Task HybridRequest_AppSideFiltering_PassesChunksWithNoScore()
+    {
+        // When _rankingScore is absent (null), the chunk must not be filtered.
+        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
+            {"hits":[
+              {"id":"chunk-no-score","documentId":"doc-no-score","title":"NoScore","content":"something","sourceType":"file","uri":"file:///C:/docs/no-score.pdf"}
+            ],"estimatedTotalHits":1}
+            """))))
+        { BaseAddress = new Uri("https://search.test") };
+
+        SearchPageResponse response = await CreateSearchService(http, rankingScoreThreshold: 0.6).SearchChunksPageAsync("test", 1, SearchMode.Hybrid);
+
+        Assert.Single(response.Items);
+    }
+
+    [Fact]
+    public async Task KeywordSearch_AppSideFiltering_DoesNotFilter()
+    {
+        // Keyword search must NOT apply score filtering regardless of threshold config.
+        using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
+            {"hits":[
+              {"id":"chunk-low-score","documentId":"doc-low","title":"Low","content":"something","sourceType":"file","uri":"file:///C:/docs/low.pdf","_rankingScore":0.1}
+            ],"estimatedTotalHits":1}
+            """))))
+        { BaseAddress = new Uri("https://search.test") };
+
+        SearchPageResponse response = await CreateSearchService(http, rankingScoreThreshold: 0.6).SearchChunksPageAsync("test", 1, SearchMode.Keyword);
+
+        Assert.Single(response.Items);
     }
 
     [Theory]

@@ -13,7 +13,7 @@
 
 Linux でハイブリッド検索を使うには、別途配布される Granite GGUF モデルとシステムの OpenMP ランタイム（Debian・Ubuntu では `libgomp1`）を用意します。
 
-Windows の永続設定は `%ProgramData%\Lantern\config\appsettings.json`、Linux では `/etc/lantern/appsettings.json` です。インストール先の `app` と同じ階層にある `config/appsettings.json` で上書きできます。設定変更後はサービスを再起動します。
+設定ファイルはインストールディレクトリ内の `config/appsettings.json` です。初回起動時に `start-lantern.ps1`（Windows）または `start-lantern.sh`（Linux）が自動生成します。設定変更後はサービスを再起動します。旧バージョンの設定（Windows では `%ProgramData%\Lantern\config\appsettings.json`、Linux では `/etc/lantern/appsettings.json`）は自動的に検出され、移行するまでそのまま使われます。
 
 | 設定 | 既定値 | 動作 |
 | --- | --- | --- |

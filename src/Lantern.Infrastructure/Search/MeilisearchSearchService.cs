@@ -224,6 +224,10 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
                 };
                 if (_hybridOptions.RankingScoreThreshold > 0.0)
                     searchQuery.RankingScoreThreshold = (decimal)_hybridOptions.RankingScoreThreshold;
+                // Always request ranking scores for hybrid search so app-side filtering
+                // can reject any chunks that slip past Meilisearch's threshold (e.g., due
+                // to distinct deduplication ordering edge cases).
+                searchQuery.ShowRankingScore = true;
             }
 
             if (_hybridOptions.LogRankingScores)
@@ -248,27 +252,31 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
                 ? await _documentAccessService.GetAllowedCrawlerIdsAsync(cancellationToken)
                 : new HashSet<Guid>();
 
-            List<SearchPageItem> items = results.Hits.Take(pageSize).Select(h =>
-            {
-                var (snippet, segments, titleSegments, location) = BuildChunkSnippetWithSegments(h);
-                SearchPageItem item = new SearchPageItem(
-                    Id: h.DocumentId!,
-                    Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
-                    Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
-                    Path: h.SourceType == "file" ? DecodeFileUri(h.Uri) : null,
-                    Snippet: snippet,
-                    DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant(),
-                    SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
-                    MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
-                    CategoryIds: h.CategoryIds,
-                    TitleSegments: titleSegments,
-                    SnippetSegments: segments,
-                    LocationLabel: location?.ToLabel(),
-                    // The best-ranked chunk of this document (distinct on documentId): the actual hit.
-                    RepresentativeChunkId: string.IsNullOrEmpty(h.Id) ? null : h.Id,
-                    SourceLocation: location);
-                return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
-            }).ToList();
+            double appThreshold = hybrid ? _hybridOptions.RankingScoreThreshold : 0.0;
+            List<SearchPageItem> items = results.Hits
+                .Take(pageSize)
+                .Where(h => appThreshold <= 0.0 || h.RankingScore == null || h.RankingScore >= appThreshold)
+                .Select(h =>
+                {
+                    var (snippet, segments, titleSegments, location) = BuildChunkSnippetWithSegments(h);
+                    SearchPageItem item = new SearchPageItem(
+                        Id: h.DocumentId!,
+                        Title: string.IsNullOrEmpty(h.Title) ? "(Untitled)" : h.Title,
+                        Url: h.SourceType == "file" ? null : (h.Uri ?? ""),
+                        Path: h.SourceType == "file" ? DecodeFileUri(h.Uri) : null,
+                        Snippet: snippet,
+                        DocumentType: h.Extension?.TrimStart('.').ToUpperInvariant(),
+                        SourceId: h.SourceId, SourceType: h.SourceType, Extension: h.Extension,
+                        MimeType: h.MimeType, Size: h.Size, ModifiedAt: h.ModifiedAt, IndexedAt: h.IndexedAt,
+                        CategoryIds: h.CategoryIds,
+                        TitleSegments: titleSegments,
+                        SnippetSegments: segments,
+                        LocationLabel: location?.ToLabel(),
+                        // The best-ranked chunk of this document (distinct on documentId): the actual hit.
+                        RepresentativeChunkId: string.IsNullOrEmpty(h.Id) ? null : h.Id,
+                        SourceLocation: location);
+                    return item with { DocumentAccess = BuildDocumentAccessInfo(item, allowedCrawlerIds) };
+                }).ToList();
 
             LogSearch(mode, _hybridOptions.ChunkIndexName, searchQuery.Hybrid?.SemanticRatio ?? 0,
                 MeilisearchChunkIndexingService.SearchableAttributes, searchQuery, results.Hits.Count,

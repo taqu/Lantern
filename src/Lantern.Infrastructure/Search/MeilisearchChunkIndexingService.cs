@@ -256,6 +256,22 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         await EnsureIndexAsync(cancellationToken);
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         List<SearchChunk> batch = chunks.ToList();
+
+        int minLen = _hybridOptions.MinChunkContentCharacters;
+        if (minLen > 0)
+        {
+            int before = batch.Count;
+            batch = batch.Where(c => CountNonWhitespace(c.Content) >= minLen).ToList();
+            int skipped = before - batch.Count;
+            if (skipped > 0)
+                _logger.LogWarning(
+                    "Skipped {SkippedCount} chunk(s) with fewer than {MinLen} non-whitespace characters " +
+                    "(HybridSearch:MinChunkContentCharacters={MinLen}). " +
+                    "These chunks may produce unreliable embedding scores. " +
+                    "Use the search diagnostics endpoint to verify before adjusting this threshold.",
+                    skipped, minLen, minLen);
+        }
+
         if (batch.Count == 0) return null;
 
         try
@@ -354,6 +370,15 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         TaskInfo task = await index.DeleteOneDocumentAsync(chunkId);
         _logger.LogDebug("Submitted chunk delete task {TaskUid} for chunk {ChunkId}", task.TaskUid, chunkId);
+    }
+
+    private static int CountNonWhitespace(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        int count = 0;
+        foreach (char c in text)
+            if (!char.IsWhiteSpace(c)) count++;
+        return count;
     }
 
     private async Task WaitAsync(int taskUid, CancellationToken cancellationToken)

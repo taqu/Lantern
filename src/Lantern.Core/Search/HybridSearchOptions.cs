@@ -11,10 +11,21 @@ public sealed class HybridSearchOptions
     public bool LogRankingScores { get; set; } = false;
     public EmbedderDistributionOptions? Distribution { get; set; }
 
+    /// <summary>
+    /// Minimum number of non-whitespace characters a chunk must contain to be indexed.
+    /// Chunks below this threshold are skipped at indexing time and logged as warnings.
+    /// Set to 0 (default) to index all chunks regardless of length.
+    /// Configure based on measured score distributions from the search diagnostics endpoint.
+    /// Must be non-negative.
+    /// </summary>
+    public int MinChunkContentCharacters { get; set; } = 0;
+
     public string? GetValidationError()
     {
         if (!double.IsFinite(RankingScoreThreshold) || RankingScoreThreshold < 0.0 || RankingScoreThreshold > 1.0)
             return $"HybridSearch:RankingScoreThreshold must be a finite value between 0.0 and 1.0 (got {RankingScoreThreshold}).";
+        if (MinChunkContentCharacters < 0)
+            return $"HybridSearch:MinChunkContentCharacters must be non-negative (got {MinChunkContentCharacters}).";
         if (Distribution != null)
         {
             string? distErr = Distribution.GetValidationError();

@@ -31,6 +31,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../../config/appsettings.example.json"
+          Link="config/appsettings.example.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="../../samples/documents/sample.txt;
                    ../../samples/documents/sample.html;
                    ../../samples/documents/sample.docx;

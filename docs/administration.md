@@ -103,23 +103,27 @@ production workaround is unsupported.
 Development defaults, relative to `src/Lantern.Web`:
 
 ```text
-App_Data/database/lantern.db
-App_Data/keys/
+AppData/database/lantern.db
+AppData/keys/
 ```
 
-Production defaults on Windows:
+Production defaults for a portable installation (fresh install or `Lantern.Web setup`):
 
 ```text
-%ProgramData%/Lantern/database/lantern.db
-%ProgramData%/Lantern/keys/
+<install-root>/data/lantern/lantern.db    ← SQLite database
+<install-root>/secrets/data-protection/   ← ASP.NET Core Data Protection keys
 ```
 
-`App_Data` is ignored by Git. Override paths with `Storage:DatabasePath` and
-`Storage:DataProtectionKeysPath` (or `Storage__DatabasePath` and
-`Storage__DataProtectionKeysPath` environment variables). Relative paths resolve against
-the application content root. Necessary directories are created; locations beneath
-`wwwroot` are rejected. Provision directory ACLs so the service identity can read/write
-them and other untrusted users cannot. The application does not grant global access.
+The portable layout uses the installation directory as the storage root.
+Legacy installations (upgraded from an earlier version that used `%ProgramData%\Lantern`)
+continue to use their original paths until migrated.
+
+Override paths with `Storage:DatabasePath` and `Storage:DataProtectionKeysPath`
+(or `Storage__DatabasePath` and `Storage__DataProtectionKeysPath` environment variables).
+Relative paths resolve against the application content root. Necessary directories are
+created automatically; locations beneath `wwwroot` are rejected. Provision directory ACLs
+so the service identity can read/write them and other untrusted users cannot. The
+application does not grant global access.
 
 Authentication keys persist across restarts. Windows keys are encrypted with DPAPI for
 the current Windows account; changing the service identity requires planning for key
@@ -220,7 +224,7 @@ The script:
 **Data preserved during reset:** crawler configurations, search categories, job history,
 schedules, Meilisearch indexes, and all other SQLite records are unaffected.
 
-If the data directory is not `C:\ProgramData\Lantern\`, specify it explicitly:
+If the installation uses a custom data root (not the default installation directory), specify it explicitly:
 
 ```powershell
 .\reset-admin.ps1 -DataRoot D:\YourDataPath

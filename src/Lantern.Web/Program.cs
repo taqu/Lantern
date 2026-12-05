@@ -336,6 +336,7 @@ app.UseRateLimiter();
 app.UseAntiforgery();
 app.MapHealthEndpoints();
 app.MapAdministrationEndpoints();
+app.MapSearchDiagnosticsEndpoints();
 app.MapDocumentAccessEndpoints();
 app.MapDocumentPreviewEndpoints();
 Lantern.Web.Desktop.DesktopEndpoints.MapDesktopEndpoints(app);

@@ -122,6 +122,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<EmbedderConfigurationService>();
         services.AddHostedService<MeilisearchTaskReconciliationService>();
 
+        services.Configure<SearchDiagnosticsOptions>(
+            configuration.GetSection(SearchDiagnosticsOptions.SectionName));
+        services.AddSingleton<ISearchDiagnosticsService, MeilisearchSearchDiagnosticsService>();
+
         // Document extraction services
         services.Configure<ExtractionOptions>(configuration.GetSection(ExtractionOptions.SectionName));
         services.AddSingleton<DocumentFormatDetector>();

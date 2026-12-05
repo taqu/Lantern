@@ -43,7 +43,7 @@ Extract `Lantern-<version>-win-x64.zip` to a directory where you have write acce
 The installation directory itself only needs to be readable by the user running Lantern.
 
 ```
-C:\Lantern\                 ← installation directory (readable)
+C:\Lantern\                 ← installation directory (readable + writable)
   app\Lantern.Web.exe
   bin\meilisearch\meilisearch.exe
   config\appsettings.example.json
@@ -52,8 +52,19 @@ C:\Lantern\                 ← installation directory (readable)
   docs\
 ```
 
-Persistent data is written to `C:\ProgramData\Lantern\` automatically.
-You do not need to create this directory.
+Persistent data is stored **inside the installation directory** by default:
+
+```
+C:\Lantern\
+  config\appsettings.json         ← generated on first run
+  secrets\meili-master-key.txt    ← generated on first run
+  secrets\data-protection\        ← ASP.NET Core Data Protection keys
+  data\lantern\lantern.db         ← SQLite database
+  data\meilisearch\               ← Meilisearch index data
+```
+
+The installation directory must be writable by the user running Lantern.
+If you prefer to store data elsewhere, run `start-lantern.ps1 -DataRoot D:\YourDataPath`.
 
 ### 2. Open PowerShell in the extracted directory
 
@@ -75,10 +86,10 @@ No elevation (Run as Administrator) is required unless you later install the Win
 
 On the first launch, `start-lantern.ps1` runs `Lantern.Web.exe setup`:
 
-1. Creates the persistent data directories under `C:\ProgramData\Lantern\`.
+1. Creates the persistent data directories inside the installation directory.
 2. Generates a cryptographically secure Meilisearch master key and stores it in
-   `C:\ProgramData\Lantern\secrets\` using user-scoped Windows DPAPI.
-3. Writes `C:\ProgramData\Lantern\config\appsettings.json` with absolute paths.
+   `secrets\` using user-scoped Windows DPAPI.
+3. Writes `config\appsettings.json` with the generated paths.
 4. **Prompts you to create the initial administrator account.**
 
 ### Administrator Setup
@@ -105,7 +116,7 @@ You are prompted for a username and password:
 Setup reads the credentials interactively and stores the password hash in SQLite.
 
 The administrator account is created in SQLite at
-`C:\ProgramData\Lantern\database\lantern.db`.
+`data\lantern\lantern.db` inside the installation directory.
 The password is stored as a PBKDF2 hash (HMAC-SHA512, 210,000 iterations).
 
 ### After Setup
@@ -144,8 +155,9 @@ background without a logged-in user):
 ### Prerequisites
 
 1. Choose a Windows account with permission to log on as a service. Complete
-   first-run setup and create the Lantern administrator account under that
-   Windows account. The service uses the same account to decrypt the DPAPI secrets.
+   first-run setup and create the Lantern administrator account **under that same
+   Windows account**. The service uses that account to decrypt the DPAPI-protected
+   secrets in `secrets\`.
 2. Open an elevated (Run as Administrator) PowerShell prompt.
 
 ### Install the service
@@ -173,7 +185,7 @@ Get-Service -Name Lantern
 ### View service logs
 
 Lantern writes structured logs to the Windows Event Log and to
-`C:\ProgramData\Lantern\logs\` when logging is configured.
+`logs\` inside the installation directory when logging is configured.
 
 ### Uninstall the service
 
@@ -182,22 +194,18 @@ Stop-Service -Name Lantern -Force
 Remove-Service -Name Lantern
 ```
 
-Application data in `C:\ProgramData\Lantern\` is not removed by uninstalling the service.
+Application data in the installation directory is not removed by uninstalling the service.
 
 ---
 
 ## Configuration
 
-The production configuration file is:
+The production configuration file is created at `config\appsettings.json` inside the
+installation directory during first-run setup. Edit it to change the application URL,
+Meilisearch settings, and other options.
 
-```
-C:\ProgramData\Lantern\config\appsettings.json
-```
-
-Lantern creates this file during first-run setup.
-Edit it to change the application URL, Meilisearch settings, and other options.
-You can also place a `config/appsettings.json` file in the installation root, alongside
-the `app` directory. Settings in that file override the corresponding production settings.
+The `config\appsettings.example.json` file (included in the release) documents all
+supported configuration options and their defaults.
 
 Changes require a service restart:
 
@@ -258,7 +266,7 @@ For development password resets, see `docs/development.md`.
 3. Replace the installation files.
 4. Start the service: `Start-Service Lantern`
 
-Application data in `C:\ProgramData\Lantern\` is preserved automatically.
+Application data in the installation directory is preserved automatically.
 EF Core migrations are applied automatically at startup.
 You do not need to reprovision the administrator account after an upgrade.
 
@@ -278,6 +286,5 @@ configuration, and secrets. See `docs/backup-recovery.md` for restore procedures
 ## Uninstallation
 
 1. Stop and remove the service (see above).
-2. Delete the installation directory.
-3. To remove application data: delete `C:\ProgramData\Lantern\`.
+2. Delete the installation directory (contains both the application and persistent data).
    **This permanently deletes the database, indexes, and configuration.**

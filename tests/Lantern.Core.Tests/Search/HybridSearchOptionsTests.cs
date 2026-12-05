@@ -111,4 +111,31 @@ public sealed class HybridSearchOptionsTests
         };
         Assert.NotNull(opts.GetValidationError());
     }
+
+    [Fact]
+    public void DefaultMinChunkContentCharacters_IsZero()
+    {
+        var opts = new HybridSearchOptions();
+        Assert.Equal(0, opts.MinChunkContentCharacters);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(10)]
+    [InlineData(100)]
+    public void GetValidationError_ValidMinChunkContentCharacters_ReturnsNull(int min)
+    {
+        var opts = new HybridSearchOptions { MinChunkContentCharacters = min };
+        Assert.Null(opts.GetValidationError());
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(-10)]
+    public void GetValidationError_NegativeMinChunkContentCharacters_ReturnsError(int min)
+    {
+        var opts = new HybridSearchOptions { MinChunkContentCharacters = min };
+        Assert.NotNull(opts.GetValidationError());
+    }
 }
