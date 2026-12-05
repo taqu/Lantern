@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 
 namespace Lantern.IntegrationTests;
 
@@ -95,8 +96,11 @@ public sealed class McpGatewayRestrictedNoTokenTests : IAsyncLifetime
         _baseFactory = new OfflineLanternHost(_dir);
         _factory = _baseFactory.WithWebHostBuilder(b =>
         {
-            b.UseSetting("Mcp:AccessMode", "Restricted");
-            b.UseSetting("Mcp:AllowedIndexes:0", "lantern-documents");
+            b.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Mcp:AccessMode"] = "Restricted",
+                ["Mcp:AllowedIndexes:0"] = "lantern-documents"
+            }));
         });
         _client = _factory.CreateClient(new WebApplicationFactoryClientOptions
         {
