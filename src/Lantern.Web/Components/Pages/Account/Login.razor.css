@@ -31,8 +31,8 @@
 }
 
 .login-product {
-    font-size: 1.75rem;
-    font-weight: 700;
+    font-size: var(--font-title-size);
+    font-weight: var(--weight-heading);
     margin: 0;
     color: var(--text);
     letter-spacing: -0.01em;
@@ -40,11 +40,11 @@
 
 .login-heading {
     text-align: center;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     font-weight: 400;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--clr-amber, #E9B65C);
+    color: var(--accent);
     margin: 0 0 1.75rem;
 }
 
@@ -55,7 +55,7 @@
     color: var(--clr-error);
     padding: 0.6rem 0.9rem;
     border-radius: var(--radius-md);
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     margin-bottom: 1.25rem;
 }
 
@@ -73,8 +73,8 @@
 }
 
 .login-label {
-    font-size: 0.875rem;
-    font-weight: 500;
+    font-size: var(--font-control-size);
+    font-weight: var(--weight-medium);
     color: var(--text-secondary);
 }
 
@@ -84,15 +84,15 @@
     font-family: var(--font-body);
     background-color: var(--bg);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: var(--radius-md);
-    transition: border-color 0.15s, box-shadow 0.15s;
+
     width: 100%;
     box-sizing: border-box;
 }
 
 .login-input:focus {
-    outline: none;
+    outline: 2px solid var(--focus);
     border-color: var(--accent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
 }
@@ -102,17 +102,17 @@
     padding: 0.65rem;
     font-size: 1rem;
     font-family: var(--font-body);
-    font-weight: 500;
+    font-weight: var(--weight-medium);
     background-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     border: none;
     border-radius: var(--radius-md);
     cursor: pointer;
-    transition: background-color 0.15s;
+
 }
 
 .login-submit:hover {
-    background-color: var(--clr-amber-deep);
+    background-color: var(--accent-hover);
 }
 
 .login-submit:focus-visible {

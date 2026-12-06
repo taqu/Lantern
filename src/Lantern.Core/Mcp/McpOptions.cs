@@ -13,10 +13,19 @@ public sealed class McpOptions
 
     /// <summary>
     /// When true, the /integrations/mcp page exposes connection information
-    /// (endpoint URL, public token, client config examples) to anonymous visitors
+    /// (endpoint URL, client config examples) to anonymous visitors
     /// in Public mode. Has no effect when AccessMode is Disabled or Restricted.
     /// </summary>
     public bool ExposeConnectionInfo { get; set; } = true;
+
+    /// <summary>
+    /// When true, anonymous users may retrieve the public MCP token via the
+    /// credential retrieval endpoint (GET /api/mcp/token).
+    /// Only effective when AccessMode is Public and ExposeConnectionInfo is true.
+    /// Disabled by default — enable deliberately after understanding that the
+    /// distributed token is effectively public information.
+    /// </summary>
+    public bool AllowAnonymousKeyDisclosure { get; set; } = false;
 
     /// <summary>
     /// Meilisearch index UIDs accessible through MCP.

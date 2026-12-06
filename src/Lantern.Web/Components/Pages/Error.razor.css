@@ -23,7 +23,7 @@
 }
 
 .error-title {
-    font-size: 1.4rem;
+    font-size: var(--font-title-size);
     font-weight: 600;
     color: var(--text);
     margin: 0 0 0.5rem;
@@ -31,19 +31,19 @@
 
 .error-body {
     color: var(--text-secondary);
-    font-size: 0.95rem;
+    font-size: var(--font-body-size);
     margin: 0 0 1rem;
 }
 
 .error-request-id {
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
     margin-bottom: 1.25rem;
 }
 
 .error-request-id code {
     font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
 }
 
 .error-actions {
@@ -54,16 +54,15 @@
     display: inline-block;
     padding: 0.5rem 1.25rem;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     border-radius: var(--radius-md);
     text-decoration: none;
-    font-size: 0.9rem;
+    font-size: var(--font-control-size);
     font-weight: 500;
-    transition: background-color 0.15s;
 }
 
 .error-action-link:hover {
-    background: var(--clr-amber-deep);
-    color: #fff;
+    background: var(--accent-hover);
+    color: var(--on-accent);
     text-decoration: none;
 }

@@ -10,16 +10,16 @@ namespace Lantern.Infrastructure.Mcp;
 /// <summary>
 /// Manages Lantern MCP client token lifecycle via ISecretStore.
 ///
-/// Restricted tokens are stored as HMAC-SHA256 verifiers (hex) so the
-/// plaintext is never recoverable after issuance.
-///
-/// Public tokens are stored as plaintext so they can be published on the
-/// connection info page.
+/// Both restricted and public tokens are stored as plaintext (the secret store
+/// uses platform encryption) so they can be retrieved by administrators at any
+/// time. A SHA-256 verifier is stored alongside each token for constant-time
+/// validation without reading the plaintext on every request.
 ///
 /// Token format: 32 random bytes encoded as lowercase hex (64 chars, 256 bits).
 /// </summary>
 public sealed class McpTokenService : IMcpTokenService
 {
+    private const string RestrictedTokenKey = "mcp-restricted-token";
     private const string RestrictedVerifierKey = "mcp-restricted-token-verifier";
     private const string RestrictedMetaKey = "mcp-restricted-token-meta";
     private const string PublicTokenKey = "mcp-public-token";
@@ -44,6 +44,7 @@ public sealed class McpTokenService : IMcpTokenService
     {
         string token = GenerateToken();
         string verifier = ComputeVerifier(token);
+        await _store.WriteAsync(RestrictedTokenKey, token, ct);
         await _store.WriteAsync(RestrictedVerifierKey, verifier, ct);
         await _store.WriteAsync(RestrictedMetaKey, BuildMeta(), ct);
         _logger.LogInformation("Restricted MCP token issued.");
@@ -61,6 +62,7 @@ public sealed class McpTokenService : IMcpTokenService
 
     public async Task RevokeRestrictedTokenAsync(CancellationToken ct)
     {
+        await _store.DeleteAsync(RestrictedTokenKey, ct);
         await _store.DeleteAsync(RestrictedVerifierKey, ct);
         await _store.DeleteAsync(RestrictedMetaKey, ct);
         _logger.LogInformation("Restricted MCP token revoked.");
@@ -127,12 +129,13 @@ public sealed class McpTokenService : IMcpTokenService
             PublicTokenIssuedAt: ParseMeta(publicMeta));
     }
 
-    /// <summary>
-    /// Returns the plaintext public token for display on the connection page.
-    /// Returns null when no public token exists.
-    /// </summary>
+    /// <summary>Returns the plaintext public token, or null if none exists.</summary>
     public async Task<string?> TryGetPublicTokenAsync(CancellationToken ct) =>
         await _store.TryReadAsync(PublicTokenKey, ct);
+
+    /// <summary>Returns the plaintext restricted token, or null if none exists.</summary>
+    public async Task<string?> TryGetRestrictedTokenAsync(CancellationToken ct) =>
+        await _store.TryReadAsync(RestrictedTokenKey, ct);
 
     // ── Private helpers ───────────────────────────────────────────────────────
 

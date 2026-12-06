@@ -19,7 +19,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     padding: 1rem;
-    font-size: 0.85rem;
+    font-size: var(--font-control-size);
     font-family: var(--font-mono);
     white-space: pre-wrap;
     word-break: break-word;
@@ -29,7 +29,8 @@
 .thirdparty-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    font-size: var(--font-control-size);
 }
 
 .thirdparty-table th,
@@ -44,7 +45,7 @@
     background: var(--hover);
     font-weight: 600;
     color: var(--text-secondary);
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     text-transform: uppercase;
     letter-spacing: 0.04em;
 }

@@ -41,13 +41,13 @@ else if (_item != null)
         <div class="alert alert-success" role="status">Changes saved.</div>
     }
 
-    <div class="d-flex justify-content-between align-items-start mb-3">
+    <div class="page-actions mb-3">
         <div>
             <h1 class="mb-0">@def.Name</h1>
             <span class="badge @(def.Enabled ? "bg-success" : "bg-secondary") mt-1">@(def.Enabled ? "Enabled" : "Disabled")</span>
             <span class="badge bg-light text-dark border ms-1">@(isWeb ? "Web" : "File")</span>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-outline-secondary" href="@editHref">Edit</a>
             <a class="btn btn-outline-secondary" href="/admin/crawlers/@Id/schedule">Schedule</a>
             <button class="btn btn-outline-danger" @onclick="RequestDelete" disabled="@_busy">Delete</button>

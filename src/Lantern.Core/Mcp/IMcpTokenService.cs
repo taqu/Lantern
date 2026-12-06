@@ -18,8 +18,7 @@ public interface IMcpTokenService
     Task<bool> HasPublicTokenAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Issues a new restricted client token. Returns the plaintext token value
-    /// (shown once at issuance; subsequently stored only as a verifier).
+    /// Issues a new restricted client token. Returns the plaintext token value.
     /// Any previously issued restricted token is replaced.
     /// </summary>
     Task<string> GenerateRestrictedTokenAsync(CancellationToken cancellationToken);
@@ -57,11 +56,16 @@ public interface IMcpTokenService
     Task<McpTokenStatus> GetStatusAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Returns the plaintext public token when Public mode is active and a
-    /// token has been issued. Returns null otherwise.
-    /// Never returns restricted tokens.
+    /// Returns the plaintext public token when one has been issued.
+    /// Returns null when no public token exists.
     /// </summary>
     Task<string?> TryGetPublicTokenAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Returns the plaintext restricted token when one has been issued.
+    /// Returns null when no restricted token exists.
+    /// </summary>
+    Task<string?> TryGetRestrictedTokenAsync(CancellationToken cancellationToken);
 }
 
 public enum McpTokenType

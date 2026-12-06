@@ -1,39 +1,83 @@
-const KEY = 'lantern-theme';
+(() => {
+    const key = 'lantern-theme';
+    const choices = ['light', 'system', 'dark'];
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const root = document.documentElement;
+    const selector = 'button[data-theme-value]';
+    const normalize = value => choices.includes(value) ? value : 'system';
+    let preference = 'system';
+    let storage;
 
-function applyTheme(pref) {
-    const html = document.documentElement;
-    const dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    html.setAttribute('data-theme', dark ? 'dark' : 'light');
-    html.setAttribute('data-theme-pref', pref);
-    html.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
-    syncToggleAria(pref);
-}
+    try {
+        storage = window.localStorage;
+        preference = normalize(storage.getItem(key));
+    } catch {
+        // Keep an in-memory preference when storage is unavailable.
+    }
 
-function syncToggleAria(pref) {
-    document.querySelectorAll('[data-theme-value]').forEach(btn => {
-        btn.setAttribute('aria-pressed', btn.dataset.themeValue === pref ? 'true' : 'false');
+    function applyColors() {
+        const dark = preference === 'dark' || (preference === 'system' && media.matches);
+        const effective = dark ? 'dark' : 'light';
+        if (root.dataset.theme !== effective) root.dataset.theme = effective;
+        if (root.dataset.bsTheme !== effective) root.dataset.bsTheme = effective;
+        if (root.dataset.themePref !== preference) root.dataset.themePref = preference;
+    }
+
+    function syncButton(button) {
+        button.setAttribute('aria-pressed', String(button.dataset.themeValue === preference));
+    }
+
+    function applyPreference(value) {
+        preference = normalize(value);
+        applyColors();
+        document.querySelectorAll(selector).forEach(syncButton);
+    }
+
+    applyColors();
+
+    document.addEventListener('click', event => {
+        const button = event.target instanceof Element && event.target.closest(selector);
+        if (!button) return;
+
+        applyPreference(button.dataset.themeValue);
+        try {
+            storage?.setItem(key, preference);
+        } catch {
+            // Theme controls still work for the current document.
+        }
     });
-}
 
-export function setTheme(pref) {
-    localStorage.setItem(KEY, pref);
-    applyTheme(pref);
-}
+    media.addEventListener('change', () => {
+        if (preference === 'system') applyColors();
+    });
 
-export function getTheme() {
-    return localStorage.getItem(KEY) || 'system';
-}
+    window.addEventListener('storage', event => {
+        if (event.storageArea === storage && (event.key === key || event.key === null)) {
+            applyPreference(event.newValue);
+        }
+    });
 
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    const pref = localStorage.getItem(KEY) || 'system';
-    if (pref === 'system') applyTheme('system');
-});
-
-window.lanternTheme = { set: setTheme, get: getTheme };
-
-// Sync aria-pressed once DOM is available
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => syncToggleAria(getTheme()));
-} else {
-    syncToggleAria(getTheme());
-}
+    // Static rendering and Blazor page updates can both insert fresh controls.
+    const observer = new MutationObserver(records => {
+        for (const record of records) {
+            for (const node of record.addedNodes) {
+                if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                if (node.matches(selector)) syncButton(node);
+                node.querySelectorAll(selector).forEach(syncButton);
+            }
+            // Blazor can also reuse the existing button during enhanced navigation.
+            if (record.target === root && record.type === 'attributes') {
+                applyColors();
+            } else if (record.type === 'attributes' && record.target.matches(selector)) {
+                const pressed = String(record.target.dataset.themeValue === preference);
+                if (record.target.getAttribute('aria-pressed') !== pressed) syncButton(record.target);
+            }
+        }
+    });
+    observer.observe(root, {
+        childList: true,
+        subtree: true,
+        // Enhanced navigation reconciles the root's attributes with the server document.
+        attributeFilter: ['aria-pressed', 'data-theme', 'data-bs-theme', 'data-theme-pref']
+    });
+})();

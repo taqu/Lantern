@@ -20,7 +20,101 @@ public static class McpEndpoints
         // Some clients also issue DELETE to end a session.
         endpoints.MapPost("/mcp", HandleMcpAsync).AllowAnonymous();
         endpoints.MapDelete("/mcp", HandleMcpAsync).AllowAnonymous();
+
+        // Public token retrieval endpoint — for anonymous users when disclosure is enabled.
+        endpoints.MapGet("/api/mcp/token", HandlePublicTokenAsync).AllowAnonymous();
+
+        // Admin-only token retrieval endpoints — work in all access modes regardless of AnonymousKeyDisclosure.
+        endpoints.MapGet("/api/mcp/admin/token/public", HandleAdminPublicTokenAsync).AllowAnonymous();
+        endpoints.MapGet("/api/mcp/admin/token/restricted", HandleAdminRestrictedTokenAsync).AllowAnonymous();
         return endpoints;
+    }
+
+    private static async Task HandlePublicTokenAsync(HttpContext ctx)
+    {
+        McpOptions options = ctx.RequestServices.GetRequiredService<IOptions<McpOptions>>().Value;
+
+        ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        ctx.Response.Headers.Pragma = "no-cache";
+
+        if (options.AccessMode == McpAccessMode.Disabled)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await ctx.Response.WriteAsJsonAsync(new { error = "MCP integration is disabled." });
+            return;
+        }
+
+        if (options.AccessMode != McpAccessMode.Public || !options.AllowAnonymousKeyDisclosure)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Anonymous key disclosure is not enabled." });
+            return;
+        }
+
+        IMcpTokenService tokenService = ctx.RequestServices.GetRequiredService<IMcpTokenService>();
+        string? token = await tokenService.TryGetPublicTokenAsync(ctx.RequestAborted);
+        if (string.IsNullOrEmpty(token))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            await ctx.Response.WriteAsJsonAsync(new { error = "No public token has been issued. Contact your administrator." });
+            return;
+        }
+
+        ILogger logger = ctx.RequestServices.GetRequiredService<ILogger<McpGatewayMarker>>();
+        if (options.Diagnostics.EnableAuditLogging)
+            logger.LogInformation("MCP audit: outcome=public_token_retrieved remoteIp={RemoteIp}", ctx.Connection.RemoteIpAddress);
+
+        await ctx.Response.WriteAsJsonAsync(new { token, type = "public" });
+    }
+
+    private static async Task HandleAdminPublicTokenAsync(HttpContext ctx)
+    {
+        ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        ctx.Response.Headers.Pragma = "no-cache";
+
+        bool isAdmin = ctx.User.Identity?.IsAuthenticated == true && ctx.User.IsInRole("Administrator");
+        if (!isAdmin)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Administrator access required." });
+            return;
+        }
+
+        IMcpTokenService tokenService = ctx.RequestServices.GetRequiredService<IMcpTokenService>();
+        string? token = await tokenService.TryGetPublicTokenAsync(ctx.RequestAborted);
+        if (string.IsNullOrEmpty(token))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            await ctx.Response.WriteAsJsonAsync(new { error = "No public token has been issued." });
+            return;
+        }
+
+        await ctx.Response.WriteAsJsonAsync(new { token, type = "public" });
+    }
+
+    private static async Task HandleAdminRestrictedTokenAsync(HttpContext ctx)
+    {
+        ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        ctx.Response.Headers.Pragma = "no-cache";
+
+        bool isAdmin = ctx.User.Identity?.IsAuthenticated == true && ctx.User.IsInRole("Administrator");
+        if (!isAdmin)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Administrator access required." });
+            return;
+        }
+
+        IMcpTokenService tokenService = ctx.RequestServices.GetRequiredService<IMcpTokenService>();
+        string? token = await tokenService.TryGetRestrictedTokenAsync(ctx.RequestAborted);
+        if (string.IsNullOrEmpty(token))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            await ctx.Response.WriteAsJsonAsync(new { error = "No restricted token has been issued." });
+            return;
+        }
+
+        await ctx.Response.WriteAsJsonAsync(new { token, type = "restricted" });
     }
 
     private static async Task HandleMcpAsync(HttpContext ctx)

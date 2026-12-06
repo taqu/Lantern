@@ -41,7 +41,7 @@
 
 .preview-eyebrow {
     margin: 0 0 0.15rem;
-    font-size: 0.72rem;
+    font-size: var(--font-secondary-size);
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-secondary);
@@ -49,7 +49,7 @@
 
 .preview-title {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: var(--font-card-size);
     font-weight: 600;
     line-height: 1.35;
     color: var(--text);
@@ -67,7 +67,7 @@
 
 .preview-subtitle {
     margin: 0.2rem 0 0;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
 }
 
@@ -106,7 +106,7 @@
 .preview-tab {
     padding: 0.5rem 0.85rem;
     margin-bottom: -1px;
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     font-family: var(--font-body);
     color: var(--text-secondary);
     background: transparent;
@@ -151,7 +151,7 @@
     align-items: center;
     gap: 0.5rem;
     color: var(--text-secondary);
-    font-size: 0.9rem;
+    font-size: var(--font-control-size);
     margin: 0;
 }
 
@@ -187,13 +187,13 @@
 
 .preview-message-text {
     margin: 0 0 0.25rem;
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     color: var(--text-secondary);
 }
 
 .preview-note {
     margin: 0;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
     line-height: 1.5;
 }
@@ -253,7 +253,7 @@
     align-items: baseline;
     gap: 0.4rem;
     margin-bottom: 0.4rem;
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
 }
 
@@ -275,7 +275,7 @@
 }
 
 .preview-text {
-    font-size: 0.9rem;
+    font-size: var(--font-control-size);
     line-height: 1.65;
     color: var(--text);
     white-space: pre-wrap;
@@ -284,7 +284,7 @@
 
 .preview-text--mono {
     font-family: var(--font-mono);
-    font-size: 0.82rem;
+    font-size: var(--font-secondary-size);
     line-height: 1.5;
     white-space: pre;
     overflow-x: auto;
@@ -305,7 +305,7 @@
 .preview-more {
     align-self: center;
     padding: 0.3rem 0.9rem;
-    font-size: 0.82rem;
+    font-size: var(--font-secondary-size);
     font-family: var(--font-body);
     color: var(--accent);
     background: transparent;
@@ -341,14 +341,14 @@
 
 ::deep .preview-fallback-label {
     margin: 0 0 0.25rem;
-    font-size: 0.72rem;
+    font-size: var(--font-secondary-size);
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--text-secondary);
 }
 
 ::deep .preview-fallback-text {
-    font-size: 0.9rem;
+    font-size: var(--font-control-size);
     line-height: 1.55;
     color: var(--text);
 }
@@ -363,7 +363,7 @@
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.35rem 1rem;
     margin: 0;
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
 }
 
 .preview-info dt {
@@ -379,7 +379,7 @@
 
 .preview-info-path {
     font-family: var(--font-mono);
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
 }
 
 .preview-info a {
@@ -397,7 +397,7 @@
 
 .preview-action {
     display: inline-block;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     padding: 0.2rem 0.65rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -422,7 +422,7 @@
 /* ── Original line / row numbers (UX-6) ───────────────────────── */
 .preview-lines {
     font-family: var(--font-mono);
-    font-size: 0.82rem;
+    font-size: var(--font-secondary-size);
     line-height: 1.5;
     overflow-x: auto;
     tab-size: 4;
@@ -470,5 +470,5 @@
 
 .preview-info-note {
     color: var(--text-secondary);
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
 }

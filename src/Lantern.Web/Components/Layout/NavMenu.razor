@@ -1,4 +1,5 @@
 @inject Lantern.Core.Administration.IApplicationSettingsService ApplicationSettings
+@inject Microsoft.Extensions.Options.IOptions<Lantern.Core.Mcp.McpOptions> McpOptions
 
 <div class="top-row ps-3 navbar">
     <div class="container-fluid">
@@ -11,8 +12,9 @@
 
 <input type="checkbox" title="Navigation menu" class="navbar-toggler" />
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column">
+<div class="nav-scrollable">
+    <nav class="nav flex-column"
+         onclick="if (event.target.closest('a[href]')) this.parentElement.previousElementSibling.checked = false">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="/search">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -30,6 +32,18 @@
                 Administration
             </NavLink>
         </div>
+        @if (_mcpPublic)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/integrations/mcp">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                    MCP Integration
+                </NavLink>
+            </div>
+        }
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="/about">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -48,10 +62,16 @@
 
 @code {
     private string _displayName = "Lantern";
+    private bool _mcpPublic;
 
     protected override async Task OnInitializedAsync()
     {
         try { _displayName = (await ApplicationSettings.GetAsync()).DisplayName; }
         catch (Microsoft.Data.Sqlite.SqliteException) { }
+
+        var mcp = McpOptions.Value;
+        _mcpPublic = mcp.AccessMode == Lantern.Core.Mcp.McpAccessMode.Public
+            && mcp.ExposeConnectionInfo
+            && mcp.AllowedIndexes.Count > 0;
     }
 }

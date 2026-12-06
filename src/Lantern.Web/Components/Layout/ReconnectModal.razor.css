@@ -22,9 +22,11 @@
 #components-reconnect-modal {
     background-color: var(--bg-surface, #fff);
     color: var(--text, #253140);
-    width: 20rem;
-    margin: 20vh auto;
-    padding: 2rem;
+    width: min(20rem, calc(100% - 2 * var(--space-4)));
+    max-height: calc(100dvh - 2 * var(--space-4));
+    overflow: auto;
+    margin: auto;
+    padding: clamp(var(--space-3), 4vw, var(--space-5));
     border: 1px solid var(--border, #DDE2E8);
     border-radius: var(--radius-lg, 10px);
     box-shadow: var(--shadow-md, 0 2px 8px rgba(0,0,0,0.14));
@@ -70,21 +72,21 @@
     margin: 0;
     text-align: center;
     color: var(--text-secondary, #596575);
-    font-size: 0.9rem;
+    font-size: var(--font-body-size);
 }
 
 #components-reconnect-modal button {
     border: none;
     background-color: var(--accent, #966316);
-    color: white;
+    color: var(--on-accent);
     padding: 0.4rem 1.5rem;
     border-radius: var(--radius-md, 6px);
     cursor: pointer;
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
 }
 
 #components-reconnect-modal button:hover {
-    background-color: var(--clr-amber-deep, #B37C25);
+    background-color: var(--accent-hover);
 }
 
 .components-rejoining-animation {
@@ -110,4 +112,22 @@
     4.9% { top: 30px; left: 30px; width: 0; height: 0; opacity: 0; }
     5% { top: 30px; left: 30px; width: 0; height: 0; opacity: 1; }
     100% { top: 0; left: 0; width: 60px; height: 60px; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #components-reconnect-modal,
+    #components-reconnect-modal[open],
+    #components-reconnect-modal::backdrop,
+    .components-rejoining-animation div {
+        animation: none;
+        transition: none;
+    }
+
+    #components-reconnect-modal[open] {
+        opacity: 1;
+    }
+
+    .components-rejoining-animation {
+        display: none;
+    }
 }

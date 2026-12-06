@@ -16,7 +16,7 @@
 
 .passages-title {
     margin: 0;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     font-weight: 600;
     letter-spacing: 0.02em;
     color: var(--text-secondary);
@@ -34,7 +34,7 @@
 }
 
 .passages-order-btn {
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
     font-family: var(--font-body);
     padding: 0.1rem 0.55rem;
     background: transparent;
@@ -81,7 +81,7 @@
 }
 
 .passage-badge {
-    font-size: 0.7rem;
+    font-size: var(--font-secondary-size);
     font-weight: 600;
     padding: 0.05rem 0.4rem;
     border: 1px solid var(--accent);
@@ -90,7 +90,7 @@
 }
 
 .passage-snippet {
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     line-height: 1.55;
     color: var(--text);
     overflow-wrap: anywhere;
@@ -105,7 +105,7 @@
 .passage-preview {
     display: inline-block;
     margin-top: 0.3rem;
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
     font-family: var(--font-body);
     padding: 0.1rem 0.5rem;
     border: 1px solid var(--border);
@@ -128,7 +128,7 @@
 
 .passages-status {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: var(--font-control-size);
     color: var(--text-secondary);
 }
 
@@ -138,14 +138,14 @@
 
 .passages-note {
     margin: 0.4rem 0 0;
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
 }
 
 .passages-link {
     margin-top: 0.4rem;
     padding: 0.1rem 0.2rem;
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     font-family: var(--font-body);
     color: var(--link);
     background: transparent;

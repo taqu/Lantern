@@ -9,12 +9,48 @@
 
 <PageTitle>MCP Integration — Lantern</PageTitle>
 
-@if (!_permitted)
+@if (_mode == PageMode.Unavailable)
 {
     <div class="container py-4" style="max-width: 48rem">
         <h1>MCP Integration</h1>
         <p>MCP access is not currently available on this Lantern installation.</p>
         <p><a href="/search">Go to search</a></p>
+    </div>
+}
+else if (_mode == PageMode.Restricted)
+{
+    <div class="container py-4" style="max-width: 56rem">
+        <h1>MCP Integration</h1>
+        <p class="lead">
+            Connect AI agents and coding assistants to Lantern's search index using the
+            Model Context Protocol.
+        </p>
+
+        <div class="alert alert-secondary" role="note">
+            MCP access on this installation requires authorized credentials.
+            Contact your administrator to obtain an MCP bearer token.
+        </div>
+
+        <h2 class="h5 mt-4">Connection Details</h2>
+        <dl class="row">
+            <dt class="col-sm-3">Status</dt><dd class="col-sm-9">Restricted — credentials required</dd>
+            <dt class="col-sm-3">Transport</dt><dd class="col-sm-9">HTTP (Streamable HTTP)</dd>
+            <dt class="col-sm-3">Endpoint</dt>
+            <dd class="col-sm-9">
+                <span class="mcp-endpoint-row">
+                    <code id="mcp-endpoint">@GatewayUrl</code>
+                    <button class="btn btn-sm btn-outline-secondary ms-2"
+                            onclick="navigator.clipboard.writeText(document.getElementById('mcp-endpoint').textContent)"
+                            title="Copy endpoint URL">Copy</button>
+                </span>
+            </dd>
+            <dt class="col-sm-3">Authentication</dt><dd class="col-sm-9">Bearer Token</dd>
+        </dl>
+
+        <p class="text-secondary" style="font-size:.875rem">
+            Administrators can manage MCP credentials at
+            <a href="/admin/mcp">Administration → MCP Integration</a>.
+        </p>
     </div>
 }
 else
@@ -30,20 +66,150 @@ else
         <dl class="row">
             <dt class="col-sm-3">Transport</dt><dd class="col-sm-9">HTTP (Streamable HTTP)</dd>
             <dt class="col-sm-3">Endpoint</dt>
-            <dd class="col-sm-9"><code>@GatewayUrl</code></dd>
+            <dd class="col-sm-9">
+                <span class="mcp-endpoint-row">
+                    <code id="mcp-endpoint">@GatewayUrl</code>
+                    <button class="btn btn-sm btn-outline-secondary ms-2"
+                            onclick="navigator.clipboard.writeText(document.getElementById('mcp-endpoint').textContent)"
+                            title="Copy endpoint URL">Copy</button>
+                </span>
+            </dd>
             <dt class="col-sm-3">Authentication</dt><dd class="col-sm-9">Bearer Token</dd>
             <dt class="col-sm-3">MCP version</dt><dd class="col-sm-9">2025-03-26</dd>
         </dl>
 
-        @if (_publicToken != null)
+        <h2 class="h5 mt-4">Connection Token</h2>
+
+        @if (_options.AllowAnonymousKeyDisclosure)
         {
-            <h2 class="h5 mt-4">Connection Token</h2>
-            <div class="alert alert-secondary" role="note">
+            <div class="alert alert-secondary" role="note" style="font-size:.875rem">
                 This token grants read access to the approved search indexes.
                 Treat it like a password — do not share it beyond your intended audience.
             </div>
-            <div class="mb-3">
-                <code>@_publicToken</code>
+            <div class="mcp-token-row mb-3" id="mcp-token-container">
+                <code id="mcp-token-display" class="mcp-token-masked" aria-label="MCP token (masked)">●●●●●●●●●●●●●●●●</code>
+                <div class="mcp-token-actions">
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="mcp-token-reveal"
+                            title="Reveal token">Reveal</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="mcp-token-copy"
+                            title="Copy token">Copy</button>
+                </div>
+            </div>
+            <script>
+            (function () {
+                function initMcpTokenPage() {
+                    var display = document.getElementById('mcp-token-display');
+                    var revealBtn = document.getElementById('mcp-token-reveal');
+                    var copyBtn = document.getElementById('mcp-token-copy');
+                    if (!revealBtn || !copyBtn) return;
+
+                    var fetched = null;
+                    var revealed = false;
+
+                    // Reset display state on each init (handles re-navigation).
+                    if (display) {
+                        display.textContent = '\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf';
+                        display.className = 'mcp-token-masked';
+                        display.setAttribute('aria-label', 'MCP token (masked)');
+                    }
+                    revealBtn.textContent = 'Reveal';
+                    copyBtn.textContent = 'Copy';
+
+                    function fetchToken(onSuccess) {
+                        fetch('/api/mcp/token', { credentials: 'same-origin' })
+                            .then(function (r) {
+                                if (!r.ok) throw new Error('HTTP ' + r.status);
+                                return r.json();
+                            })
+                            .then(function (d) {
+                                if (!d || typeof d.token !== 'string' || !d.token)
+                                    throw new Error('Invalid response');
+                                fetched = d.token;
+                                onSuccess(fetched);
+                            })
+                            .catch(function () {
+                                if (display)
+                                    display.textContent = 'Could not retrieve token. Check that a public token has been generated.';
+                            });
+                    }
+
+                    function toggleReveal() {
+                        if (!display || !revealBtn) return;
+                        revealed = !revealed;
+                        if (revealed) {
+                            display.textContent = fetched;
+                            display.className = 'mcp-token-revealed';
+                            revealBtn.textContent = 'Hide';
+                        } else {
+                            display.textContent = '\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf';
+                            display.className = 'mcp-token-masked';
+                            revealBtn.textContent = 'Reveal';
+                        }
+                    }
+
+                    function doCopy(text) {
+                        var origText = copyBtn.textContent;
+                        function onSuccess() {
+                            copyBtn.textContent = 'Copied!';
+                            setTimeout(function () { copyBtn.textContent = origText; }, 2000);
+                        }
+                        function onFail(val) {
+                            window.prompt('Clipboard access is unavailable. Please copy the key manually:', val);
+                        }
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            navigator.clipboard.writeText(text).then(onSuccess, function () { fallbackCopy(text, onSuccess, onFail); });
+                        } else {
+                            fallbackCopy(text, onSuccess, onFail);
+                        }
+                    }
+
+                    function fallbackCopy(text, onSuccess, onFail) {
+                        var ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;';
+                        document.body.appendChild(ta);
+                        ta.focus(); ta.select();
+                        var ok = false;
+                        try { ok = document.execCommand('copy'); } catch (e) {}
+                        document.body.removeChild(ta);
+                        if (ok) { onSuccess(); } else { onFail(text); }
+                    }
+
+                    // Replace buttons to clear any stale event listeners from previous inits.
+                    var r2 = revealBtn.cloneNode(true);
+                    var c2 = copyBtn.cloneNode(true);
+                    revealBtn.parentNode.replaceChild(r2, revealBtn);
+                    copyBtn.parentNode.replaceChild(c2, copyBtn);
+                    revealBtn = r2;
+                    copyBtn = c2;
+
+                    revealBtn.addEventListener('click', function () {
+                        if (fetched !== null) { toggleReveal(); return; }
+                        fetchToken(function () { toggleReveal(); });
+                    });
+
+                    copyBtn.addEventListener('click', function () {
+                        if (fetched !== null) { doCopy(fetched); return; }
+                        fetchToken(doCopy);
+                    });
+                }
+
+                initMcpTokenPage();
+
+                // Re-initialize after each Blazor enhanced navigation.
+                // Guard prevents duplicate listeners when this script re-executes.
+                if (!window._mcpTokenNavHandler) {
+                    window._mcpTokenNavHandler = true;
+                    document.addEventListener('blazor:navigated', initMcpTokenPage);
+                }
+            })();
+            </script>
+        }
+        else
+        {
+            <div class="alert alert-secondary" role="note" style="font-size:.875rem">
+                Token retrieval via this page is disabled. Contact your administrator
+                to obtain a bearer token for MCP access.
             </div>
         }
 
@@ -64,7 +230,12 @@ else
 
         <h2 class="h5 mt-4">Claude Code Setup</h2>
         <p>Add Lantern as an MCP server in Claude Code:</p>
-        <pre class="bg-light p-3 rounded border"><code>claude mcp add --transport http lantern @(GatewayUrl) --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-cc-snippet"><code>claude mcp add --transport http lantern @(GatewayUrl) --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-cc-snippet').querySelector('code').textContent)"
+                    title="Copy Claude Code configuration">Copy</button>
+        </div>
         <p class="text-secondary" style="font-size:.875rem">
             Replace <code>YOUR_TOKEN</code> with your Lantern MCP token.
             Tokens passed on the command line may be retained in shell history.
@@ -75,19 +246,29 @@ else
 
         <h2 class="h5 mt-4">Codex Setup</h2>
         <p>Add the following to your Codex configuration (<code>codex.toml</code>):</p>
-        <pre class="bg-light p-3 rounded border"><code>[mcp_servers.lantern]
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-codex-snippet"><code>[mcp_servers.lantern]
 url = "@(GatewayUrl)"
 http_headers = &#123; Authorization = "Bearer YOUR_TOKEN" &#125;</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-codex-snippet').querySelector('code').textContent)"
+                    title="Copy Codex configuration">Copy</button>
+        </div>
         <p class="text-secondary" style="font-size:.875rem">
             Merge this into an existing <code>[mcp_servers]</code> table if one already exists.
             Restart Codex after adding the server.
         </p>
 
         <h2 class="h5 mt-4">Generic MCP Client</h2>
-        <pre class="bg-light p-3 rounded border"><code>Transport : HTTP
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-generic-snippet"><code>Transport : HTTP
 Endpoint  : @(GatewayUrl)
 Auth      : Bearer Token
 Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-generic-snippet').querySelector('code').textContent)"
+                    title="Copy generic client configuration">Copy</button>
+        </div>
         <p class="text-secondary" style="font-size:.875rem">
             This integration requires an HTTP-capable MCP client.
             stdio-only clients are not supported.
@@ -105,36 +286,29 @@ Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
 }
 
 @code {
+    private enum PageMode { Unavailable, Restricted, Public }
+
     private McpOptions _options = new();
-    private bool _permitted;
-    private string? _publicToken;
+    private PageMode _mode;
+
     private string GatewayUrl =>
         (!string.IsNullOrEmpty(_options.ExternalBaseUrl)
             ? _options.ExternalBaseUrl.TrimEnd('/')
             : Navigation.BaseUri.TrimEnd('/')) + "/mcp";
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync()
     {
         _options = McpOptionsSnapshot.Value;
 
-        bool isPublic = _options.AccessMode == McpAccessMode.Public
-            && _options.ExposeConnectionInfo
-            && _options.AllowedIndexes.Count > 0;
+        bool hasIndexes = _options.AllowedIndexes.Count > 0;
 
-        if (!isPublic)
+        _mode = _options.AccessMode switch
         {
-            _permitted = false;
-            return;
-        }
+            McpAccessMode.Public when _options.ExposeConnectionInfo && hasIndexes => PageMode.Public,
+            McpAccessMode.Restricted when hasIndexes => PageMode.Restricted,
+            _ => PageMode.Unavailable
+        };
 
-        _permitted = true;
-        try
-        {
-            _publicToken = await TokenService.TryGetPublicTokenAsync(default);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Could not load public MCP token for connection page.");
-        }
+        return Task.CompletedTask;
     }
 }

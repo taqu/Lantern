@@ -6,11 +6,17 @@
 
 main {
     flex: 1;
+    min-width: 0;
     background-color: var(--bg);
 }
 
+article {
+    padding-inline: clamp(var(--space-3), 4vw, var(--space-5));
+    overflow-wrap: anywhere;
+}
+
 .sidebar {
-    background-color: var(--nav-bg, #151D27);
+    min-width: 0;
 }
 
 #blazor-error-ui {
@@ -55,20 +61,10 @@ main {
     }
 
     .sidebar {
-        width: 220px;
+        width: var(--sidebar-width);
         height: 100vh;
         position: sticky;
         top: 0;
         flex-shrink: 0;
-    }
-
-    main {
-        flex: 1;
-        min-width: 0;
-    }
-
-    article {
-        padding-left: 2rem !important;
-        padding-right: 2rem !important;
     }
 }

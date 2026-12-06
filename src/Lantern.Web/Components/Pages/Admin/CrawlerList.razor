@@ -10,9 +10,9 @@
 @inject ILogger<CrawlerList> Logger
 
 <PageTitle>Crawlers · Lantern Administration</PageTitle>
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="page-actions mb-3">
     <h1>Crawlers</h1>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-outline-primary" href="/admin/crawlers/create">New File Crawler</a>
         <a class="btn btn-primary" href="/admin/crawlers/web/create">New Web Crawler</a>
     </div>
@@ -28,9 +28,9 @@ else if (_loadError)
 }
 else if (_crawlers.Count == 0)
 {
-    <div class="border rounded p-5 text-center">
+    <div class="border rounded p-3 p-md-5 text-center">
         <p class="lead mb-3">No crawlers have been created.</p>
-        <div class="d-flex justify-content-center gap-2">
+        <div class="d-flex flex-wrap justify-content-center gap-2">
             <a class="btn btn-outline-primary" href="/admin/crawlers/create">Create a file crawler</a>
             <a class="btn btn-primary" href="/admin/crawlers/web/create">Create a web crawler</a>
         </div>
@@ -38,7 +38,7 @@ else if (_crawlers.Count == 0)
 }
 else
 {
-    <div class="table-responsive">
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Crawlers table">
         <table class="table table-hover align-middle">
             <thead>
                 <tr>

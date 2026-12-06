@@ -1,0 +1,38 @@
+.mcp-endpoint-row {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.mcp-token-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.mcp-token-masked {
+    letter-spacing: 0.15em;
+    color: var(--text-secondary);
+}
+
+.mcp-token-revealed {
+    word-break: break-all;
+}
+
+.mcp-token-actions {
+    display: inline-flex;
+    gap: 0.5rem;
+}
+
+.mcp-snippet-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.mcp-snippet-row pre {
+    width: 100%;
+    overflow-x: auto;
+}

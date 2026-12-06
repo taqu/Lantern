@@ -1,35 +1,52 @@
 .theme-toggle {
-    display: flex;
-    gap: 2px;
-    align-items: center;
+    display: inline-grid;
+    grid-template-columns: repeat(3, var(--theme-button-size));
+    gap: var(--space-1);
+    width: max-content;
+    padding: var(--space-1);
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    vertical-align: middle;
 }
 
 .theme-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: var(--theme-button-size);
+    height: var(--theme-button-size);
     padding: 0;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm, 3px);
+    border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--nav-text, #AAB6C5);
+    color: var(--text-secondary);
     cursor: pointer;
-    transition: color 0.15s, background-color 0.15s;
 }
 
 .theme-btn:hover {
-    background-color: var(--nav-hover-bg, rgba(255, 255, 255, 0.05));
-    color: white;
+    background: var(--hover);
+    color: var(--text);
+}
+
+.theme-btn[aria-pressed="true"] {
+    background: var(--selected);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.theme-btn[aria-pressed="true"]:hover {
+    background: var(--selected-hover);
 }
 
 .theme-btn:focus-visible {
-    outline: 2px solid var(--clr-amber, #E9B65C);
+    outline-color: var(--focus);
     outline-offset: 1px;
 }
 
 .theme-icon {
-    width: 1rem;
-    height: 1rem;
+    display: block;
+    width: var(--icon-size);
+    height: var(--icon-size);
+    pointer-events: none;
 }

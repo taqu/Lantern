@@ -3,148 +3,123 @@
     min-height: 100vh;
 }
 
-/* ── Sidebar ────────────────────────────────────────────────────── */
 .admin-nav {
-    width: 220px;
-    flex-shrink: 0;
-    background-color: var(--nav-bg, #151D27);
+    width: var(--sidebar-width);
+    flex: none;
     display: flex;
     flex-direction: column;
-    min-height: 100vh;
     position: sticky;
     top: 0;
-    height: 100vh;
+    height: 100dvh;
     overflow-y: auto;
+    scrollbar-gutter: stable;
 }
 
-/* Brand area */
 .admin-brand {
-    padding: 1.25rem 1rem 1rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    padding: var(--space-4) var(--space-4) var(--space-3);
+    border-bottom: 1px solid var(--nav-border);
 }
 
 .admin-brand-link {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
     text-decoration: none;
-    color: white;
-    margin-bottom: 0.2rem;
+    color: var(--nav-strong);
+    font-size: var(--font-body-size);
+    font-weight: var(--weight-heading);
 }
 
 .admin-brand-link:hover {
-    color: var(--clr-amber, #E9B65C);
+    color: var(--nav-active-text);
 }
 
 .admin-brand-symbol {
-    flex-shrink: 0;
-}
-
-.admin-brand-text {
-    font-size: 1rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    flex: none;
 }
 
 .admin-brand-label {
     display: block;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--clr-amber, #E9B65C);
-    padding-left: 1.9rem;
-    opacity: 0.85;
+    margin-inline-start: calc(22px + var(--space-2));
+    color: var(--nav-text);
+    font-size: var(--font-secondary-size);
 }
 
-/* Nav list */
 .admin-navlist {
-    display: flex;
-    flex-direction: column;
-    padding: 0.75rem 0;
-    flex: 1;
+    flex: 1 0 auto;
+    display: grid;
+    align-content: start;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-2);
 }
 
-.admin-navlink {
-    display: flex;
+.admin-navlist ::deep .admin-navlink,
+.admin-nav-action {
+    display: grid;
+    grid-template-columns: var(--icon-size) minmax(0, 1fr);
     align-items: center;
-    gap: 0.65rem;
-    padding: 0.6rem 1rem;
-    color: var(--nav-text, #AAB6C5);
+    gap: var(--space-2);
+    min-height: var(--nav-row-size);
+    width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid transparent;
+    border-inline-start-width: 3px;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--nav-text);
+    font-size: var(--font-control-size);
+    line-height: var(--line-control);
+    font-weight: var(--weight-medium);
+    overflow-wrap: anywhere;
     text-decoration: none;
-    font-size: 0.875rem;
-    border-radius: 0;
-    transition: background-color 0.15s, color 0.15s;
-    border-left: 2px solid transparent;
+    text-align: start;
 }
 
-.admin-navlink:hover {
-    background-color: var(--nav-hover-bg, rgba(255, 255, 255, 0.05));
-    color: white;
+.admin-navlist ::deep .admin-navlink:hover,
+.admin-nav-action:hover {
+    color: var(--nav-strong);
+    background: var(--nav-hover-bg);
 }
 
-.admin-navlink.active {
-    background-color: var(--nav-active-bg, rgba(233, 182, 92, 0.12));
-    color: var(--nav-active-text, #E9B65C);
-    border-left-color: var(--clr-amber, #E9B65C);
+.admin-navlist ::deep .admin-navlink.active {
+    color: var(--nav-active-text);
+    background: var(--nav-active-bg);
+    border-inline-start-color: var(--nav-active-text);
 }
 
 .admin-nav-icon {
-    width: 1rem;
-    height: 1rem;
-    flex-shrink: 0;
+    display: block;
+    width: var(--icon-size);
+    height: var(--icon-size);
 }
 
-/* Footer */
 .admin-nav-footer {
-    padding: 0.75rem 1rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-2);
+    border-top: 1px solid var(--nav-border);
 }
 
-.admin-nav-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+.admin-nav-footer ::deep .theme-toggle {
+    margin-inline-start: var(--space-2);
 }
 
 .admin-nav-action {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.4rem 0.5rem;
-    color: var(--nav-text, #AAB6C5);
-    text-decoration: none;
-    font-size: 0.8rem;
-    background: none;
-    border: none;
-    border-radius: var(--radius-sm, 3px);
     cursor: pointer;
-    width: 100%;
-    text-align: left;
-    transition: color 0.15s, background-color 0.15s;
 }
 
-.admin-nav-action:hover {
-    color: white;
-    background-color: var(--nav-hover-bg, rgba(255, 255, 255, 0.05));
-}
-
-/* ── Content area ───────────────────────────────────────────────── */
 .admin-content {
     flex: 1;
     min-width: 0;
-    background-color: var(--bg);
 }
 
 .admin-main {
-    padding: 2rem;
-    max-width: 960px;
+    padding: clamp(var(--space-3), 3vw, var(--space-5));
+    max-width: var(--content-width);
+    overflow-wrap: anywhere;
 }
 
-/* ── Responsive ─────────────────────────────────────────────────── */
-@media (max-width: 768px) {
+@media (max-width: 48rem) {
     .admin-shell {
         flex-direction: column;
     }
@@ -152,40 +127,16 @@
     .admin-nav {
         width: 100%;
         height: auto;
-        min-height: unset;
         position: static;
+        overflow: visible;
     }
 
     .admin-navlist {
-        flex-direction: row;
-        flex-wrap: wrap;
-        padding: 0.5rem;
-        gap: 0.25rem;
-    }
-
-    .admin-navlink {
-        border-left: none;
-        border-bottom: 2px solid transparent;
-        padding: 0.4rem 0.75rem;
-        border-radius: var(--radius-sm, 3px);
-    }
-
-    .admin-navlink.active {
-        border-left-color: transparent;
-        border-bottom-color: var(--clr-amber, #E9B65C);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     }
 
     .admin-nav-footer {
-        flex-direction: row;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
         align-items: center;
-        flex-wrap: wrap;
-    }
-
-    .admin-nav-actions {
-        flex-direction: row;
-    }
-
-    .admin-main {
-        padding: 1.25rem;
     }
 }

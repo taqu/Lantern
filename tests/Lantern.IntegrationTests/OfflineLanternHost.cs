@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Lantern.IntegrationTests;
 
-internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false,
+internal class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false,
     bool requireHttps = false, string? trustedProxy = null) : WebApplicationFactory<Program>
 {
     public const string ApiKey = "test-meilisearch-key";

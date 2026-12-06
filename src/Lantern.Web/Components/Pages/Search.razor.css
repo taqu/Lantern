@@ -20,8 +20,8 @@
 }
 
 .search-hero-name {
-    font-size: 2rem;
-    font-weight: 700;
+    font-size: var(--font-title-size);
+    font-weight: var(--weight-heading);
     margin: 0 0 0.25rem;
     color: var(--text);
     letter-spacing: -0.01em;
@@ -29,7 +29,7 @@
 
 .search-hero-tagline {
     color: var(--text-secondary);
-    font-size: 0.95rem;
+    font-size: var(--font-body-size);
     margin: 0 0 1.5rem;
 }
 
@@ -59,7 +59,7 @@
 }
 
 .search-compact-name {
-    font-size: 1.1rem;
+    font-size: var(--font-card-size);
     font-weight: 600;
     white-space: nowrap;
 }
@@ -81,18 +81,19 @@
 
 .search-input {
     flex: 1;
+    min-width: 0;
     padding: 0.6rem 0.9rem;
     font-size: 1rem;
     font-family: var(--font-body);
     background-color: var(--bg-surface);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: var(--radius-md);
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .search-input:focus {
-    outline: none;
+    outline: 2px solid var(--focus);
     border-color: var(--accent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
 }
@@ -102,7 +103,7 @@
     font-size: 1rem;
     font-family: var(--font-body);
     background-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     border: none;
     border-radius: var(--radius-md);
     cursor: pointer;
@@ -116,7 +117,7 @@
 }
 
 .search-button:hover:not(:disabled) {
-    background-color: var(--clr-amber-deep);
+    background-color: var(--accent-hover);
 }
 
 .search-button:focus-visible {
@@ -127,10 +128,11 @@
 /* ── Search mode selector ─────────────────────────────────────── */
 .search-mode-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 1rem;
     margin-top: 0.6rem;
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     color: var(--text-secondary);
 }
 
@@ -161,7 +163,7 @@
     color: var(--text-secondary);
     border-bottom: 2px solid transparent;
     margin-bottom: -2px;
-    font-size: 0.9rem;
+    font-size: var(--font-body-size);
     transition: color 0.15s;
 }
 
@@ -183,19 +185,19 @@
     border-radius: var(--radius-md);
     color: var(--clr-error);
     margin-bottom: 1rem;
-    font-size: 0.9rem;
+    font-size: var(--font-body-size);
 }
 
 .search-count {
     color: var(--text-secondary);
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     margin-bottom: 1rem;
 }
 
 .search-noresults, .search-hint {
     color: var(--text-secondary);
     margin-top: 1rem;
-    font-size: 0.95rem;
+    font-size: var(--font-body-size);
 }
 
 /* ── Empty result state ───────────────────────────────────────── */
@@ -211,14 +213,14 @@
 }
 
 .search-empty-heading {
-    font-size: 1.1rem;
+    font-size: var(--font-card-size);
     font-weight: 600;
     color: var(--text);
     margin: 0 0 0.5rem;
 }
 
 .search-empty-hint {
-    font-size: 0.9rem;
+    font-size: var(--font-body-size);
     margin: 0;
 }
 
@@ -235,7 +237,7 @@
 }
 
 .result-title {
-    font-size: 1.05rem;
+    font-size: var(--font-card-size);
     font-weight: 500;
     margin-bottom: 0.2rem;
     line-height: 1.4;
@@ -251,14 +253,14 @@
 }
 
 .result-url {
-    font-size: 0.82rem;
+    font-size: var(--font-secondary-size);
     color: var(--clr-success);
     margin-bottom: 0.2rem;
     word-break: break-all;
 }
 
 .result-path {
-    font-size: 0.82rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-secondary);
     margin-bottom: 0.2rem;
     word-break: break-all;
@@ -266,7 +268,7 @@
 }
 
 .result-snippet {
-    font-size: 0.9rem;
+    font-size: var(--font-body-size);
     color: var(--text);
     margin-bottom: 0.25rem;
     line-height: 1.55;
@@ -279,7 +281,7 @@
 }
 
 .result-location {
-    font-size: 0.8rem;
+    font-size: var(--font-secondary-size);
     color: var(--text-muted);
     margin-bottom: 0.2rem;
 }
@@ -296,7 +298,7 @@
 .result-type,
 .result-meta {
     display: inline-block;
-    font-size: 0.72rem;
+    font-size: var(--font-secondary-size);
     padding: 0.1rem 0.4rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -307,7 +309,7 @@
 
 .copy-btn {
     display: inline-block;
-    font-size: 0.75rem;
+    font-size: var(--font-secondary-size);
     padding: 0.1rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -344,7 +346,7 @@
     padding: 0.3rem 0.75rem;
     border: 1px solid var(--accent);
     border-radius: var(--radius-md);
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     transition: background-color 0.15s, color 0.15s;
 }
 
@@ -360,7 +362,7 @@
 }
 
 .page-current {
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     color: var(--text-secondary);
 }
 
@@ -371,9 +373,9 @@
     right: 1.5rem;
     padding: 0.5rem 1rem;
     border-radius: var(--radius-md);
-    font-size: 0.875rem;
+    font-size: var(--font-control-size);
     background-color: var(--clr-success);
-    color: white;
+    color: var(--on-status);
     z-index: 9999;
     box-shadow: var(--shadow-md);
     pointer-events: none;
@@ -437,12 +439,6 @@
     flex-shrink: 0;
 }
 
-/* Narrow screens: let the search input shrink so the results header never widens the
-   layout viewport (which would also push the preview overlay off-screen). */
-.search-input {
-    min-width: 0;
-}
-
 @media (max-width: 480px) {
     .search-compact-header {
         gap: 0.6rem;
@@ -454,5 +450,15 @@
 
     .search-button {
         padding: 0.6rem 0.9rem;
+    }
+}
+
+.search-page {
+    overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .search-input, .search-button, .search-tab {
+        transition: none;
     }
 }

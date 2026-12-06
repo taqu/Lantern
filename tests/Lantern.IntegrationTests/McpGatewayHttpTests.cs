@@ -159,10 +159,11 @@ public sealed class McpGatewayRestrictedNoTokenTests : IAsyncLifetime
     [Fact]
     public async Task Mcp_Disabled_ConnectionInfoPage_NotPermitted()
     {
-        // Connection info page should not expose info when mode is Restricted
+        // In Restricted mode the connection page renders but shows no actual credentials.
         HttpResponseMessage response = await _client.GetAsync("/integrations/mcp");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         string body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("Bearer", body, StringComparison.OrdinalIgnoreCase);
+        // Page must not contain a 64-character hex token value.
+        Assert.DoesNotMatch(@"[0-9a-f]{64}", body);
     }
 }
