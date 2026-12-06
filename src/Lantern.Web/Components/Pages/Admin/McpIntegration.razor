@@ -6,7 +6,6 @@
 @inject IMcpTokenService TokenService
 @inject McpFeatureService FeatureService
 @inject NavigationManager Navigation
-@inject ILogger<McpIntegration> Logger
 
 <PageTitle>MCP Integration · Lantern Administration</PageTitle>
 <h1>MCP Integration</h1>
@@ -52,121 +51,36 @@
 
 <h2 class="h5 mt-4">Client Credentials</h2>
 
-@if (_tokenStatus != null)
+@if (_restricted is { } restricted && _public is { } shared)
 {
     @if (_options.AccessMode == McpAccessMode.Disabled)
     {
-        <div class="alert alert-secondary" role="note" style="font-size:.875rem">
-            MCP is currently disabled. Credentials can still be managed below and will be active when MCP is re-enabled.
-        </div>
+        <p class="alert alert-secondary" role="note">MCP is currently disabled. Administrators can still manage credentials below.</p>
     }
 
-    <h3 class="h6 mt-3">Restricted Token</h3>
-    @if (_tokenStatus.HasRestrictedToken)
-    {
-        <dl class="detail-list mb-2">
-            <dt>Status</dt>
-            <dd>@(_options.AccessMode == McpAccessMode.Disabled ? "Inactive (MCP disabled)" : "Active")</dd>
-            @if (_tokenStatus.RestrictedTokenIssuedAt.HasValue)
-            {
-                <dt>Issued</dt>
-                <dd>@_tokenStatus.RestrictedTokenIssuedAt.Value.ToString("yyyy-MM-dd HH:mm:ss") UTC</dd>
-            }
-            <dt>Token</dt>
-            <dd>
-                <span class="mcp-token-widget mcp-inline-actions" data-token="@(_currentRestrictedToken ?? string.Empty)" data-revealed="0">
-                    <code class="mcp-token-display mcp-token-masked">●●●●●●●●●●●●●●●●</code>
-                    <button class="btn btn-sm btn-outline-secondary" type="button"
-                            onclick="lanternReveal(this)">Reveal</button>
-                    <button class="btn btn-sm btn-outline-secondary" type="button"
-                            onclick="lanternCopyWidget(this)">Copy</button>
-                </span>
-            </dd>
-        </dl>
-        <div class="d-inline-flex gap-2 flex-wrap mt-1">
-            <form method="post" action="/admin/mcp/actions/regenerate-restricted" data-enhance="false" class="d-inline">
-                <AntiforgeryToken />
-                <button class="btn btn-outline-secondary btn-sm" type="submit">Regenerate token</button>
-            </form>
-            <form method="post" action="/admin/mcp/actions/revoke-restricted" data-enhance="false" class="d-inline">
-                <AntiforgeryToken />
-                <button class="btn btn-outline-danger btn-sm" type="submit">Revoke token</button>
-            </form>
-        </div>
-    }
-    else
-    {
-        <p class="text-secondary">No restricted token issued.</p>
-        <form method="post" action="/admin/mcp/actions/generate-restricted" data-enhance="false">
-            <AntiforgeryToken />
-            <button class="btn btn-primary btn-sm" type="submit">Generate token</button>
-        </form>
-    }
+    <McpCredentialPanel Type="McpTokenType.Restricted" Status="restricted.Status" Token="@restricted.Token" />
 
-    <h3 class="h6 mt-4">Public Token</h3>
-    @if (_options.AccessMode != McpAccessMode.Public)
-    {
-        <p class="text-secondary" style="font-size:.875rem">
-            Public tokens are only accepted by the MCP gateway when Public mode is configured.
-            @if (_options.AccessMode == McpAccessMode.Restricted)
-            {
-                <span>Current mode: Restricted — public token cannot be used for MCP authentication.</span>
-            }
-        </p>
-    }
-    @if (_tokenStatus.HasPublicToken)
-    {
-        @if (_options.AllowedIndexes.Count == 0 && _options.AccessMode == McpAccessMode.Public)
+    <McpCredentialPanel Type="McpTokenType.Public" Status="shared.Status" Token="@shared.Token">
+        @if (_options.AccessMode != McpAccessMode.Public)
         {
-            <div class="alert alert-warning" role="note">Configure at least one allowed index before enabling Public mode.</div>
+            <p class="text-secondary small">The MCP gateway accepts Public tokens only in Public mode.</p>
         }
-        <dl class="detail-list mb-2">
-            <dt>Status</dt>
-            <dd>@(_options.AccessMode == McpAccessMode.Public ? "Active" : "Inactive (not in Public mode)")</dd>
-            @if (_tokenStatus.PublicTokenIssuedAt.HasValue)
-            {
-                <dt>Issued</dt>
-                <dd>@_tokenStatus.PublicTokenIssuedAt.Value.ToString("yyyy-MM-dd HH:mm:ss") UTC</dd>
-            }
-            <dt>Token</dt>
-            <dd>
-                <span class="mcp-token-widget mcp-inline-actions" data-token="@(_currentPublicToken ?? string.Empty)" data-revealed="0">
-                    <code class="mcp-token-display mcp-token-masked">●●●●●●●●●●●●●●●●</code>
-                    <button class="btn btn-sm btn-outline-secondary" type="button"
-                            onclick="lanternReveal(this)">Reveal</button>
-                    <button class="btn btn-sm btn-outline-secondary" type="button"
-                            onclick="lanternCopyWidget(this)">Copy</button>
-                </span>
-            </dd>
-        </dl>
-        <div class="d-inline-flex gap-2 flex-wrap mt-1">
-            <form method="post" action="/admin/mcp/actions/regenerate-public" data-enhance="false" class="d-inline">
-                <AntiforgeryToken />
-                <button class="btn btn-outline-secondary btn-sm" type="submit">Regenerate public token</button>
-            </form>
-            <form method="post" action="/admin/mcp/actions/revoke-public" data-enhance="false" class="d-inline">
-                <AntiforgeryToken />
-                <button class="btn btn-outline-danger btn-sm" type="submit">Revoke public token</button>
-            </form>
-        </div>
-    }
-    else
-    {
-        @if (_options.AccessMode == McpAccessMode.Public)
+        else
         {
-            <div class="alert alert-warning" role="note">
-                <strong>Warning:</strong> Public MCP access allows anonymous users to obtain a shared
-                connection token and retrieve indexed content from approved indexes. This content may
-                be processed by external AI services. Enable this mode only for data intended for the
-                exposed audience.
-            </div>
+            @if (_options.AllowedIndexes.Count == 0)
+            {
+                <div class="alert alert-warning" role="note">Configure at least one allowed index before enabling Public mode.</div>
+            }
+            @if (shared.Status.State == McpCredentialState.NotGenerated && _options.AllowAnonymousKeyDisclosure)
+            {
+                <div class="alert alert-warning" role="note">
+                    <strong>Warning:</strong> Public MCP access allows anonymous users to obtain a shared connection token
+                    and retrieve indexed content from approved indexes. External AI services may process this content.
+                    Enable this mode only for data intended for the exposed audience.
+                </div>
+            }
         }
-        <p class="text-secondary">No public token issued.</p>
-        <form method="post" action="/admin/mcp/actions/generate-public" data-enhance="false">
-            <AntiforgeryToken />
-            <button class="btn @(_options.AccessMode == McpAccessMode.Public ? "btn-warning" : "btn-outline-secondary") btn-sm" type="submit">Generate public token</button>
-        </form>
-    }
+    </McpCredentialPanel>
 }
 
 <h2 class="h5 mt-4">Rate Limiting</h2>
@@ -184,76 +98,13 @@
     <dt>Request timeout</dt><dd>@_options.Limits.RequestTimeoutSeconds s</dd>
 </dl>
 
-<script>
-function lanternReveal(btn) {
-    var w = btn.closest('.mcp-token-widget');
-    var c = w.querySelector('.mcp-token-display');
-    var t = w.dataset.token;
-    if (w.dataset.revealed === '1') {
-        c.textContent = '\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf';
-        c.className = 'mcp-token-display mcp-token-masked';
-        w.dataset.revealed = '0';
-        btn.textContent = 'Reveal';
-    } else {
-        if (!t) {
-            c.textContent = 'Unable to retrieve token. Try reloading the page.';
-            return;
-        }
-        c.textContent = t;
-        c.className = 'mcp-token-display mcp-token-revealed';
-        w.dataset.revealed = '1';
-        btn.textContent = 'Hide';
-    }
-}
-
-function lanternCopyWidget(btn) {
-    var t = btn.closest('.mcp-token-widget').dataset.token;
-    if (!t) {
-        lanternCopyFeedback(btn, 'No value');
-        return;
-    }
-    lanternCopyText(t,
-        function() { lanternCopyFeedback(btn, 'Copied!'); },
-        function(text) { window.prompt('Clipboard access is unavailable. Please copy the key manually:', text); }
-    );
-}
-
-function lanternCopyFeedback(btn, label) {
-    var orig = btn.textContent;
-    btn.textContent = label;
-    setTimeout(function() { btn.textContent = orig; }, 2000);
-}
-
-function lanternCopyText(text, onSuccess, onFail) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(onSuccess, function() { lanternFallbackCopy(text, onSuccess, onFail); });
-    } else {
-        lanternFallbackCopy(text, onSuccess, onFail);
-    }
-}
-
-function lanternFallbackCopy(text, onSuccess, onFail) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;';
-    document.body.appendChild(ta);
-    ta.focus(); ta.select();
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch(e) {}
-    document.body.removeChild(ta);
-    if (ok) { onSuccess(); } else { onFail(text); }
-}
-</script>
-
 @code {
-    [SupplyParameterFromQuery] public string? NewToken { get; set; }
     [SupplyParameterFromQuery] public string? Success { get; set; }
     [SupplyParameterFromQuery] public string? Err { get; set; }
 
     private McpOptions _options = new();
-    private McpTokenStatus? _tokenStatus;
-    private string? _currentRestrictedToken;
-    private string? _currentPublicToken;
+    private (McpCredentialStatus Status, string? Token)? _restricted;
+    private (McpCredentialStatus Status, string? Token)? _public;
     private string? _error;
     private string? _success;
     private string GatewayUrl =>
@@ -279,17 +130,7 @@ function lanternFallbackCopy(text, onSuccess, onFail) {
             _ => null
         };
 
-        try { _tokenStatus = await TokenService.GetStatusAsync(default); }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Failed to load MCP token status.");
-            _tokenStatus = new McpTokenStatus(false, null, false, null);
-        }
-
-        try { _currentRestrictedToken = await TokenService.TryGetRestrictedTokenAsync(default); }
-        catch (Exception ex) { Logger.LogWarning(ex, "Could not load restricted MCP token."); }
-
-        try { _currentPublicToken = await TokenService.TryGetPublicTokenAsync(default); }
-        catch (Exception ex) { Logger.LogWarning(ex, "Could not load public MCP token."); }
+        _restricted = await TokenService.GetCredentialAsync(McpTokenType.Restricted, default);
+        _public = await TokenService.GetCredentialAsync(McpTokenType.Public, default);
     }
 }

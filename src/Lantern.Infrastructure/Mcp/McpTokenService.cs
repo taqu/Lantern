@@ -7,165 +7,207 @@ using Microsoft.Extensions.Logging;
 
 namespace Lantern.Infrastructure.Mcp;
 
-/// <summary>
-/// Manages Lantern MCP client token lifecycle via ISecretStore.
-///
-/// Both restricted and public tokens are stored as plaintext (the secret store
-/// uses platform encryption) so they can be retrieved by administrators at any
-/// time. A SHA-256 verifier is stored alongside each token for constant-time
-/// validation without reading the plaintext on every request.
-///
-/// Token format: 32 random bytes encoded as lowercase hex (64 chars, 256 bits).
-/// </summary>
-public sealed class McpTokenService : IMcpTokenService
+/// <summary>Manages Public and Restricted MCP client credentials in the Lantern secret store.</summary>
+public sealed class McpTokenService(ISecretStore store, ILogger<McpTokenService> logger) : IMcpTokenService
 {
-    private const string RestrictedTokenKey = "mcp-restricted-token";
-    private const string RestrictedVerifierKey = "mcp-restricted-token-verifier";
-    private const string RestrictedMetaKey = "mcp-restricted-token-meta";
-    private const string PublicTokenKey = "mcp-public-token";
-    private const string PublicMetaKey = "mcp-public-token-meta";
+    private static readonly JsonSerializerOptions MetadataJson = new(JsonSerializerDefaults.Web);
+    private readonly SemaphoreSlim _gate = new(1);
 
-    private readonly ISecretStore _store;
-    private readonly ILogger<McpTokenService> _logger;
+    public Task<string> GenerateRestrictedTokenAsync(CancellationToken cancellationToken, bool replaceExisting = true) =>
+        GenerateAsync(McpTokenType.Restricted, replaceExisting, cancellationToken);
 
-    public McpTokenService(ISecretStore store, ILogger<McpTokenService> logger)
+    public Task<string> GeneratePublicTokenAsync(CancellationToken cancellationToken, bool replaceExisting = true) =>
+        GenerateAsync(McpTokenType.Public, replaceExisting, cancellationToken);
+
+    public Task RevokeRestrictedTokenAsync(CancellationToken cancellationToken) =>
+        RevokeAsync(McpTokenType.Restricted, cancellationToken);
+
+    public Task RevokePublicTokenAsync(CancellationToken cancellationToken) =>
+        RevokeAsync(McpTokenType.Public, cancellationToken);
+
+    public async Task<McpCredentialStatus> GetCredentialStatusAsync(McpTokenType type, CancellationToken cancellationToken) =>
+        (await GetCredentialAsync(type, cancellationToken)).Status;
+
+    public async Task<(McpCredentialStatus Status, string? Token)> GetCredentialAsync(
+        McpTokenType type, CancellationToken cancellationToken)
     {
-        _store = store;
-        _logger = logger;
-    }
-
-    public async Task<bool> HasRestrictedTokenAsync(CancellationToken ct) =>
-        !string.IsNullOrEmpty(await _store.TryReadAsync(RestrictedVerifierKey, ct));
-
-    public async Task<bool> HasPublicTokenAsync(CancellationToken ct) =>
-        !string.IsNullOrEmpty(await _store.TryReadAsync(PublicTokenKey, ct));
-
-    public async Task<string> GenerateRestrictedTokenAsync(CancellationToken ct)
-    {
-        string token = GenerateToken();
-        string verifier = ComputeVerifier(token);
-        await _store.WriteAsync(RestrictedTokenKey, token, ct);
-        await _store.WriteAsync(RestrictedVerifierKey, verifier, ct);
-        await _store.WriteAsync(RestrictedMetaKey, BuildMeta(), ct);
-        _logger.LogInformation("Restricted MCP token issued.");
-        return token;
-    }
-
-    public async Task<string> GeneratePublicTokenAsync(CancellationToken ct)
-    {
-        string token = GenerateToken();
-        await _store.WriteAsync(PublicTokenKey, token, ct);
-        await _store.WriteAsync(PublicMetaKey, BuildMeta(), ct);
-        _logger.LogInformation("Public MCP token issued.");
-        return token;
-    }
-
-    public async Task RevokeRestrictedTokenAsync(CancellationToken ct)
-    {
-        await _store.DeleteAsync(RestrictedTokenKey, ct);
-        await _store.DeleteAsync(RestrictedVerifierKey, ct);
-        await _store.DeleteAsync(RestrictedMetaKey, ct);
-        _logger.LogInformation("Restricted MCP token revoked.");
-    }
-
-    public async Task RevokePublicTokenAsync(CancellationToken ct)
-    {
-        await _store.DeleteAsync(PublicTokenKey, ct);
-        await _store.DeleteAsync(PublicMetaKey, ct);
-        _logger.LogInformation("Public MCP token revoked.");
-    }
-
-    public async Task<McpTokenType?> ValidateTokenAsync(
-        string token,
-        McpAccessMode accessMode,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(token)) return null;
-
-        if (accessMode == McpAccessMode.Restricted || accessMode == McpAccessMode.Public)
-        {
-            // Always check restricted token (available in both modes).
-            string? storedVerifier = await _store.TryReadAsync(RestrictedVerifierKey, ct);
-            if (!string.IsNullOrEmpty(storedVerifier))
-            {
-                string candidate = ComputeVerifier(token);
-                if (CryptographicOperations.FixedTimeEquals(
-                        Encoding.UTF8.GetBytes(candidate),
-                        Encoding.UTF8.GetBytes(storedVerifier)))
-                    return McpTokenType.Restricted;
-            }
-        }
-
-        if (accessMode == McpAccessMode.Public)
-        {
-            string? publicToken = await _store.TryReadAsync(PublicTokenKey, ct);
-            if (!string.IsNullOrEmpty(publicToken))
-            {
-                byte[] tokenBytes = Encoding.UTF8.GetBytes(token);
-                byte[] storedBytes = Encoding.UTF8.GetBytes(publicToken);
-                // Pad to equal length before constant-time compare.
-                if (tokenBytes.Length == storedBytes.Length &&
-                    CryptographicOperations.FixedTimeEquals(tokenBytes, storedBytes))
-                    return McpTokenType.Public;
-            }
-        }
-
-        return null;
-    }
-
-    public async Task<McpTokenStatus> GetStatusAsync(CancellationToken ct)
-    {
-        string? restrictedMeta = await _store.TryReadAsync(RestrictedMetaKey, ct);
-        string? publicMeta = await _store.TryReadAsync(PublicMetaKey, ct);
-        bool hasRestricted = !string.IsNullOrEmpty(
-            await _store.TryReadAsync(RestrictedVerifierKey, ct));
-        bool hasPublic = !string.IsNullOrEmpty(
-            await _store.TryReadAsync(PublicTokenKey, ct));
-
-        return new McpTokenStatus(
-            HasRestrictedToken: hasRestricted,
-            RestrictedTokenIssuedAt: ParseMeta(restrictedMeta),
-            HasPublicToken: hasPublic,
-            PublicTokenIssuedAt: ParseMeta(publicMeta));
-    }
-
-    /// <summary>Returns the plaintext public token, or null if none exists.</summary>
-    public async Task<string?> TryGetPublicTokenAsync(CancellationToken ct) =>
-        await _store.TryReadAsync(PublicTokenKey, ct);
-
-    /// <summary>Returns the plaintext restricted token, or null if none exists.</summary>
-    public async Task<string?> TryGetRestrictedTokenAsync(CancellationToken ct) =>
-        await _store.TryReadAsync(RestrictedTokenKey, ct);
-
-    // ── Private helpers ───────────────────────────────────────────────────────
-
-    private static string GenerateToken()
-    {
-        byte[] bytes = new byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
-
-    private static string ComputeVerifier(string token)
-    {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private static string BuildMeta() =>
-        JsonSerializer.Serialize(new { issuedAt = DateTimeOffset.UtcNow });
-
-    private static DateTimeOffset? ParseMeta(string? json)
-    {
-        if (string.IsNullOrEmpty(json)) return null;
+        await _gate.WaitAsync(cancellationToken);
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("issuedAt", out JsonElement el)
-                && el.TryGetDateTimeOffset(out DateTimeOffset dt))
-                return dt;
+            return await ReadCredentialAsync(type, cancellationToken);
         }
-        catch { /* stale or corrupted metadata — ignore */ }
-        return null;
+        finally
+        {
+            _gate.Release();
+        }
     }
+
+    public async Task<string?> TryGetPublicTokenAsync(CancellationToken cancellationToken) =>
+        (await GetCredentialAsync(McpTokenType.Public, cancellationToken)).Token;
+
+    public async Task<string?> TryGetRestrictedTokenAsync(CancellationToken cancellationToken) =>
+        (await GetCredentialAsync(McpTokenType.Restricted, cancellationToken)).Token;
+
+    public async Task<McpTokenType?> ValidateTokenAsync(
+        string token, McpAccessMode accessMode, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(token) || accessMode is not (McpAccessMode.Restricted or McpAccessMode.Public))
+            return null;
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            (_, string? restricted) = await ReadCredentialAsync(McpTokenType.Restricted, cancellationToken);
+            if (restricted is not null && Matches(token, restricted))
+                return McpTokenType.Restricted;
+
+            if (accessMode == McpAccessMode.Public)
+            {
+                (_, string? shared) = await ReadCredentialAsync(McpTokenType.Public, cancellationToken);
+                if (shared is not null && Matches(token, shared))
+                    return McpTokenType.Public;
+            }
+
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<string> GenerateAsync(McpTokenType type, bool replaceExisting, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            (McpCredentialStatus current, _) = await ReadCredentialAsync(type, ct);
+            if (!replaceExisting && current.State is not (McpCredentialState.NotGenerated or McpCredentialState.Revoked))
+                throw new InvalidOperationException("The current credential requires regeneration.");
+
+            var (secretKey, metadataKey, verifierKey) = Keys(type);
+            string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            string fingerprint = Fingerprint(token);
+
+            // Make interrupted issuance detectable, even if the new secret was already written.
+            await WriteMetadataAsync(metadataKey, new(current.IssuedAt, Pending: true), ct);
+            await store.WriteAsync(secretKey, token, ct);
+            if (verifierKey is not null)
+                await store.WriteAsync(verifierKey, fingerprint, ct);
+            await WriteMetadataAsync(metadataKey, new(DateTimeOffset.UtcNow, Fingerprint: fingerprint), ct);
+
+            logger.LogInformation("{TokenType} MCP token issued.", type);
+            return token;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            logger.LogWarning("Could not persist the {TokenType} MCP credential ({FailureType}).", type, ex.GetType().Name);
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task RevokeAsync(McpTokenType type, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            (McpCredentialStatus current, _) = await ReadCredentialAsync(type, ct);
+            if (current.State == McpCredentialState.NotGenerated)
+                return;
+
+            var (secretKey, metadataKey, verifierKey) = Keys(type);
+            // Persist revocation before cleanup so even a partially deleted credential is rejected.
+            await WriteMetadataAsync(metadataKey, new(current.IssuedAt, current.RevokedAt ?? DateTimeOffset.UtcNow), ct);
+            if (verifierKey is not null)
+                await store.DeleteAsync(verifierKey, ct);
+            await store.DeleteAsync(secretKey, ct);
+
+            logger.LogInformation("{TokenType} MCP token revoked.", type);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            logger.LogWarning("Could not finish revoking the {TokenType} MCP credential ({FailureType}).", type, ex.GetType().Name);
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<(McpCredentialStatus Status, string? Token)> ReadCredentialAsync(McpTokenType type, CancellationToken ct)
+    {
+        var (secretKey, metadataKey, verifierKey) = Keys(type);
+        CredentialMetadata? metadata = null;
+        McpCredentialStatus Unavailable(McpCredentialIssue issue) =>
+            new(McpCredentialState.Unavailable, metadata?.IssuedAt, Issue: issue);
+
+        try
+        {
+            string? json = await store.TryReadAsync(metadataKey, ct);
+            if (json is not null)
+            {
+                metadata = JsonSerializer.Deserialize<CredentialMetadata>(json, MetadataJson);
+                if (metadata is null || (metadata.IssuedAt is null && metadata.RevokedAt is null && !metadata.Pending))
+                    return (Unavailable(McpCredentialIssue.InconsistentData), null);
+            }
+
+            if (metadata?.RevokedAt is { } revokedAt)
+                return (new(McpCredentialState.Revoked, metadata.IssuedAt, revokedAt), null);
+
+            if (metadata?.Pending == true)
+                return (Unavailable(McpCredentialIssue.IssuanceIncomplete), null);
+
+            string? token = await store.TryReadAsync(secretKey, ct);
+            string? verifier = verifierKey is null ? null : await store.TryReadAsync(verifierKey, ct);
+            if (token is null && metadata is null && verifier is null)
+                return (new(McpCredentialState.NotGenerated), null);
+
+            if (string.IsNullOrWhiteSpace(token))
+                return (Unavailable(McpCredentialIssue.MissingSecret), null);
+
+            string fingerprint = Fingerprint(token);
+            if ((verifierKey is not null && !Matches(fingerprint, verifier)) ||
+                (metadata?.Fingerprint is { } recorded && !Matches(fingerprint, recorded)))
+                return (Unavailable(McpCredentialIssue.InconsistentData), null);
+
+            return (new(McpCredentialState.Active, metadata?.IssuedAt), token);
+        }
+        catch (CryptographicException)
+        {
+            return (Unavailable(McpCredentialIssue.DecryptionFailed), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (Unavailable(McpCredentialIssue.StorageFailed), null);
+        }
+        catch (Exception ex) when (ex is JsonException or DecoderFallbackException)
+        {
+            return (Unavailable(McpCredentialIssue.InconsistentData), null);
+        }
+    }
+
+    private Task WriteMetadataAsync(string key, CredentialMetadata metadata, CancellationToken ct) =>
+        store.WriteAsync(key, JsonSerializer.Serialize(metadata, MetadataJson), ct);
+
+    private static (string Token, string Metadata, string? Verifier) Keys(McpTokenType type) => type switch
+    {
+        McpTokenType.Restricted => ("mcp-restricted-token", "mcp-restricted-token-meta", "mcp-restricted-token-verifier"),
+        McpTokenType.Public => ("mcp-public-token", "mcp-public-token-meta", null),
+        _ => throw new ArgumentOutOfRangeException(nameof(type))
+    };
+
+    private static string Fingerprint(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+
+    private static bool Matches(string candidate, string? stored) =>
+        stored is not null && CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(candidate), Encoding.UTF8.GetBytes(stored));
+
+    private sealed record CredentialMetadata(
+        DateTimeOffset? IssuedAt, DateTimeOffset? RevokedAt = null, bool Pending = false, string? Fingerprint = null);
 }

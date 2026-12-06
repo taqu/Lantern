@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Text;
 using Lantern.Core.Administration;
 using Lantern.Core.Mcp;
 using Microsoft.AspNetCore.Antiforgery;
@@ -63,10 +62,8 @@ public static class AdministrationEndpoints
             if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
             try
             {
-                string token = await tokens.GenerateRestrictedTokenAsync(context.RequestAborted);
-                string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(token))
-                    .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                return Results.LocalRedirect($"/admin/mcp?success=generated_restricted&newToken={encoded}");
+                await tokens.GenerateRestrictedTokenAsync(context.RequestAborted, replaceExisting: false);
+                return Results.LocalRedirect("/admin/mcp?success=generated_restricted");
             }
             catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
         });
@@ -76,10 +73,8 @@ public static class AdministrationEndpoints
             if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
             try
             {
-                string token = await tokens.GenerateRestrictedTokenAsync(context.RequestAborted);
-                string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(token))
-                    .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                return Results.LocalRedirect($"/admin/mcp?success=generated_restricted&newToken={encoded}");
+                await tokens.GenerateRestrictedTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=generated_restricted");
             }
             catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
         });
@@ -100,10 +95,8 @@ public static class AdministrationEndpoints
             if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
             try
             {
-                string token = await tokens.GeneratePublicTokenAsync(context.RequestAborted);
-                string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(token))
-                    .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                return Results.LocalRedirect($"/admin/mcp?success=generated_public&newToken={encoded}");
+                await tokens.GeneratePublicTokenAsync(context.RequestAborted, replaceExisting: false);
+                return Results.LocalRedirect("/admin/mcp?success=generated_public");
             }
             catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
         });
@@ -113,10 +106,8 @@ public static class AdministrationEndpoints
             if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
             try
             {
-                string token = await tokens.GeneratePublicTokenAsync(context.RequestAborted);
-                string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(token))
-                    .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                return Results.LocalRedirect($"/admin/mcp?success=generated_public&newToken={encoded}");
+                await tokens.GeneratePublicTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=generated_public");
             }
             catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
         });

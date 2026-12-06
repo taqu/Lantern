@@ -156,6 +156,14 @@ jobs:
         run: >
           dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
           --filter "Feature=UX3" --logger "trx;LogFileName=ux3.trx"
+      - name: Run MCP UI browser tests
+        run: >
+          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
+          --filter "FullyQualifiedName~McpConnectionPageBrowserTests" --logger "trx;LogFileName=mcp-ui.trx"
+      - name: Run MCP credential lifecycle browser tests
+        run: >
+          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
+          --filter "Feature=McpCredentialState" --logger "trx;LogFileName=mcp-credential-state.trx"
       - name: Upload screenshots and results
         if: always()
         uses: actions/upload-artifact@v4
@@ -163,6 +171,8 @@ jobs:
           name: ux3-browser-results
           path: |
             tests/Lantern.IntegrationTests/TestResults/ux3.trx
+            tests/Lantern.IntegrationTests/TestResults/mcp-ui.trx
+            tests/Lantern.IntegrationTests/TestResults/mcp-credential-state.trx
             tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
 
   # ──────────────────────────────────────────────────────────────────────────

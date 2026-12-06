@@ -8,25 +8,15 @@ namespace Lantern.Core.Mcp;
 public interface IMcpTokenService
 {
     /// <summary>
-    /// Returns true when a restricted token has been issued and is active.
-    /// </summary>
-    Task<bool> HasRestrictedTokenAsync(CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Returns true when a public token has been issued and is active.
-    /// </summary>
-    Task<bool> HasPublicTokenAsync(CancellationToken cancellationToken);
-
-    /// <summary>
     /// Issues a new restricted client token. Returns the plaintext token value.
     /// Any previously issued restricted token is replaced.
     /// </summary>
-    Task<string> GenerateRestrictedTokenAsync(CancellationToken cancellationToken);
+    Task<string> GenerateRestrictedTokenAsync(CancellationToken cancellationToken, bool replaceExisting = true);
 
     /// <summary>
     /// Issues or replaces the shared public token. Returns the plaintext value.
     /// </summary>
-    Task<string> GeneratePublicTokenAsync(CancellationToken cancellationToken);
+    Task<string> GeneratePublicTokenAsync(CancellationToken cancellationToken, bool replaceExisting = true);
 
     /// <summary>
     /// Revokes the active restricted token. Subsequent requests using that token
@@ -53,7 +43,13 @@ public interface IMcpTokenService
     /// <summary>
     /// Returns non-sensitive metadata about current token state.
     /// </summary>
-    Task<McpTokenStatus> GetStatusAsync(CancellationToken cancellationToken);
+    Task<McpCredentialStatus> GetCredentialStatusAsync(McpTokenType type, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads a credential and its status together. Only active credentials include a token.
+    /// </summary>
+    Task<(McpCredentialStatus Status, string? Token)> GetCredentialAsync(
+        McpTokenType type, CancellationToken cancellationToken);
 
     /// <summary>
     /// Returns the plaintext public token when one has been issued.
@@ -74,8 +70,25 @@ public enum McpTokenType
     Public,
 }
 
-public sealed record McpTokenStatus(
-    bool HasRestrictedToken,
-    DateTimeOffset? RestrictedTokenIssuedAt,
-    bool HasPublicToken,
-    DateTimeOffset? PublicTokenIssuedAt);
+public enum McpCredentialState
+{
+    NotGenerated,
+    Active,
+    Revoked,
+    Unavailable,
+}
+
+public enum McpCredentialIssue
+{
+    MissingSecret,
+    DecryptionFailed,
+    StorageFailed,
+    InconsistentData,
+    IssuanceIncomplete,
+}
+
+public sealed record McpCredentialStatus(
+    McpCredentialState State,
+    DateTimeOffset? IssuedAt = null,
+    DateTimeOffset? RevokedAt = null,
+    McpCredentialIssue? Issue = null);

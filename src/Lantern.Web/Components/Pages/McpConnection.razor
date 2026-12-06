@@ -5,7 +5,6 @@
 @inject IOptions<McpOptions> McpOptionsSnapshot
 @inject IMcpTokenService TokenService
 @inject NavigationManager Navigation
-@inject ILogger<McpConnection> Logger
 
 <PageTitle>MCP Integration — Lantern</PageTitle>
 
@@ -80,7 +79,7 @@ else
 
         <h2 class="h5 mt-4">Connection Token</h2>
 
-        @if (_options.AllowAnonymousKeyDisclosure)
+        @if (_publicCredentialState == McpCredentialState.Active)
         {
             <div class="alert alert-secondary" role="note" style="font-size:.875rem">
                 This token grants read access to the approved search indexes.
@@ -95,115 +94,15 @@ else
                             title="Copy token">Copy</button>
                 </div>
             </div>
-            <script>
-            (function () {
-                function initMcpTokenPage() {
-                    var display = document.getElementById('mcp-token-display');
-                    var revealBtn = document.getElementById('mcp-token-reveal');
-                    var copyBtn = document.getElementById('mcp-token-copy');
-                    if (!revealBtn || !copyBtn) return;
-
-                    var fetched = null;
-                    var revealed = false;
-
-                    // Reset display state on each init (handles re-navigation).
-                    if (display) {
-                        display.textContent = '\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf';
-                        display.className = 'mcp-token-masked';
-                        display.setAttribute('aria-label', 'MCP token (masked)');
-                    }
-                    revealBtn.textContent = 'Reveal';
-                    copyBtn.textContent = 'Copy';
-
-                    function fetchToken(onSuccess) {
-                        fetch('/api/mcp/token', { credentials: 'same-origin' })
-                            .then(function (r) {
-                                if (!r.ok) throw new Error('HTTP ' + r.status);
-                                return r.json();
-                            })
-                            .then(function (d) {
-                                if (!d || typeof d.token !== 'string' || !d.token)
-                                    throw new Error('Invalid response');
-                                fetched = d.token;
-                                onSuccess(fetched);
-                            })
-                            .catch(function () {
-                                if (display)
-                                    display.textContent = 'Could not retrieve token. Check that a public token has been generated.';
-                            });
-                    }
-
-                    function toggleReveal() {
-                        if (!display || !revealBtn) return;
-                        revealed = !revealed;
-                        if (revealed) {
-                            display.textContent = fetched;
-                            display.className = 'mcp-token-revealed';
-                            revealBtn.textContent = 'Hide';
-                        } else {
-                            display.textContent = '\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf\u25cf';
-                            display.className = 'mcp-token-masked';
-                            revealBtn.textContent = 'Reveal';
-                        }
-                    }
-
-                    function doCopy(text) {
-                        var origText = copyBtn.textContent;
-                        function onSuccess() {
-                            copyBtn.textContent = 'Copied!';
-                            setTimeout(function () { copyBtn.textContent = origText; }, 2000);
-                        }
-                        function onFail(val) {
-                            window.prompt('Clipboard access is unavailable. Please copy the key manually:', val);
-                        }
-                        if (navigator.clipboard && navigator.clipboard.writeText) {
-                            navigator.clipboard.writeText(text).then(onSuccess, function () { fallbackCopy(text, onSuccess, onFail); });
-                        } else {
-                            fallbackCopy(text, onSuccess, onFail);
-                        }
-                    }
-
-                    function fallbackCopy(text, onSuccess, onFail) {
-                        var ta = document.createElement('textarea');
-                        ta.value = text;
-                        ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;';
-                        document.body.appendChild(ta);
-                        ta.focus(); ta.select();
-                        var ok = false;
-                        try { ok = document.execCommand('copy'); } catch (e) {}
-                        document.body.removeChild(ta);
-                        if (ok) { onSuccess(); } else { onFail(text); }
-                    }
-
-                    // Replace buttons to clear any stale event listeners from previous inits.
-                    var r2 = revealBtn.cloneNode(true);
-                    var c2 = copyBtn.cloneNode(true);
-                    revealBtn.parentNode.replaceChild(r2, revealBtn);
-                    copyBtn.parentNode.replaceChild(c2, copyBtn);
-                    revealBtn = r2;
-                    copyBtn = c2;
-
-                    revealBtn.addEventListener('click', function () {
-                        if (fetched !== null) { toggleReveal(); return; }
-                        fetchToken(function () { toggleReveal(); });
-                    });
-
-                    copyBtn.addEventListener('click', function () {
-                        if (fetched !== null) { doCopy(fetched); return; }
-                        fetchToken(doCopy);
-                    });
-                }
-
-                initMcpTokenPage();
-
-                // Re-initialize after each Blazor enhanced navigation.
-                // Guard prevents duplicate listeners when this script re-executes.
-                if (!window._mcpTokenNavHandler) {
-                    window._mcpTokenNavHandler = true;
-                    document.addEventListener('blazor:navigated', initMcpTokenPage);
-                }
-            })();
-            </script>
+        }
+        else if (_options.AllowAnonymousKeyDisclosure)
+        {
+            <p class="alert alert-secondary" role="note">@(_publicCredentialState switch
+            {
+                McpCredentialState.NotGenerated => "A Public token has not been generated. Contact your administrator.",
+                McpCredentialState.Revoked => "The Public token has been revoked. Contact your administrator.",
+                _ => "The Public token is temporarily unavailable. Contact your administrator."
+            })</p>
         }
         else
         {
@@ -290,13 +189,14 @@ Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
 
     private McpOptions _options = new();
     private PageMode _mode;
+    private McpCredentialState? _publicCredentialState;
 
     private string GatewayUrl =>
         (!string.IsNullOrEmpty(_options.ExternalBaseUrl)
             ? _options.ExternalBaseUrl.TrimEnd('/')
             : Navigation.BaseUri.TrimEnd('/')) + "/mcp";
 
-    protected override Task OnInitializedAsync()
+    protected override async Task OnInitializedAsync()
     {
         _options = McpOptionsSnapshot.Value;
 
@@ -309,6 +209,7 @@ Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
             _ => PageMode.Unavailable
         };
 
-        return Task.CompletedTask;
+        if (_mode == PageMode.Public && _options.AllowAnonymousKeyDisclosure)
+            _publicCredentialState = (await TokenService.GetCredentialStatusAsync(McpTokenType.Public, default)).State;
     }
 }

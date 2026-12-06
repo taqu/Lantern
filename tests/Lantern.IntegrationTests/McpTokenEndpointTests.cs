@@ -457,7 +457,8 @@ public sealed class McpConnectionPageTests : IAsyncLifetime
         HttpResponseMessage response = await _disabledClient.GetAsync("/integrations/mcp");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         string body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("/mcp", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"mcp-endpoint\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"mcp-token-display\"", body, StringComparison.Ordinal);
     }
 }
 
