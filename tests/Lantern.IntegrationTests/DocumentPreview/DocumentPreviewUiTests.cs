@@ -149,7 +149,7 @@ public sealed class DocumentPreviewPanelRenderingTests
     }
 
     [Fact]
-    public async Task PdfPreview_EmbedsOnlyTheDocumentAccessUrl()
+    public async Task PdfPreview_WaitsForBrowserCapabilityBeforeEmbedding()
     {
         DocumentPreviewInfo pdf = TextPreview(new PreviewSection(new string('a', 64), 8, null,
             DocumentSourceLocation.From(9, null, null, null, null), [new("x", false)], true, false)) with
@@ -159,8 +159,8 @@ public sealed class DocumentPreviewPanelRenderingTests
             SourceLocation = DocumentSourceLocation.From(9, null, null, null, null),
         };
         string html = await RenderAsync(DocumentPreviewResult.Success(pdf));
-        Assert.Contains("<iframe class=\"preview-frame\" src=\"/documents/ZG9j/open#page=9\"", html);
-        Assert.Contains("opened at page 9 where supported", html);
+        Assert.DoesNotContain("<iframe", html);
+        Assert.Contains("Checking browser PDF support", html);
         Assert.Contains("Open in new tab", html);
     }
 

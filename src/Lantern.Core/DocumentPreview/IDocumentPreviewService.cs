@@ -16,8 +16,8 @@ public interface IDocumentPreviewService
 }
 
 /// <summary>
-/// Read-only access to indexed passages by exact chunk identifier. Implementations must not
-/// enumerate or search; callers derive identifiers only from an already-authorized document.
+/// Read-only access to indexed documents and passages by exact identifier. Callers use only
+/// identifiers derived from an already-authorized document.
 /// </summary>
 public interface IDocumentContentStore
 {
@@ -25,4 +25,10 @@ public interface IDocumentContentStore
     bool IsAvailable { get; }
 
     Task<SearchChunk?> GetChunkAsync(string chunkId, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether the primary document index can supply extracted text without a passage index.</summary>
+    bool HasDocumentText => false;
+
+    Task<SearchDocument?> GetDocumentAsync(string documentId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<SearchDocument?>(null);
 }

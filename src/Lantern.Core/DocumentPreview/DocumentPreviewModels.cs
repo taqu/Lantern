@@ -27,7 +27,8 @@ public enum DocumentPreviewError
     NotFound,
     Forbidden,
     InvalidRequest,
-    Unavailable
+    Unavailable,
+    Timeout
 }
 
 /// <summary>

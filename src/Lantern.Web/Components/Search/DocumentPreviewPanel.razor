@@ -54,7 +54,7 @@
             <div class="preview-message" role="alert">
                 <p class="preview-message-title">@ErrorTitle(error)</p>
                 <p class="preview-message-text">@ErrorText(error)</p>
-                @if (error == DocumentPreviewError.Unavailable)
+                @if (error is DocumentPreviewError.Unavailable or DocumentPreviewError.Timeout)
                 {
                     <button type="button" class="preview-action" @onclick="RetryAsync">Retry</button>
                 }
@@ -68,12 +68,26 @@
                 case PreviewTab.Original:
                     @if (preview.Kind == DocumentPreviewKind.Pdf && preview.NativePreviewUrl != null)
                     {
-                        <p class="preview-note">
-                            Shown by your browser's PDF viewer@(preview.SourceLocation?.PageNumber is int page ? $", opened at page {page} where supported" : "").
-                            If nothing appears, use <em>Open in new tab</em>.
-                        </p>
-                        <iframe class="preview-frame" src="@preview.NativePreviewUrl" title="PDF preview: @preview.Title"
-                                referrerpolicy="same-origin"></iframe>
+                        @if (_supportsInlinePdf == true)
+                        {
+                            <p class="preview-note">
+                                Shown by your browser's PDF viewer@(preview.SourceLocation?.PageNumber is int page ? $", opened at page {page} where supported" : "").
+                                If nothing appears, use <em>Open in new tab</em>@(preview.Capabilities.CanViewExtractedText ? " or select Extracted text" : "").
+                            </p>
+                            <iframe class="preview-frame" src="@preview.NativePreviewUrl" title="PDF preview: @preview.Title"
+                                    referrerpolicy="same-origin"></iframe>
+                        }
+                        else if (_supportsInlinePdf == false)
+                        {
+                            <p class="preview-note" role="status">
+                                Your browser does not provide an inline PDF viewer.
+                                @(preview.Capabilities.CanViewExtractedText ? "Select Extracted text to read the indexed content." : "Use the available document actions below.")
+                            </p>
+                        }
+                        else
+                        {
+                            <p class="preview-status" role="status">Checking browser PDF support&hellip;</p>
+                        }
                     }
                     else if (preview.Kind == DocumentPreviewKind.Image && preview.NativePreviewUrl != null)
                     {
@@ -153,6 +167,7 @@
     private ElementReference _heading;
     private IJSObjectReference? _module;
     private bool _attached;
+    private bool? _supportsInlinePdf;
 
     private string? _loadedKey;
     private bool _loading;
@@ -204,6 +219,11 @@
                 _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/preview.js");
                 await _module.InvokeVoidAsync("attach", _panel, _heading);
                 _attached = true;
+            }
+            if (_preview?.Kind == DocumentPreviewKind.Pdf && _supportsInlinePdf is null && _module != null)
+            {
+                _supportsInlinePdf = await _module.InvokeAsync<bool>("supportsInlinePdf");
+                StateHasChanged();
             }
             if (_scrollToMatch && _activeTab == PreviewTab.Text && _module != null)
             {
@@ -368,6 +388,7 @@
         DocumentPreviewError.NotFound => "Source document unavailable",
         DocumentPreviewError.Forbidden => "Preview not permitted",
         DocumentPreviewError.InvalidRequest => "Preview unavailable",
+        DocumentPreviewError.Timeout => "Preview timed out",
         _ => "Preview temporarily unavailable"
     };
 
@@ -377,6 +398,7 @@
         DocumentPreviewError.NotFound => "The document may have been moved or deleted since it was indexed.",
         DocumentPreviewError.Forbidden => "The administrator has not approved preview access for this source.",
         DocumentPreviewError.InvalidRequest => "This search result can no longer be previewed. Run the search again.",
+        DocumentPreviewError.Timeout => "The preview service took too long to respond. Try again.",
         _ => "The preview service could not be reached."
     };
 
@@ -390,7 +412,7 @@
                 <p class="preview-message-text">
                     @(preview.ExtractedText == ExtractedTextState.NotPermitted
                         ? "Only the search snippet may be shown for this source."
-                        : "No indexed passages are available for this document. It may still be indexing, or passage indexing may be disabled.")
+                        : "No indexed text is available for this document. This format may not support text extraction, or it may still be indexing.")
                 </p>
             </div>
             <SnippetFallback Item="Item" />

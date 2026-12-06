@@ -4,10 +4,14 @@ using Lantern.Core.DocumentAccess;
 using Lantern.Core.DocumentPreview;
 using Lantern.Core.Search;
 using Lantern.Infrastructure.Persistence;
+using Lantern.Infrastructure.Search;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Configuration;
+using Meilisearch;
 
 namespace Lantern.IntegrationTests.DocumentPreview;
 
@@ -29,7 +33,8 @@ public sealed class PreviewTestSite : IAsyncDisposable
     public FakeContentStore Store { get; } = new();
     public HttpClient Client { get; }
 
-    public PreviewTestSite(IDictionary<string, string?>? settings = null, bool storeAvailable = true, Action<IServiceCollection>? configureServices = null)
+    public PreviewTestSite(IDictionary<string, string?>? settings = null, bool storeAvailable = true,
+        Action<IServiceCollection>? configureServices = null, MeilisearchClient? liveClient = null)
     {
         FilesRoot = Path.Combine(_dir, "files");
         BlockedRoot = Path.Combine(_dir, "blocked");
@@ -46,20 +51,35 @@ public sealed class PreviewTestSite : IAsyncDisposable
         _host = new OfflineLanternHost(_dir);
         _app = _host.WithWebHostBuilder(builder =>
         {
-            foreach (var (key, value) in all) builder.UseSetting(key, value);
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(all));
+            if (liveClient is not null) builder.UseStaticWebAssets();
             builder.ConfigureServices(services =>
             {
-                services.RemoveAll<IDocumentContentStore>();
-                services.AddSingleton<IDocumentContentStore>(Store);
+                if (liveClient is null)
+                {
+                    services.RemoveAll<IDocumentContentStore>();
+                    services.AddSingleton<IDocumentContentStore>(Store);
+                }
+                else
+                {
+                    services.AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(liveClient));
+                }
                 configureServices?.Invoke(services);
             });
         });
-        Client = _app.CreateClient(new WebApplicationFactoryClientOptions
+        if (liveClient is not null)
+        {
+            _app.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
+            Client = _app.CreateClient();
+        }
+        else Client = _app.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://localhost"),
             AllowAutoRedirect = false
         });
     }
+
+    public string DatabasePath => Path.Combine(_dir, "database", "lantern.db");
 
     public IServiceProvider Services => _app.Services;
 
@@ -193,6 +213,7 @@ public sealed class FakeContentStore : IDocumentContentStore
 
     public bool IsAvailable { get; set; } = true;
     public bool Fail { get; set; }
+    public bool Timeout { get; set; }
     public TimeSpan Delay { get; set; }
     public int Requests => _requests;
 
@@ -203,6 +224,7 @@ public sealed class FakeContentStore : IDocumentContentStore
     {
         Interlocked.Increment(ref _requests);
         if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken);
+        if (Timeout) throw new TaskCanceledException("Simulated Meilisearch request timeout.");
         if (Fail) throw new HttpRequestException("Simulated Meilisearch outage.");
         return _chunks.TryGetValue(chunkId, out SearchChunk? chunk) ? chunk : null;
     }

@@ -89,7 +89,7 @@
 | 機能 | 追加で必要な条件 |
 |---|---|
 | PDF・画像のネイティブ表示 | `DocumentPreview:AllowNativePreview` と `DocumentAccess:AllowInlinePreview` |
-| 抽出テキスト | `DocumentPreview:AllowExtractedTextPreview` と、Hybrid Search 有効時に作成される文章（チャンク）インデックス |
+| 抽出テキスト | `DocumentPreview:AllowExtractedTextPreview` と、文書インデックスまたは文章（チャンク）インデックスに保存されたテキスト |
 | Web ページ | `DocumentPreview:AllowWebContentPreview`（既定値 `false`）、Web クローラーが存在し、ページが削除済みでないこと |
 | Download ボタン | `DocumentAccess:AllowDownload` |
 
@@ -135,21 +135,20 @@ MCP クライアントにプレビューへのアクセスは付与されませ�
 `config/appsettings.json`、`DocumentPreview__Enabled=false` などの環境変数）に従います。不正な値の場合は
 起動時にエラーになります。変更の反映には再起動が必要です。
 
-`DocumentAccess:Enabled` の既定値は `false` のため、新規インストールでは管理者が文書アクセスを有効にし、
-クローラーを承認するまでプレビューは利用できません。
+新規インストールでは文書アクセスが無効です。運用設定で `DocumentAccess:Enabled` を `true` に設定し、
+Lantern を再起動します。次に管理画面の **Crawlers** で、許可するファイルクローラーの **Allow Document Access** を有効にします。
 
 ## アップグレード
 
 移行作業、再クロール、インデックスの再構築、埋め込みの再生成は不要です。既存のインデックスはそのまま
-使えます。Hybrid Search が無効な状態でインデックスされた文書には文章インデックスがないため、ネイティブ
-表示（PDF）または検索スニペットのみになります。Hybrid Search を有効にして再クロールすると抽出テキストの
-プレビューが使えるようになります。
+使えます。Keyword Search のみの環境では、文書インデックスに保存された抽出テキストを表示します。
+表示文字数には上限があり、省略した場合はその旨を表示します。文章単位の位置情報と移動には文章インデックスが必要です。
 
 ## ブラウザーに関する注意
 
 - 埋め込みの PDF 表示にはブラウザー内蔵のビューアーを使います。Lantern は一致したページとして
   `#page=N` を付与しますが、従うかどうかはブラウザー次第で、1 ページ目から開く場合もあります。何も
-  表示されない場合は **Open in new tab** を使ってください。
+  表示されない場合は、利用可能な **Extracted text**、別タブで開く操作、またはダウンロードを使ってください。
 - ネイティブビューアーの見た目はブラウザーが決めるため、テーマは適用されません。ダークモードでも文書の
   ページや画像の色を反転することはありません。
 
@@ -160,8 +159,8 @@ MCP クライアントにプレビューへのアクセスは付与されませ�
 | Preview ボタンが表示されない | `DocumentAccess:Enabled` が `false`、クローラーが未承認、または `DocumentPreview:Enabled` が `false` |
 | 「Preview not permitted」 | 要求した内容がそのソースで許可されていない（例: `AllowWebContentPreview` が無効な Web ページ） |
 | 「Source document unavailable」 | インデックス後にファイルが移動または削除された |
-| 「Extracted content unavailable」 | その文書の文章インデックスがない（Hybrid Search が無効、または埋め込みサーバーの準備待ち） |
-| 「Preview temporarily unavailable」 | Meilisearch に接続できない。Retry を使用 |
+| 「Extracted content unavailable」 | 文書の抽出テキストがインデックスにありません。形式とクロール結果を確認してください。 |
+| 「Preview temporarily unavailable」または「Preview timed out」 | Meilisearch の状態を確認し、Retry で再試行 |
 | PDF の領域が空白 | ブラウザーに PDF ビューアーがない、または埋め込み PDF をブロックしている。Open in new tab を使用 |
 | マスターキーのない外部 Meilisearch でアップグレード後にプレビューが使えない | `lantern-*` に対する `documents.get` のみのキーを作成し、シークレットストアに `meili-preview-key` として保存 |
 

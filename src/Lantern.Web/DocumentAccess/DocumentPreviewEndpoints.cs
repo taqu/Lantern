@@ -63,6 +63,8 @@ public static class DocumentPreviewEndpoints
                 statusCode: StatusCodes.Status403Forbidden, title: "Preview of this document is not permitted."),
             DocumentPreviewError.InvalidRequest => Results.Problem(
                 statusCode: StatusCodes.Status400BadRequest, title: "The preview request is not valid."),
+            DocumentPreviewError.Timeout => Results.Problem(
+                statusCode: StatusCodes.Status504GatewayTimeout, title: "The preview request timed out."),
             _ => Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable, title: "Document preview is temporarily unavailable.")
         };

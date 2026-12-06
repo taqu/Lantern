@@ -23,6 +23,7 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
     public const int MaxOrdinal = 1_000_000;
     public const int MaxHighlightQueryLength = 500;
     private static readonly TimeSpan StaleTolerance = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
     private readonly IDocumentAccessService _access;
     private readonly IDocumentContentStore _store;
@@ -53,12 +54,24 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
         if (item.DocumentAccess == null) return false;
 
         bool web = SourcePathHelper.IsWebResult(item);
-        bool text = _options.AllowExtractedTextPreview && _store.IsAvailable && (!web || _options.AllowWebContentPreview);
+        bool text = _options.AllowExtractedTextPreview && (_store.IsAvailable || _store.HasDocumentText)
+            && (!web || _options.AllowWebContentPreview);
         bool native = !web && CanUseNativePreview(item.Extension);
         return text || native;
     }
 
     public async Task<DocumentPreviewResult> GetPreviewAsync(DocumentPreviewRequest request, CancellationToken cancellationToken = default)
+    {
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(RequestTimeout);
+        try { return await LoadPreviewAsync(request, deadline.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return DocumentPreviewResult.Fail(DocumentPreviewError.Timeout);
+        }
+    }
+
+    private async Task<DocumentPreviewResult> LoadPreviewAsync(DocumentPreviewRequest request, CancellationToken cancellationToken)
     {
         if (!_options.Enabled)
             return DocumentPreviewResult.Fail(DocumentPreviewError.Disabled);
@@ -113,10 +126,43 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Preview passage retrieval failed for document {DocumentId}", request.DocumentId);
-                if (!nativePermitted || isNavigation)
+                if (isNavigation || (!nativePermitted && !_store.HasDocumentText))
                     return DocumentPreviewResult.Fail(DocumentPreviewError.Unavailable);
-                // Native preview remains usable even when the passage index is unreachable.
+                // The main index or authorized native file may still be available.
                 window = PassageWindow.Empty;
+            }
+        }
+
+        if (textPermitted && !isNavigation && window.Chunks.All(chunk => string.IsNullOrWhiteSpace(chunk.Content))
+            && _store.HasDocumentText)
+        {
+            try
+            {
+                SearchDocument? document = await _store.GetDocumentAsync(request.DocumentId, cancellationToken);
+                if (document is not null && document.Id == request.DocumentId
+                    && Guid.TryParse(document.SourceId, out Guid crawlerId) && crawlerId == source.CrawlerId)
+                {
+                    SearchChunk fallback = new()
+                    {
+                        Id = ChunkIdentity.Generate(document.Id, 0),
+                        DocumentId = document.Id,
+                        Title = document.Title,
+                        FileName = document.FileName,
+                        Extension = document.Extension,
+                        Content = document.Content,
+                        Size = document.Size,
+                        ModifiedAt = document.ModifiedAt,
+                        IndexedAt = document.IndexedAt == default ? null : document.IndexedAt
+                    };
+                    if (!string.IsNullOrWhiteSpace(fallback.Content))
+                        window = new PassageWindow([fallback], null, null, false, false, false);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Primary index preview lookup failed for document {DocumentId}", request.DocumentId);
+                if (!nativePermitted)
+                    return DocumentPreviewResult.Fail(DocumentPreviewError.Unavailable);
             }
         }
 
@@ -313,7 +359,7 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
             FileName: fileName,
             Extension: extension,
             SourceType: source.SourceType,
-            SourcePath: source.IsFile ? SourcePathHelper.DecodeFileUri(reference?.Uri) ?? source.FilePath : null,
+            SourcePath: source.IsFile ? source.FilePath : null,
             SourceUrl: source.IsWeb ? source.SourceUrl : null,
             Size: reference?.Size,
             ModifiedAt: reference?.ModifiedAt,
@@ -356,7 +402,7 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
         truncated = false;
         droppedBefore = false;
         droppedAfter = false;
-        if (window.Chunks.Count == 0) return [];
+        if (window.Chunks.All(chunk => string.IsNullOrWhiteSpace(chunk.Content))) return [];
 
         IReadOnlyList<string> terms = query is { Length: <= MaxHighlightQueryLength }
             ? PreviewHighlighter.ExtractTerms(query)

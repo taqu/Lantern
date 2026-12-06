@@ -94,6 +94,19 @@ public sealed class DocumentPreviewServiceTests(PreviewFixture fixture) : IClass
 {
     private PreviewTestSite Site => fixture.Site;
 
+    [Fact]
+    public async Task IndexTimeout_ReturnsGatewayTimeout()
+    {
+        await using PreviewTestSite site = new();
+        await site.SeedCrawlersAsync();
+        string id = await site.AddFileAsync("slow.txt", "Pending indexed content"u8.ToArray());
+        site.Store.Timeout = true;
+
+        using HttpResponseMessage response = await site.Client.GetAsync(PreviewTestSite.PreviewUrl(id));
+
+        Assert.Equal(HttpStatusCode.GatewayTimeout, response.StatusCode);
+    }
+
     private async Task<DocumentPreviewInfo> PreviewAsync(DocumentPreviewRequest request)
     {
         DocumentPreviewResult result = await Site.Preview.GetPreviewAsync(request);

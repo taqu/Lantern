@@ -14,7 +14,7 @@ local AI-powered semantic search — entirely offline, with no cloud dependencie
 - Full-text keyword search (Meilisearch)
 - Hybrid search — keyword + local semantic embeddings (Granite 97M)
 - Administrator-managed search categories
-- Document preview panel: native PDF/image view and extracted text, starting at the matching passage
+- [Document preview](docs/document-preview.md) from authorized Keyword and Hybrid results, with native PDF and image views and indexed text
 - Document extraction: PDF, DOCX, XLSX, PPTX, legacy DOC/XLS/PPT (Office 97–2003), OpenDocument ODT/ODS/ODP (plus OTT/OTS/OTP templates), HTML, plain text
 - Windows Service support
 - Offline operation — no internet required after installation

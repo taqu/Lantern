@@ -4,6 +4,7 @@ const OVERLAY_QUERY = '(max-width: 1199.98px)';
 const FOCUSABLE = 'a[href], button:not([disabled]), iframe, input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
 let opener = null;
+let openerScroll = 0;
 let active = null;
 
 function isOverlay() {
@@ -49,6 +50,7 @@ export function attach(panel, heading) {
 
 export function rememberOpener() {
     opener = document.activeElement;
+    openerScroll = window.scrollY;
 }
 
 export function focusElement(element) {
@@ -65,8 +67,18 @@ export function detach() {
 
 export function restoreFocus() {
     const target = opener;
+    const scroll = openerScroll;
     opener = null;
-    if (target && document.contains(target)) target.focus();
+    requestAnimationFrame(() => {
+        if (target && document.contains(target)) {
+            target.focus({ preventScroll: true });
+            window.scrollTo({ top: scroll, behavior: 'instant' });
+        }
+    });
+}
+
+export function supportsInlinePdf() {
+    return navigator.pdfViewerEnabled !== false;
 }
 
 export function scrollToSection(id) {

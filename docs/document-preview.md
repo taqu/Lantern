@@ -88,7 +88,7 @@ Additional rules:
 | Capability | Also requires |
 |---|---|
 | Native PDF / image preview | `DocumentPreview:AllowNativePreview` and `DocumentAccess:AllowInlinePreview` |
-| Extracted text | `DocumentPreview:AllowExtractedTextPreview` and the passage (chunk) index, which exists when Hybrid Search is enabled |
+| Extracted text | `DocumentPreview:AllowExtractedTextPreview` and indexed text in the document or passage index |
 | Web pages | `DocumentPreview:AllowWebContentPreview` (default `false`), the web crawler still exists, and the page is not marked as gone |
 | Download button | `DocumentAccess:AllowDownload` |
 
@@ -100,7 +100,7 @@ Preview responses are sent with `Cache-Control: no-store, private`. Native PDF r
 may be framed by the Lantern origin only (`X-Frame-Options: SAMEORIGIN`,
 `frame-ancestors 'self'`); every other response keeps `X-Frame-Options: DENY`.
 
-Passages are read from Meilisearch with a dedicated key, **Lantern Document Preview**,
+Document text and passages are read from Meilisearch with a dedicated key, **Lantern Document Preview**,
 that has only the `documents.get` action. Lantern provisions it automatically at startup
 when the Meilisearch master key is available. The key is never sent to browsers.
 
@@ -128,28 +128,32 @@ MCP clients do not gain access to previews.
 | `AllowWebContentPreview` | `false` | Allow indexed text of web crawler pages |
 | `InitialSectionCount` | `3` | Passages per request: the related passage and its neighbours (1–`MaxSectionsPerRequest`) |
 | `MaxSectionsPerRequest` | `10` | Upper bound for `InitialSectionCount` (1–50) |
-| `MaxCharactersPerResponse` | `50000` | Passage characters per response (1,000–1,000,000). Neighbours that do not fit are left out and remain reachable with section navigation; only the related passage itself is ever cut |
+| `MaxCharactersPerResponse` | `50000` | Extracted characters per response (1,000–1,000,000). The Keyword-only view shows the beginning of the document and marks truncated text. Neighbours that do not fit are left out and remain reachable with section navigation; only the related passage itself is ever cut |
 
 Precedence follows the normal Lantern configuration order (packaged `appsettings.json`,
 then the installation `config/appsettings.json`, then environment variables such as
 `DocumentPreview__Enabled=false`). Invalid values stop Lantern at startup. Changes
 require a restart.
 
-Because `DocumentAccess:Enabled` is `false` by default, previews are unavailable on a new
-installation until an administrator enables document access and approves crawlers.
+New installations start with document access disabled. Set `DocumentAccess:Enabled`
+to `true` in the deployment configuration, restart Lantern, then select
+**Allow Document Access** for the intended file crawler in Administration → Crawlers.
+Use only sources whose documents may be disclosed to users of this installation.
 
 ## Upgrading
 
 No migration, recrawl, index rebuild or re-embedding is required. Existing indexes work
-as they are. Documents indexed while Hybrid Search was disabled have no passage index, so
-they show native previews (PDF) or the search snippet only; enabling Hybrid Search and
-recrawling adds extracted-text previews.
+as they are. Keyword-only installations use extracted text already stored in the document index.
+Lantern shows up to the configured character limit in a scrollable panel. Passage-level
+locations and navigation require indexed passages. If a passage is unavailable, Lantern
+can still show the authorized document text.
 
 ## Browser notes
 
 - Embedded PDF viewing uses the browser's built-in viewer. Lantern appends `#page=N` for
   the matching page; whether the viewer honours it depends on the browser, and some open
-  at page 1 instead. If nothing appears, use **Open in new tab**.
+  at page 1 instead. If inline viewing is unavailable, use **Extracted text** when
+  present, or an authorized open or download action.
 - The native viewer is styled by the browser and is not themed. Document pages and
   images are never colour-inverted in dark mode.
 
@@ -160,8 +164,8 @@ recrawling adds extracted-text previews.
 | No Preview buttons | `DocumentAccess:Enabled` is `false`, the crawler is not approved, or `DocumentPreview:Enabled` is `false` |
 | "Preview not permitted" | The source is not approved for the requested content (for example a web page with `AllowWebContentPreview` disabled) |
 | "Source document unavailable" | The file was moved or deleted since indexing |
-| "Extracted content unavailable" | No passage index for this document: Hybrid Search disabled, or chunk indexing still waiting for the embedder |
-| "Preview temporarily unavailable" | Meilisearch could not be reached; use Retry |
+| "Extracted content unavailable" | The approved document has no indexed text. Check the file format and crawler result. |
+| "Preview temporarily unavailable" or "Preview timed out" | Check Meilisearch availability, then use Retry |
 | PDF area is blank | The browser has no built-in PDF viewer or blocks embedded PDFs; use Open in new tab |
 | Preview service unavailable after upgrade on an external Meilisearch without a master key | Provision a key with only `documents.get` on `lantern-*` and store it as `meili-preview-key` in the secret store |
 
