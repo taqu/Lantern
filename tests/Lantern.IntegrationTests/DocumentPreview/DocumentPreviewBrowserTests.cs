@@ -3,14 +3,18 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Lantern.Core.Administration;
+using Lantern.Core.Crawling;
 using Lantern.Core.DocumentAccess;
 using Lantern.Core.DocumentPreview;
 using Lantern.Core.Extraction;
+using Lantern.Core.Jobs;
 using Lantern.Core.Search;
+using Lantern.Crawling.Jobs;
 using Lantern.Infrastructure.DocumentPreview;
 using Lantern.Infrastructure.Search;
 using Lantern.Infrastructure.Secrets;
 using Lantern.IntegrationTests.SourceLocations;
+using Lantern.Web.Administration;
 using Meilisearch;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -25,6 +29,272 @@ namespace Lantern.IntegrationTests.DocumentPreview;
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class DocumentPreviewBrowserTests
 {
+    [Fact]
+    public async Task CrawlerIndexedPowerPointCanBePreviewedWithoutFileDelivery()
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("preview-crawled");
+        Dictionary<string, string?> configuration = new()
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["HybridSearch:Enabled"] = "false",
+            ["DocumentAccess:AllowInlinePreview"] = "false",
+            ["DocumentAccess:AllowDownload"] = "false"
+        };
+        await using PreviewTestSite site = new(configuration, liveClient: indexes.Client);
+        await site.SeedCrawlersAsync();
+        const string name = "preview-crawler-deck.ppt";
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.ppt"), site.PathOf(name));
+        var crawler = site.Services.GetRequiredService<IFileCrawler>();
+        FileCrawlResult crawl = await crawler.CrawlAsync(new FileCrawlerConfiguration
+        {
+            CrawlerId = site.AllowedCrawler,
+            RootPath = site.FilesRoot,
+            IncludedExtensions = [".ppt"]
+        });
+        Assert.Equal(CrawlStatus.Completed, crawl.Status);
+        Assert.Equal(1, crawl.IndexedFiles);
+        await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).UpdateSettingsAsync(new Settings()));
+
+        using Process? package = await StartPackageAsync(site, indexes, configuration);
+        try
+        {
+            using IPlaywright playwright = await Playwright.CreateAsync();
+            await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Channel = "chromium" });
+            IPage page = await browser.NewPageAsync(new() { BaseURL = configuration.GetValueOrDefault("Urls") ?? site.Client.BaseAddress!.AbsoluteUri });
+            ILocator result = await SearchForFileAsync(page, "keyword", "preview-crawler-deck", name);
+            await Assertions.Expect(result.GetByRole(AriaRole.Link, new() { Name = "Download file" })).ToHaveCountAsync(0);
+            ILocator preview = result.Locator("button.preview-btn");
+            await Assertions.Expect(preview).ToBeVisibleAsync();
+            await preview.ClickAsync();
+            await Assertions.Expect(page.Locator("#document-preview .preview-section").First).ToContainTextAsync("4567 Main Street");
+            await CaptureAsync(page, "crawler-keyword-ppt-without-file-delivery");
+        }
+        finally
+        {
+            if (package is { HasExited: false })
+            {
+                package.Kill(entireProcessTree: true);
+                await package.WaitForExitAsync();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProductionCrawlerFilesOpenPreviews(bool hybrid)
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("crawler-docs");
+        string passages = indexes.NewIndexUid("crawler-passages");
+        Dictionary<string, string?> configuration = new()
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["HybridSearch:Enabled"] = hybrid.ToString(),
+            ["HybridSearch:ChunkIndexName"] = passages,
+            ["HybridSearch:EmbedderName"] = "preview-test",
+            ["HybridSearch:RankingScoreThreshold"] = "0",
+            ["DocumentAccess:AllowDownload"] = "false"
+        };
+        await using PreviewTestSite site = new(configuration, liveClient: indexes.Client);
+        if (Environment.GetEnvironmentVariable("LANTERN_PREVIEW_TEST_PACKAGE") is not null)
+        {
+            // The packaged app owns the jobs in the shared test database.
+            await site.Services.GetRequiredService<JobDispatcherService>().StopAsync(CancellationToken.None);
+            await site.Services.GetRequiredService<CrawlerSchedulerService>().StopAsync(CancellationToken.None);
+        }
+        await site.SeedCrawlersAsync(enabled: true);
+        string fixtureSources = Path.Combine(Path.GetDirectoryName(site.FilesRoot)!, "fixture-sources");
+        SourceLocationFixtures.WriteAll(fixtureSources);
+        foreach (string name in new[] { SourceLocationFixtures.PdfName, SourceLocationFixtures.DocxName,
+            SourceLocationFixtures.OdtName, SourceLocationFixtures.TxtName, SourceLocationFixtures.HlslLfName })
+            File.Copy(Path.Combine(fixtureSources, name), site.PathOf(name));
+        await File.WriteAllBytesAsync(site.PathOf(SourceLocationFixtures.PptxName),
+            SourceLocationFixtures.BuildPptx(3, slide => $"Slide {slide}", slide => $"indirectoverview{slide}", original: false));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.ppt"), site.PathOf("crawlerlegacy.ppt"));
+        await WritePreviewImageAsync(site.PathOf("crawlerdiagram.png"));
+        await File.WriteAllTextAsync(Path.Combine(site.BlockedRoot, "crawlerblocked.txt"), "crawlerblocked content");
+        string? actualPpt = hybrid ? null : Environment.GetEnvironmentVariable("LANTERN_UX5_ACTUAL_PPT");
+        if (actualPpt != null)
+            File.Copy(actualPpt, site.PathOf(Path.GetFileName(actualPpt)));
+
+        using IHost? embedder = hybrid ? EmbeddingTestHost.Create() : null;
+        using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(3));
+        await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(documents, "id"), deadline.Token);
+        if (embedder != null)
+        {
+            await EmbeddingTestHost.StartAsync(embedder, deadline.Token);
+            await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(passages, "id"), deadline.Token);
+            var configurator = site.Services.GetRequiredService<EmbedderConfigurationService>();
+            await configurator.ConfigureEmbedderAsync(EmbeddingTestHost.Endpoint.AbsoluteUri, deadline.Token);
+            await configurator.VerifyConnectionAsync(deadline.Token);
+        }
+        const string user = "crawler-preview-admin";
+        string password = Guid.NewGuid().ToString("N");
+        await site.Services.GetRequiredService<AdministratorAuthentication>().ProvisionAsync(user, password, deadline.Token);
+        using Process? package = await StartPackageAsync(site, indexes, configuration);
+        try
+        {
+            using IPlaywright playwright = await Playwright.CreateAsync();
+            await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Channel = "chromium" });
+            IPage page = await browser.NewPageAsync(new()
+            {
+                BaseURL = configuration.GetValueOrDefault("Urls") ?? site.Client.BaseAddress!.AbsoluteUri,
+                ViewportSize = new ViewportSize { Width = 1440, Height = 960 }
+            });
+            await page.GotoAsync("/account/login");
+            await page.Locator("#username").FillAsync(user);
+            await page.Locator("#password").FillAsync(password);
+            await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
+            await Assertions.Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/admin/?$"));
+            await RunCrawlerAsync(page, site, site.AllowedCrawler, actualPpt == null ? 8 : 9, deadline.Token);
+            await RunCrawlerAsync(page, site, site.BlockedCrawler, 1, deadline.Token);
+            // Meilisearch completes tasks in index order. Wait behind the production upserts.
+            await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).UpdateSettingsAsync(new Settings()), deadline.Token);
+            if (hybrid)
+                await indexes.WaitForSuccessAsync(await indexes.Client.Index(passages).UpdateSettingsAsync(new Settings()), deadline.Token);
+            await page.Context.ClearCookiesAsync();
+            string mode = hybrid ? "hybrid" : "keyword";
+            foreach ((string query, string file, string? expected, string evidence) in new[]
+            {
+                ("4567 Main Street", "crawlerlegacy.ppt", "4567 Main Street", "ppt"),
+                ("indirectoverview2", SourceLocationFixtures.PptxName, "indirectoverview2", "pptx"),
+                ("Lightprobe sampling", SourceLocationFixtures.PdfName, SourceLocationFixtures.PdfPage9Token, "pdf"),
+                ("tabletoken", SourceLocationFixtures.DocxName, "tabletoken", "docx"),
+                ("odtprobetoken", SourceLocationFixtures.OdtName, "odtprobetoken", "odt"),
+                ("textlinetoken", SourceLocationFixtures.TxtName, "textlinetoken", "txt"),
+                ("EvaluateLighting", SourceLocationFixtures.HlslLfName, "EvaluateLighting", "source"),
+                ("crawlerdiagram", "crawlerdiagram.png", null, "png")
+            })
+            {
+                ILocator result = await SearchForFileAsync(page, mode, query, file);
+                await result.Locator("button.preview-btn").ClickAsync();
+                ILocator panel = page.Locator("#document-preview");
+                if (file.EndsWith(".png", StringComparison.Ordinal))
+                {
+                    await page.WaitForFunctionAsync("() => document.querySelector('img.preview-image')?.naturalWidth === 480");
+                }
+                else
+                {
+                    if (file.EndsWith(".pdf", StringComparison.Ordinal))
+                    {
+                        await Assertions.Expect(panel.Locator("iframe.preview-frame")).ToBeVisibleAsync();
+                        await panel.GetByRole(AriaRole.Tab, new() { Name = "Extracted text" }).ClickAsync();
+                    }
+                    await Assertions.Expect(panel.Locator(".preview-section").First).ToBeVisibleAsync();
+                    if (expected != null)
+                        await Assertions.Expect(panel.Locator(".preview-body")).ToContainTextAsync(expected);
+                    if (hybrid && file.EndsWith(".pptx", StringComparison.Ordinal))
+                        await Assertions.Expect(panel.Locator(".preview-body")).ToContainTextAsync("Slide 2");
+                }
+                await CaptureAsync(page, $"crawler-{mode}-{evidence}");
+            }
+            ILocator denied = await SearchForFileAsync(page, mode, "crawlerblocked", "crawlerblocked.txt");
+            await Assertions.Expect(denied.Locator("button.preview-btn")).ToHaveCountAsync(0);
+            await Assertions.Expect(denied.GetByText("Preview requires crawler access")).ToBeVisibleAsync();
+            if (actualPpt != null)
+            {
+                string file = Path.GetFileName(actualPpt);
+                ILocator result = await SearchForFileAsync(page, mode, Path.GetFileNameWithoutExtension(file), file);
+                await result.Locator("button.preview-btn").ClickAsync();
+                await Assertions.Expect(page.Locator("#document-preview .preview-section").First).ToBeVisibleAsync();
+                // Only capture the user's document when an explicit screenshot path is provided.
+                if (Environment.GetEnvironmentVariable("LANTERN_UX5_CAPTURE_ACTUAL_PPT") == "1")
+                    await CaptureAsync(page, $"crawler-{mode}-actual-ppt");
+            }
+        }
+        finally
+        {
+            if (package is { HasExited: false })
+            {
+                package.Kill(entireProcessTree: true);
+                await package.WaitForExitAsync();
+            }
+        }
+    }
+
+    private static async Task RunCrawlerAsync(IPage page, PreviewTestSite site, Guid crawlerId, int files, CancellationToken ct)
+    {
+        await page.GotoAsync($"/admin/crawlers/{crawlerId}", new() { WaitUntil = WaitUntilState.NetworkIdle });
+        await page.GetByRole(AriaRole.Button, new() { Name = "Run Now" }).ClickAsync();
+        var jobs = site.Services.GetRequiredService<ICrawlerJobRepository>();
+        while (true)
+        {
+            var (items, _) = await jobs.GetJobsPagedAsync(1, 1, crawlerId, ct: ct);
+            CrawlerJob? job = items.SingleOrDefault();
+            if (job is not null && job.Status is not (JobStatus.Pending or JobStatus.Running))
+            {
+                Assert.True(job.Status == JobStatus.Completed && job.Progress.FailedFiles == 0, job.ErrorMessage);
+                Assert.Equal(files, job.Progress.IndexedFiles);
+                return;
+            }
+            await Task.Delay(200, ct);
+        }
+    }
+
+    private static async Task<ILocator> SearchForFileAsync(IPage page, string mode, string query, string file)
+    {
+        await page.GotoAsync($"/search?q={Uri.EscapeDataString(query)}&mode={mode}",
+            new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 45000 });
+        ILocator result = page.Locator(".result-item").Filter(new() { HasText = file });
+        await Assertions.Expect(result).ToHaveCountAsync(1);
+        return result;
+    }
+
+    [Fact]
+    public async Task ExistingIndexSupportsPreviewWithLegacyMetadata()
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("legacy-preview-docs");
+        await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(documents, "id"));
+        Dictionary<string, string?> configuration = new()
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["HybridSearch:Enabled"] = "false",
+            ["DocumentPreview:AllowExtractedTextPreview"] = "false"
+        };
+        await using PreviewTestSite site = new(configuration, liveClient: indexes.Client);
+        await site.SeedCrawlersAsync();
+        const string name = "existingpreview.pdf";
+        string id = await site.AddFileAsync(name, SourceLocationFixtures.BuildPdf());
+        // The historical row has a canonical ID and source grant, but no MIME type or extension.
+        await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).AddDocumentsAsync(new[]
+        {
+            new
+            {
+                id,
+                title = "existingpreview",
+                sourceId = site.AllowedCrawler.ToString(),
+                sourceType = "file",
+                path = site.PathOf(name),
+                content = "Text in the existing index"
+            }
+        }, "id"));
+
+        using Process? package = await StartPackageAsync(site, indexes, configuration);
+        try
+        {
+            using IPlaywright playwright = await Playwright.CreateAsync();
+            await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Channel = "chromium" });
+            IPage page = await browser.NewPageAsync(new() { BaseURL = configuration.GetValueOrDefault("Urls") ?? site.Client.BaseAddress!.AbsoluteUri });
+            ILocator result = await SearchForFileAsync(page, "keyword", "existingpreview", name);
+            await result.Locator("button.preview-btn").ClickAsync();
+            await Assertions.Expect(page.Locator("#document-preview iframe.preview-frame")).ToBeVisibleAsync();
+        }
+        finally
+        {
+            if (package is { HasExited: false })
+            {
+                package.Kill(entireProcessTree: true);
+                await package.WaitForExitAsync();
+            }
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -58,9 +328,13 @@ public sealed class DocumentPreviewBrowserTests
                 new PausablePreviewService(provider.GetRequiredService<DocumentPreviewService>(), loadPause));
         });
         await site.SeedCrawlersAsync();
+        string webDocument = await site.AddWebPageAsync("https://intranet.example/preview-fixture");
         await using (var scope = site.Services.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<ISearchCategoryRepository>()
-                .CreateAsync(new SearchCategory { Key = "fixtures", Name = "Preview fixtures" });
+        {
+            var categories = scope.ServiceProvider.GetRequiredService<ISearchCategoryRepository>();
+            await categories.CreateAsync(new SearchCategory { Key = "fixtures", Name = "Preview fixtures" });
+            await categories.CreateAsync(new SearchCategory { Key = "pagination", Name = "Pagination fixtures" });
+        }
         await SeedAsync(site, indexes, documents, passages);
         using IHost? embedder = hybrid ? EmbeddingTestHost.Create() : null;
         if (embedder is not null)
@@ -87,6 +361,8 @@ public sealed class DocumentPreviewBrowserTests
                 ReducedMotion = ReducedMotion.Reduce,
                 Permissions = ["clipboard-read", "clipboard-write"],
             });
+            IAPIResponse webPreview = await context.APIRequest.GetAsync(PreviewTestSite.PreviewUrl(webDocument));
+            Assert.Equal((int)HttpStatusCode.Forbidden, webPreview.Status);
             IPage page = await context.NewPageAsync();
             page.SetDefaultTimeout(10000);
             await page.GotoAsync("/search", new() { WaitUntil = WaitUntilState.NetworkIdle, Timeout = 45000 });
@@ -181,6 +457,7 @@ public sealed class DocumentPreviewBrowserTests
             await panel.GetByRole(AriaRole.Button, new() { Name = "Close preview" }).PressAsync("Escape");
             await Assertions.Expect(panel).ToHaveCountAsync(0);
             Assert.Equal(searchUrl, page.Url);
+            await AssertPaginatedPreviewAsync(page, hybrid);
             Assert.True(pdfPainted, "The inline PDF viewer was visible but did not paint a document page.");
         }
         finally
@@ -192,6 +469,45 @@ public sealed class DocumentPreviewBrowserTests
             }
             if (embedder is not null) await embedder.StopAsync();
         }
+    }
+
+    private static async Task AssertPaginatedPreviewAsync(IPage page, bool hybrid)
+    {
+        await page.SetViewportSizeAsync(1600, 620);
+        await page.GetByRole(AriaRole.Tab, new() { Name = "Pagination fixtures", Exact = true }).ClickAsync();
+        await page.WaitForURLAsync(url => url.Contains("category=pagination", StringComparison.Ordinal));
+        await page.Locator("#search-input").FillAsync("paginationcase");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Search", Exact = true }).ClickAsync();
+        ILocator pagination = page.GetByRole(AriaRole.Navigation, new() { Name = "Pagination" });
+        ILocator next = pagination.GetByRole(AriaRole.Link, new() { Name = "Next" });
+        await Assertions.Expect(next).ToHaveAttributeAsync("href", new System.Text.RegularExpressions.Regex("q=paginationcase&"));
+        await next.ClickAsync();
+        await Assertions.Expect(pagination.Locator(".page-current")).ToContainTextAsync("Page 2");
+        string pageTwoUrl = page.Url;
+        Assert.Contains("category=pagination", pageTwoUrl, StringComparison.Ordinal);
+        ILocator titles = page.Locator(".result-title");
+        await Assertions.Expect(titles.Last).ToContainTextAsync("paginationcase");
+        string[] order = [.. await titles.AllTextContentsAsync()];
+
+        ILocator opener = page.Locator(".result-item").Last.Locator("button.preview-btn");
+        await opener.ScrollIntoViewIfNeededAsync();
+        await opener.FocusAsync();
+        double scroll = await page.EvaluateAsync<double>("window.scrollY");
+        Assert.True(scroll > 0, "The test must open Preview from a scrolled results page.");
+        await opener.PressAsync("Enter");
+        ILocator panel = page.Locator("#document-preview");
+        await Assertions.Expect(panel.Locator("#document-preview-title")).ToHaveTextAsync(order[^1]);
+        await Assertions.Expect(panel.Locator(".preview-body")).ToContainTextAsync("Content for the paginated document fixture");
+        await panel.GetByRole(AriaRole.Button, new() { Name = "Close preview" }).PressAsync("Escape");
+        await Assertions.Expect(panel).ToHaveCountAsync(0);
+        await Assertions.Expect(opener).ToBeFocusedAsync();
+        await page.WaitForFunctionAsync("scroll => Math.abs(window.scrollY - scroll) <= 1", scroll);
+        Assert.Equal(pageTwoUrl, page.Url);
+        Assert.Equal(order, await titles.AllTextContentsAsync());
+        await Assertions.Expect(pagination.Locator(".page-current")).ToContainTextAsync("Page 2");
+        await Assertions.Expect(page.Locator("#search-input")).ToHaveValueAsync("paginationcase");
+        if (hybrid)
+            await Assertions.Expect(page.Locator("input[name=search-mode][value=Hybrid]")).ToBeCheckedAsync();
     }
 
     private static async Task OpenAsync(IPage page, string name)
@@ -258,6 +574,16 @@ public sealed class DocumentPreviewBrowserTests
         return false;
     }
 
+    private static async Task WritePreviewImageAsync(string path)
+    {
+        using var png = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(480, 270);
+        for (int y = 0; y < png.Height; y++)
+            for (int x = 0; x < png.Width; x++)
+                png[x, y] = x / 120 % 2 == y / 90 % 2 ? new(33, 81, 114) : new(233, 182, 92);
+        await using FileStream file = File.Create(path);
+        await png.SaveAsync(file, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+    }
+
     private static async Task SeedAsync(PreviewTestSite site, MeilisearchTestSession indexes, string documents, string passages)
     {
         string fixtures = Path.Combine(site.FilesRoot, "fixtures");
@@ -265,14 +591,7 @@ public sealed class DocumentPreviewBrowserTests
         File.WriteAllText(Path.Combine(fixtures, "notes.txt"),
             string.Concat(Enumerable.Repeat("This paragraph describes a controlled document fixture. ", 18)) +
             "\n\nLonger context for the synthetic preview fixture.\n\nThe final paragraph contains Japanese 日本語.");
-        using (var png = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(480, 270))
-        {
-            for (int y = 0; y < png.Height; y++)
-                for (int x = 0; x < png.Width; x++)
-                    png[x, y] = x / 120 % 2 == y / 90 % 2 ? new(33, 81, 114) : new(233, 182, 92);
-            await using FileStream file = File.Create(Path.Combine(fixtures, "diagram.png"));
-            await png.SaveAsync(file, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
-        }
+        await WritePreviewImageAsync(Path.Combine(fixtures, "diagram.png"));
         File.WriteAllText(Path.Combine(fixtures, "bad.png"), "Invalid raster");
         File.WriteAllBytes(Path.Combine(fixtures, "unsupported.bin"), new byte[64]);
         File.WriteAllText(Path.Combine(fixtures, "missing.txt"), "File later removed");
@@ -280,22 +599,27 @@ public sealed class DocumentPreviewBrowserTests
         var processor = site.Services.GetRequiredService<IDocumentProcessingService>();
         List<SearchDocument> documentRows = [];
         List<SearchChunk> chunkRows = [];
-        foreach (string name in new[]
-        {
+        string[] previewNames =
+        [
             SourceLocationFixtures.PdfName, SourceLocationFixtures.DocxName, SourceLocationFixtures.OdtName,
             SourceLocationFixtures.HlslLfName, "notes.txt", "diagram.png", "bad.png", "unsupported.bin", "missing.txt"
-        })
+        ];
+        string[] paginationNames = [.. Enumerable.Range(1, 30).Select(i => $"page-{i:00}.txt")];
+        foreach (string name in paginationNames)
+            File.WriteAllText(Path.Combine(fixtures, name), $"Content for the paginated document fixture {name}.");
+        foreach (string name in previewNames.Concat(paginationNames))
         {
+            bool paginated = name.StartsWith("page-", StringComparison.Ordinal);
             string id = await site.AddFileAsync(name, File.ReadAllBytes(Path.Combine(fixtures, name)));
             string path = site.PathOf(name);
-            string title = $"previewcase {name}";
+            string title = $"{(paginated ? "paginationcase" : "previewcase")} {name}";
             string uri = new Uri(path).AbsoluteUri;
             var extracted = await processor.ProcessAsync(DocumentInput.FromFile(path), id, title, uri, site.AllowedCrawler.ToString(), "file");
             var document = new SearchDocument()
             {
                 Id = id, Title = title, FileName = name, Uri = uri,
                 SourceId = site.AllowedCrawler.ToString(), SourceType = "file", Extension = Path.GetExtension(name),
-                CategoryIds = ["fixtures"],
+                CategoryIds = [paginated ? "pagination" : "fixtures"],
                 Content = extracted.Document?.GetSearchableText() ?? "",
                 ModifiedAt = File.GetLastWriteTimeUtc(path), Size = new FileInfo(path).Length
             };

@@ -1,5 +1,6 @@
 using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
+using Lantern.Core.DocumentAccess;
 using Lantern.Core.Extraction;
 using Lantern.Core.Search;
 using Microsoft.Extensions.Logging;
@@ -108,6 +109,9 @@ public sealed class FileSynchronizationService(
                 Content = extracted.GetSearchableText(),
                 SectionTitles = (result.Chunks ?? []).Select(chunk => chunk.SectionTitle).OfType<string>().Distinct().ToArray(),
                 Extension = Path.GetExtension(file.CanonicalPath),
+                MimeType = extracted.Metadata.Format == DocumentFormat.RasterImage
+                    ? InlineContentTypes.GetContentType(Path.GetExtension(file.CanonicalPath))
+                    : null,
                 Size = file.FileSize,
                 ModifiedAt = file.LastWriteTimeUtc,
                 IndexedAt = DateTimeOffset.UtcNow,

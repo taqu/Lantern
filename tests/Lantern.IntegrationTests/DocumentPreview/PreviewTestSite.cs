@@ -85,12 +85,12 @@ public sealed class PreviewTestSite : IAsyncDisposable
 
     public IDocumentPreviewService Preview => _app.Services.GetRequiredService<IDocumentPreviewService>();
 
-    public async Task SeedCrawlersAsync()
+    public async Task SeedCrawlersAsync(bool enabled = false)
     {
         await using LanternDbContext db = await CreateDbAsync();
         db.CrawlerDefinitions.AddRange(
-            new CrawlerDefinition { Id = AllowedCrawler, Name = "Allowed", CrawlerType = "file" },
-            new CrawlerDefinition { Id = BlockedCrawler, Name = "Blocked", CrawlerType = "file" },
+            new CrawlerDefinition { Id = AllowedCrawler, Name = "Allowed", CrawlerType = "file", Enabled = enabled },
+            new CrawlerDefinition { Id = BlockedCrawler, Name = "Blocked", CrawlerType = "file", Enabled = enabled },
             new CrawlerDefinition { Id = WebCrawler, Name = "Web", CrawlerType = "web" });
         db.FileCrawlerProfiles.AddRange(
             new FileCrawlerProfileRecord { CrawlerId = AllowedCrawler, RootPath = FilesRoot, AllowDocumentAccess = true },

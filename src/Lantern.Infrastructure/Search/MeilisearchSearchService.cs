@@ -519,14 +519,14 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
         string openUrl = $"/documents/{encoded}/open";
         string downloadUrl = $"/documents/{encoded}/download";
 
-        bool isInline = InlineContentTypes.IsInline(item.Extension);
-        bool canOpen = _documentAccessOptions.AllowInlinePreview || _documentAccessOptions.AllowDownload;
+        string? extension = item.Extension ?? Path.GetExtension(SourcePathHelper.GetCopyPath(item));
+        bool isInline = InlineContentTypes.IsInline(extension);
+        bool canOpen = (isInline && _documentAccessOptions.AllowInlinePreview) || _documentAccessOptions.AllowDownload;
         // Show a separate Download button only for inline formats (title opens inline, download is additional)
         bool canDownload = isInline && _documentAccessOptions.AllowDownload;
 
-        if (!canOpen) return null;
-
-        return new DocumentAccessInfo(canOpen, canDownload, openUrl, downloadUrl);
+        // The crawler grant also permits extracted-text preview when file delivery is disabled.
+        return new DocumentAccessInfo(canOpen, canDownload, canOpen ? openUrl : null, canDownload ? downloadUrl : null);
     }
 
     private static string? DecodeFileUri(string? uri)

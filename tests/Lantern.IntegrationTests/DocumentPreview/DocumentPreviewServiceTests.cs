@@ -301,7 +301,11 @@ public sealed class DocumentPreviewServiceTests(PreviewFixture fixture) : IClass
     [Fact]
     public async Task WebContent_RequiresExplicitOptIn()
     {
-        Assert.Equal(DocumentPreviewError.Forbidden, await ErrorAsync(new(fixture.WebId)));
+        int before = Site.Store.Requests;
+        using HttpResponseMessage response = await Site.Client.GetAsync(PreviewTestSite.PreviewUrl(fixture.WebId));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(before, Site.Store.Requests);
     }
 
     [Fact]

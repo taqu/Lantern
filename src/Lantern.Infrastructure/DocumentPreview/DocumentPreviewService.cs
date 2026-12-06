@@ -56,7 +56,7 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
         bool web = SourcePathHelper.IsWebResult(item);
         bool text = _options.AllowExtractedTextPreview && (_store.IsAvailable || _store.HasDocumentText)
             && (!web || _options.AllowWebContentPreview);
-        bool native = !web && CanUseNativePreview(item.Extension);
+        bool native = !web && CanUseNativePreview(item.Extension ?? Path.GetExtension(SourcePathHelper.GetCopyPath(item)));
         return text || native;
     }
 

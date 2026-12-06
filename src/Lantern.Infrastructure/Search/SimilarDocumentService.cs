@@ -335,13 +335,12 @@ public sealed class SimilarDocumentService : ISimilarDocumentService
         string openUrl = $"/documents/{encoded}/open";
         string downloadUrl = $"/documents/{encoded}/download";
 
-        string? extension = uri != null ? Path.GetExtension(uri) : null;
+        string? extension = Path.GetExtension(access.FilePath);
         bool isInline = !string.IsNullOrEmpty(extension) && InlineContentTypes.IsInline(extension);
-        bool canOpen = _documentAccess.AllowInlinePreview || _documentAccess.AllowDownload;
+        bool canOpen = (isInline && _documentAccess.AllowInlinePreview) || _documentAccess.AllowDownload;
         bool canDownload = isInline && _documentAccess.AllowDownload;
 
-        if (!canOpen) return null;
-        return new DocumentAccessInfo(canOpen, canDownload, openUrl, downloadUrl);
+        return new DocumentAccessInfo(canOpen, canDownload, canOpen ? openUrl : null, canDownload ? downloadUrl : null);
     }
 
     private static string EscapeFilter(string value) =>

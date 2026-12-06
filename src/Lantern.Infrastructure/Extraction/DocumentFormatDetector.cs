@@ -1,5 +1,7 @@
 using Lantern.Core.Extraction;
 
+using Lantern.Core.DocumentPreview;
+
 namespace Lantern.Infrastructure.Extraction;
 
 public sealed class DocumentFormatDetector
@@ -139,6 +141,8 @@ public sealed class DocumentFormatDetector
 
         if (!string.IsNullOrEmpty(ext) && ExtensionMap.TryGetValue(ext, out DocFormat format))
             return format;
+        if (PreviewFormats.IsNativeImage(ext))
+            return DocFormat.RasterImage;
 
         // Check known extensionless filenames
         string? filename = input.FileName ?? (input.FilePath != null ? Path.GetFileName(input.FilePath) : null);
@@ -194,7 +198,7 @@ public sealed class DocumentFormatDetector
             or DocFormat.Pdf or DocFormat.Docx or DocFormat.Xlsx
             or DocFormat.Pptx or DocFormat.Csv or DocFormat.GeneralText
             or DocFormat.Doc or DocFormat.Xls or DocFormat.Ppt
-            or DocFormat.Odt or DocFormat.Ods or DocFormat.Odp => true,
+            or DocFormat.Odt or DocFormat.Ods or DocFormat.Odp or DocFormat.RasterImage => true,
         _ => false
     };
 }

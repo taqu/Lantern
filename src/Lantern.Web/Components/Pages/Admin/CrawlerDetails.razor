@@ -115,7 +115,13 @@ else if (_item != null)
             <dt class="col-sm-3">Max Concurrent</dt>
             <dd class="col-sm-9">@(profile?.MaxConcurrentFiles ?? 2)</dd>
             <dt class="col-sm-3">Document Access</dt>
-            <dd class="col-sm-9">@(profile?.AllowDocumentAccess == true ? "Allowed" : "Not allowed")</dd>
+            <dd class="col-sm-9">
+                @(profile?.AllowDocumentAccess == true ? "Allowed" : "Not allowed")
+                @if (profile?.AllowDocumentAccess == false)
+                {
+                    <p class="form-text mb-0">To allow previews for existing results, enable Allow Document Access in Edit Crawler. Existing crawl records can be used immediately.</p>
+                }
+            </dd>
             <dt class="col-sm-3">Desktop Helper</dt>
             <dd class="col-sm-9">@(profile?.AllowDesktopAccess == true ? "Allowed" : "Not allowed")@(profile?.AllowDesktopAccess == true && !DesktopOptions.Value.Enabled ? " (desktop integration is disabled in configuration)" : "")</dd>
             <dt class="col-sm-3">Created</dt>

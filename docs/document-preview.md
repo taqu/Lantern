@@ -28,7 +28,7 @@ fetch preview content.
 | Format | Preview | Notes |
 |---|---|---|
 | PDF | Browser PDF viewer, plus extracted text | Requests the matching page (`#page=N`); the browser decides whether to honour it |
-| PNG, JPEG, GIF, WebP | Browser image view | Only when such files are part of a crawl. The current extractors do not index images, so they rarely appear in results |
+| PNG, JPEG, GIF, WebP | Browser image view | The crawler indexes the filename. Searching for text within an image requires a separate text source |
 | DOC, DOCX, ODT | Extracted text | Paragraphs as extracted |
 | PPT, PPTX, ODP | Extracted slide text | Slide numbers from the extractor |
 | XLS, XLSX, ODS, CSV | Extracted worksheet text | Monospace, horizontally scrollable, sheet names preserved |
@@ -76,12 +76,19 @@ may differ. Opening a preview never triggers a recrawl.
 
 ## Requirements and access control
 
-Preview never grants access on its own. A preview requires **all** of:
+File previews require all of the following.
 
-1. `DocumentAccess:Enabled` is `true`.
+1. `DocumentAccess:Enabled` and `DocumentPreview:Enabled` are `true`.
 2. The file crawler that indexed the document has **Allow document access** enabled.
 3. The file still exists inside the crawler's root (no symbolic links, junctions or
    reparse points on the way).
+
+If an existing result says **Preview requires crawler access**, open **Administration →
+Crawlers**, edit the crawler that indexed the file, and enable **Allow Document Access**
+if its root is approved for access. Existing files with intact crawl records and indexed
+text can be previewed immediately. Legacy `.ppt` files use extracted text and display
+slide locations when the index contains them. A new crawl picks up supported raster
+images that earlier versions skipped.
 
 Additional rules:
 
@@ -91,6 +98,8 @@ Additional rules:
 | Extracted text | `DocumentPreview:AllowExtractedTextPreview` and indexed text in the document or passage index |
 | Web pages | `DocumentPreview:AllowWebContentPreview` (default `false`), the web crawler still exists, and the page is not marked as gone |
 | Download button | `DocumentAccess:AllowDownload` |
+
+Extracted-text preview works with both inline file delivery and downloads disabled.
 
 Authorization is evaluated on every request, including PDF range requests and section
 navigation. Revoking a crawler's document access takes effect on the next request.
@@ -130,10 +139,9 @@ MCP clients do not gain access to previews.
 | `MaxSectionsPerRequest` | `10` | Upper bound for `InitialSectionCount` (1–50) |
 | `MaxCharactersPerResponse` | `50000` | Extracted characters per response (1,000–1,000,000). The Keyword-only view shows the beginning of the document and marks truncated text. Neighbours that do not fit are left out and remain reachable with section navigation; only the related passage itself is ever cut |
 
-Precedence follows the normal Lantern configuration order (packaged `appsettings.json`,
-then the installation `config/appsettings.json`, then environment variables such as
-`DocumentPreview__Enabled=false`). Invalid values stop Lantern at startup. Changes
-require a restart.
+For a packaged installation, set these values in `config/appsettings.json`. Lantern
+loads this file after the packaged defaults and the default ASP.NET Core configuration
+providers. Invalid values stop Lantern at startup. Changes require a restart.
 
 New installations start with document access disabled. Set `DocumentAccess:Enabled`
 to `true` in the deployment configuration, restart Lantern, then select

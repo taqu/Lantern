@@ -143,6 +143,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDocumentExtractor, OdsExtractor>();
         services.AddSingleton<IDocumentExtractor, OdpExtractor>();
         services.AddSingleton<IDocumentExtractor, GeneralTextExtractor>();
+        services.AddSingleton<IDocumentExtractor, RasterImageExtractor>();
         services.AddSingleton<EncodingDetector>();
         services.AddSingleton<DocumentExtractionDispatcher>();
         services.AddSingleton<StructureAwareChunker>();
