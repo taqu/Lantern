@@ -91,6 +91,7 @@ bool isCommandMode = isDevReset || isAdminReset || subcommand != null;
 
 // Keep integration test hosts isolated from installation settings.
 bool isTesting = builder.Environment.IsEnvironment("Testing");
+bool usePackageConfig = portableConfig != null;
 if (portableConfig != null)
 {
     builder.Configuration.AddJsonFile(portableConfig, optional: false, reloadOnChange: false);
@@ -118,9 +119,24 @@ if (!isTesting && portableConfig == null)
     {
         string installConfig = Path.Combine(Path.GetDirectoryName(appDirectory)!, "config", "appsettings.json");
         if (File.Exists(installConfig))
+        {
             localConfig = installConfig;
+            usePackageConfig = true;
+        }
     }
     builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
+}
+
+if (usePackageConfig)
+{
+    var paths = PlatformDirectories.Resolved;
+    string meilisearch = OperatingSystem.IsWindows() ? "meilisearch.exe" : "meilisearch";
+    builder.Configuration["MeilisearchProcess:ExecutablePath"] ??=
+        Path.Combine(paths.InstallationRoot, "bin", "meilisearch", meilisearch);
+    builder.Configuration["MeilisearchProcess:DataDirectory"] ??= paths.MeilisearchDataDirectory;
+    builder.Configuration["MeilisearchProcess:MasterKeyFile"] ??=
+        Path.Combine(paths.SecretsDirectory, "meili-master-key.txt");
+    builder.Configuration["SecretStore:Directory"] ??= paths.SecretsDirectory;
 }
 
 bool requireHttps = builder.Configuration.GetValue<bool>("Security:RequireHttps");

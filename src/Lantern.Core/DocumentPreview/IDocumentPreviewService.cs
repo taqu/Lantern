@@ -11,6 +11,9 @@ public interface IDocumentPreviewService
     /// Uses only data already present on the search item. Backend authorization stays authoritative.
     /// </summary>
     bool IsPreviewCandidate(SearchPageItem item);
+    DocumentPreviewAvailability GetAvailability(SearchPageItem item) => IsPreviewCandidate(item)
+        ? DocumentPreviewAvailability.Available
+        : DocumentPreviewAvailability.MetadataUnavailable;
 
     Task<DocumentPreviewResult> GetPreviewAsync(DocumentPreviewRequest request, CancellationToken cancellationToken = default);
 }

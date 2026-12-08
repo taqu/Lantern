@@ -37,6 +37,11 @@ local AI-powered semantic search — entirely offline, with no cloud dependencie
 
 5. Open the URL displayed by Lantern in your browser.
 
+On first launch, the startup script copies the release template
+`config/appsettings.example.json` to `config/appsettings.json`. Edit
+`config/appsettings.json` to customize your installation. Later launches and
+template updates leave your saved settings intact.
+
 Release packages run in `Production` by default. The default loopback HTTP
 listener is for local use. Configure HTTPS before opening network access.
 

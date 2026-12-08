@@ -18,6 +18,10 @@ public sealed class MeilisearchOptions
     public int MaxDocumentsPerBatch { get; set; } = 100;
     public int MaxPayloadBytesPerBatch { get; set; } = 4 * 1024 * 1024;
     public int TaskTimeoutSeconds { get; set; } = 60;
+    public int TaskPollIntervalMilliseconds { get; set; } = 500;
+    public int TaskReconciliationIntervalSeconds { get; set; } = 30;
+    public int HttpRequestTimeoutSeconds { get; set; } = 100;
+    public int ConnectTimeoutSeconds { get; set; } = 10;
 
     /// <summary>
     /// Optional path to a file that contains the Meilisearch API key.

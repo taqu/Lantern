@@ -69,7 +69,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new MeilisearchIndexingService(
             sp.GetRequiredService<IMeilisearchClientFactory>(),
             sp.GetRequiredService<IOptions<MeilisearchOptions>>().Value,
-            sp.GetRequiredService<ILogger<MeilisearchIndexingService>>()));
+            sp.GetRequiredService<ILogger<MeilisearchIndexingService>>(),
+            sp.GetRequiredService<IOptions<HybridSearchOptions>>().Value));
         services.AddSingleton<IDocumentIndexingService>(sp => sp.GetRequiredService<MeilisearchIndexingService>());
         services.AddSingleton<ISearchEngineHealthService>(sp => new MeilisearchHealthService(
             sp.GetRequiredService<IMeilisearchClientFactory>(),
@@ -96,7 +97,8 @@ public static class ServiceCollectionExtensions
             return new MeilisearchSearchService(
                 sp.GetRequiredService<IMeilisearchClientFactory>(), options, logger,
                 sp.GetRequiredService<IDocumentIndexingService>(), hybridOptions,
-                docAccessOptions, docAccess);
+                docAccessOptions, docAccess,
+                sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<LanternDbContext>>());
         });
 
         services.AddOptions<SimilarDocumentOptions>()

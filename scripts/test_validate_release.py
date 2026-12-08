@@ -23,6 +23,8 @@ class ReleaseValidationTests(unittest.TestCase):
         archive = self.directory / f"Lantern-{version}-{runtime}{EXTENSIONS[runtime]}"
         files = dict.fromkeys((COMMON_FILES | PLATFORM_FILES[runtime] | set(add)) - set(remove), b"content")
         files["VERSION"] = self.version.encode()
+        if "config/appsettings.example.json" in files:
+            files["config/appsettings.example.json"] = b"{}"
         files["manifest.json"] = json.dumps({
             "product": "Lantern", "version": self.version, "runtime": runtime,
             "commit": "abcdef0", "deployment": "self-contained",
@@ -94,9 +96,12 @@ class ReleaseValidationTests(unittest.TestCase):
             self.validate()
 
     def test_local_configuration_is_rejected(self):
-        self.make_package(add={"app/appsettings.Development.Local.json"})
-        with self.assertRaisesRegex(ValueError, "Local configuration or secrets"):
-            self.validate()
+        for name in ("app/appsettings.Development.Local.json", "app/appsettings.json",
+                     "app/appsettings.Production.json", "config/appsettings.json"):
+            with self.subTest(name=name):
+                self.make_package(add={name})
+                with self.assertRaisesRegex(ValueError, "Local configuration or secrets"):
+                    self.validate()
 
     def test_corrupt_archive_is_rejected_even_with_matching_checksum(self):
         archive, checksum = self.make_package()

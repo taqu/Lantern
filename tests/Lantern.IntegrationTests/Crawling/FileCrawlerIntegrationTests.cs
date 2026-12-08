@@ -1,8 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Lantern.Core.Crawling;
+using Lantern.Core.Jobs;
 using Lantern.Core.Search;
 using Lantern.Crawling;
+using Lantern.Crawling.Jobs;
 using Lantern.Infrastructure;
 using Lantern.Infrastructure.Persistence;
 using Lantern.Infrastructure.Search;
@@ -270,9 +273,140 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ObservationTimeoutRetainsTaskAndContinuesWithoutResubmission(bool transportFailure, bool terminalFailure)
+    {
+        string path = Path.Combine(_filesDir, "slow.txt");
+        File.WriteAllText(path, "A slow indexing task.");
+        var index = _services.GetRequiredService<TestIndex>();
+        var secondObservation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int observations = 0;
+        index.Wait = async (uid, ct) =>
+        {
+            Assert.Equal(1, uid);
+            if (Interlocked.Increment(ref observations) == 1)
+            {
+                if (transportFailure) throw new HttpRequestException("Temporary network failure.");
+                throw new TimeoutException("Observation expired.");
+            }
+            secondObservation.TrySetResult();
+            await finish.Task.WaitAsync(ct);
+            if (terminalFailure) throw new IndexingTaskTerminalException("Meilisearch task 1: Failed; test_indexing_error", canceled: false);
+        };
+        FileCrawlerConfiguration configuration = MakeConfig();
+        configuration.ConfirmIndexing = true;
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(15));
+        Task<FileCrawlResult> crawl = Crawler.CrawlAsync(configuration, deadline.Token);
+        Task progressed = await Task.WhenAny(secondObservation.Task, crawl);
+        Assert.Same(secondObservation.Task, progressed);
+        var repository = _services.GetRequiredService<ICrawlStateRepository>();
+        FileState pending = Assert.IsType<FileState>(await repository.FindAsync(configuration.CrawlerId, path));
+        Assert.Equal(CrawlSyncStatus.IndexingPending, pending.SyncStatus);
+        Assert.Equal(1, pending.PendingMeilisearchTaskUid);
+        finish.SetResult();
+        FileCrawlResult report = await crawl;
+        Assert.Equal(terminalFailure ? 0 : 1, report.IndexedFiles);
+        Assert.Equal(terminalFailure ? 1 : 0, report.FailedFiles);
+        FileState resolved = Assert.IsType<FileState>(await repository.FindAsync(configuration.CrawlerId, path));
+        Assert.Equal(terminalFailure ? CrawlSyncStatus.Failed : CrawlSyncStatus.Indexed, resolved.SyncStatus);
+        if (terminalFailure) Assert.Contains("test_indexing_error", resolved.LastError);
+        Assert.Equal(1, index.Submissions);
+    }
+
+    [Fact]
+    public async Task CanceledCrawlLeavesAcceptedTaskForTheNextRun()
+    {
+        string path = Path.Combine(_filesDir, "interrupted.txt");
+        await File.WriteAllTextAsync(path, "A file with an accepted task.");
+        var index = _services.GetRequiredService<TestIndex>();
+        var submitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        index.Wait = async (uid, ct) =>
+        {
+            Assert.Equal(1, uid);
+            submitted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        };
+        FileCrawlerConfiguration configuration = MakeConfig();
+        configuration.ConfirmIndexing = true;
+        using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(15));
+        Task<FileCrawlResult> interrupted = Crawler.CrawlAsync(configuration, cancellation.Token);
+        await submitted.Task.WaitAsync(cancellation.Token);
+        await cancellation.CancelAsync();
+        Assert.Equal(CrawlStatus.Canceled, (await interrupted).Status);
+        var repository = _services.GetRequiredService<ICrawlStateRepository>();
+        FileState pending = Assert.IsType<FileState>(await repository.FindAsync(configuration.CrawlerId, path));
+        Assert.Equal(CrawlSyncStatus.IndexingPending, pending.SyncStatus);
+        Assert.Equal(1, pending.PendingMeilisearchTaskUid);
+
+        index.Wait = (uid, _) => { Assert.Equal(1, uid); return Task.CompletedTask; };
+        Assert.Equal(1, (await Crawler.CrawlAsync(configuration)).IndexedFiles);
+        Assert.Equal(1, index.Submissions);
+    }
+
+    [Fact]
+    public async Task DispatcherRestartResumesTheOriginalTaskAndFinishesTheSameJob()
+    {
+        string path = Path.Combine(_filesDir, "restart.txt");
+        await File.WriteAllTextAsync(path, "A file with a task accepted before shutdown.");
+        var index = _services.GetRequiredService<TestIndex>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        index.Wait = async (uid, ct) =>
+        {
+            Assert.Equal(1, uid);
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        };
+        FileCrawlerConfiguration configuration = MakeConfig();
+        var jobs = _services.GetRequiredService<ICrawlerJobRepository>();
+        Guid jobId = await jobs.CreateJobAsync(new CrawlerJob
+        {
+            CrawlerId = configuration.CrawlerId,
+            CrawlerName = configuration.Name,
+            ConfigurationSnapshot = JsonSerializer.Serialize(configuration, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        });
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(15));
+        using (var original = new JobDispatcherService(jobs, Crawler,
+            Options.Create(new JobOptions()), NullLogger<JobDispatcherService>.Instance))
+        {
+            await original.StartAsync(deadline.Token);
+            await started.Task.WaitAsync(deadline.Token);
+            await original.StopAsync(deadline.Token);
+        }
+
+        var repository = _services.GetRequiredService<ICrawlStateRepository>();
+        FileState pending = Assert.IsType<FileState>(await repository.FindAsync(configuration.CrawlerId, path));
+        Assert.Equal(jobId, pending.IndexingJobId);
+        Assert.Equal(1, pending.PendingMeilisearchTaskUid);
+        Assert.Equal(JobStatus.Running, (await jobs.GetJobAsync(jobId))?.Status);
+
+        index.Wait = (uid, _) => { Assert.Equal(1, uid); return Task.CompletedTask; };
+        using var restarted = new JobDispatcherService(jobs, Crawler,
+            Options.Create(new JobOptions()), NullLogger<JobDispatcherService>.Instance);
+        await restarted.StartAsync(deadline.Token);
+        try
+        {
+            CrawlerJob job;
+            do
+            {
+                await Task.Delay(40, deadline.Token);
+                job = Assert.IsType<CrawlerJob>(await jobs.GetJobAsync(jobId, deadline.Token));
+            } while (job.IsActive);
+            Assert.Equal(JobStatus.Completed, job.Status);
+            Assert.Equal(1, job.Progress.IndexedFiles);
+            Assert.Equal(1, index.Submissions);
+        }
+        finally { await restarted.StopAsync(CancellationToken.None); }
+    }
+
     private sealed class TestIndex : IDocumentIndexingService, IChunkIndexingService
     {
         private int _taskUid;
+        public int Submissions => _taskUid;
+        public Func<int, CancellationToken, Task>? Wait { get; set; }
 
         public Task<int> SubmitUpsertAsync(SearchDocument document, CancellationToken cancellationToken)
         {
@@ -286,6 +420,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         public Task DeleteAsync(string documentId, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task DeleteChunksByDocumentAsync(string documentId, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task EnsureIndexAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task WaitAsync(int taskUid, string operation, CancellationToken cancellationToken) =>
+            Wait?.Invoke(taskUid, cancellationToken) ?? throw new NotSupportedException();
         public Task UpsertAsync(SearchDocument document, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task UpsertBatchAsync(IEnumerable<SearchDocument> documents, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task DeleteBatchAsync(IEnumerable<string> documentIds, CancellationToken cancellationToken) => throw new NotSupportedException();

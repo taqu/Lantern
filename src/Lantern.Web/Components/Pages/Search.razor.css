@@ -295,6 +295,12 @@
     margin-top: 0.3rem;
 }
 
+.result-preview-status {
+    margin: 0.35rem 0 0;
+    color: var(--text-muted);
+    font-size: var(--font-secondary-size);
+}
+
 .result-type,
 .result-meta {
     display: inline-block;

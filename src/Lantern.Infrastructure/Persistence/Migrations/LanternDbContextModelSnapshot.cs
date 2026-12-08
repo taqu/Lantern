@@ -129,6 +129,15 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("IndexingJobId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IndexingStage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("IndexingTaskSubmittedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("LastError")
                         .HasColumnType("TEXT");
 
@@ -160,6 +169,8 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.HasIndex("CrawlerId", "LastSeenScanId");
 
                     b.HasIndex("DocumentId");
+
+                    b.HasIndex("IndexingJobId");
 
                     b.HasIndex("SyncStatus");
 

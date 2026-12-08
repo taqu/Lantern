@@ -3,7 +3,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Lantern.Core.DocumentAccess;
 using Lantern.Core.Search;
+using Lantern.Infrastructure.Persistence;
 using Meilisearch;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Lantern.Infrastructure.Search;
@@ -40,6 +42,7 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
     private readonly HybridSearchOptions _hybridOptions;
     private readonly DocumentAccessOptions _documentAccessOptions;
     private readonly IDocumentAccessService? _documentAccessService;
+    private readonly IDbContextFactory<LanternDbContext>? _crawlerRegistry;
 
     public MeilisearchSearchService(
         IMeilisearchClientFactory clientFactory,
@@ -48,7 +51,8 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
         IDocumentIndexingService? indexing = null,
         HybridSearchOptions? hybridOptions = null,
         DocumentAccessOptions? documentAccessOptions = null,
-        IDocumentAccessService? documentAccessService = null)
+        IDocumentAccessService? documentAccessService = null,
+        IDbContextFactory<LanternDbContext>? crawlerRegistry = null)
     {
         _clientFactory = clientFactory;
         _indexName = options.IndexName;
@@ -58,6 +62,7 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
         _hybridOptions = hybridOptions ?? new HybridSearchOptions();
         _documentAccessOptions = documentAccessOptions ?? new DocumentAccessOptions();
         _documentAccessService = documentAccessService;
+        _crawlerRegistry = crawlerRegistry;
     }
 
     private void EnsureClient()
@@ -100,7 +105,7 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
             {
                 Limit = PageSize,
                 Offset = offset,
-                Filter = BuildFilter(filters),
+                Filter = await BuildDocumentListFilterAsync(filters, requireDocumentId: false, cancellationToken),
                 AttributesToRetrieve = DocumentPageAttributes,
                 AttributesToCrop = ["content"],
                 AttributesToHighlight = ["title", "content"],
@@ -203,7 +208,7 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
                 Limit = pageSize + 1,
                 Offset = (int)offset,
                 Distinct = "documentId",
-                Filter = BuildFilter(filters, requireDocumentId: true),
+                Filter = await BuildDocumentListFilterAsync(filters, requireDocumentId: true, cancellationToken),
                 // Retrieve only what the result list needs; sourceSpans (line maps used by the
                 // preview) are not sent with search results.
                 AttributesToRetrieve = ChunkResultAttributes,
@@ -418,6 +423,22 @@ public sealed class MeilisearchSearchService : ISearchService, IDocumentPassageS
                     ++rank, hit.DocumentId, hit.RankingScore);
             }
         }
+    }
+
+    private async Task<string?> BuildDocumentListFilterAsync(SearchFilters? filters, bool requireDocumentId, CancellationToken ct)
+    {
+        string? filter = BuildFilter(filters, requireDocumentId);
+        if (_crawlerRegistry is null) return filter;
+
+        await using LanternDbContext db = await _crawlerRegistry.CreateDbContextAsync(ct);
+        List<Guid> registered = await db.CrawlerDefinitions.Select(crawler => crawler.Id).ToListAsync(ct);
+        // Legacy imports may lack crawler ownership. Rows with a recorded crawler source must
+        // belong to this database, including paused crawlers. Apply before ranking and pagination.
+        const string imported = "sourceType NOT EXISTS OR sourceType NOT IN ['file', 'web'] OR sourceId NOT EXISTS OR sourceId IS NULL OR sourceId IS EMPTY";
+        string sourceFilter = registered.Count == 0
+            ? $"({imported})"
+            : $"({imported} OR sourceId IN [{string.Join(", ", registered.Select(id => $"'{id:D}'"))}])";
+        return filter is null ? sourceFilter : $"{filter} AND {sourceFilter}";
     }
 
     private static string? BuildFilter(SearchFilters? filters, bool requireDocumentId = false)

@@ -2,6 +2,15 @@ using Lantern.Core.Search;
 
 namespace Lantern.Core.DocumentPreview;
 
+public enum DocumentPreviewAvailability
+{
+    Available,
+    Disabled,
+    AccessRequired,
+    Unsupported,
+    MetadataUnavailable
+}
+
 public enum DocumentPreviewKind
 {
     Pdf,

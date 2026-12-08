@@ -47,17 +47,27 @@ public sealed class DocumentPreviewService : IDocumentPreviewService
 
     public bool IsEnabled => _options.Enabled && _accessOptions.Enabled;
 
-    public bool IsPreviewCandidate(SearchPageItem item)
-    {
-        if (!IsEnabled) return false;
-        // DocumentAccess is only attached when the source crawler is approved (files) or the URL is safe (web).
-        if (item.DocumentAccess == null) return false;
+    public bool IsPreviewCandidate(SearchPageItem item) => GetAvailability(item) == DocumentPreviewAvailability.Available;
 
+    public DocumentPreviewAvailability GetAvailability(SearchPageItem item)
+    {
         bool web = SourcePathHelper.IsWebResult(item);
-        bool text = _options.AllowExtractedTextPreview && (_store.IsAvailable || _store.HasDocumentText)
-            && (!web || _options.AllowWebContentPreview);
-        bool native = !web && CanUseNativePreview(item.Extension ?? Path.GetExtension(SourcePathHelper.GetCopyPath(item)));
-        return text || native;
+        bool textEnabled = _options.AllowExtractedTextPreview && (!web || _options.AllowWebContentPreview);
+        bool nativeEnabled = !web && _options.AllowNativePreview && _accessOptions.AllowInlinePreview;
+        if (!IsEnabled || (!textEnabled && !nativeEnabled))
+            return DocumentPreviewAvailability.Disabled;
+        if (string.IsNullOrWhiteSpace(item.Id))
+            return DocumentPreviewAvailability.MetadataUnavailable;
+        // DocumentAccess is only attached when the source crawler is approved (files) or the URL is safe (web).
+        if (item.DocumentAccess == null)
+            return !web && string.IsNullOrWhiteSpace(item.SourceId)
+                ? DocumentPreviewAvailability.MetadataUnavailable
+                : DocumentPreviewAvailability.AccessRequired;
+
+        string? extension = item.Extension ?? Path.GetExtension(SourcePathHelper.GetCopyPath(item));
+        if ((textEnabled && (_store.IsAvailable || _store.HasDocumentText)) || (nativeEnabled && PreviewFormats.IsNativeCandidate(extension)))
+            return DocumentPreviewAvailability.Available;
+        return textEnabled ? DocumentPreviewAvailability.MetadataUnavailable : DocumentPreviewAvailability.Unsupported;
     }
 
     public async Task<DocumentPreviewResult> GetPreviewAsync(DocumentPreviewRequest request, CancellationToken cancellationToken = default)

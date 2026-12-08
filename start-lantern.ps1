@@ -15,7 +15,7 @@
     application URL.  Press Ctrl+C to stop.
 
 .PARAMETER DataRoot
-    Override the persistent data directory.  Defaults to %ProgramData%\Lantern.
+    Override the portable persistent data directory for this launch.
 
 .EXAMPLE
     .\start-lantern.ps1
@@ -44,21 +44,18 @@ $ModelFile       = Join-Path $InstallRoot 'models\granite-embedding-97M-multilin
 #   2. Legacy:   %ProgramData%\Lantern  (existing installation from a previous version)
 #   3. Default:  portable (fresh install)
 $PortableConfigFile = Join-Path $InstallRoot 'config\appsettings.json'
-$LegacyConfigFile   = Join-Path $env:ProgramData 'Lantern\config\appsettings.json'
+$LegacyConfigFile   = if ($env:ProgramData) { Join-Path $env:ProgramData 'Lantern\config\appsettings.json' }
 
-if (Test-Path -LiteralPath $PortableConfigFile -PathType Leaf) {
-    $ConfigFile = $PortableConfigFile
-    if (-not $DataRoot) { $DataRoot = $InstallRoot }
-} elseif (Test-Path -LiteralPath $LegacyConfigFile -PathType Leaf) {
+$isPortable = $true
+$ConfigFile = $PortableConfigFile
+if (-not (Test-Path -LiteralPath $PortableConfigFile) -and $LegacyConfigFile -and
+    (Test-Path -LiteralPath $LegacyConfigFile -PathType Leaf)) {
+    $isPortable = $false
     $ConfigFile = $LegacyConfigFile
-    if (-not $DataRoot) { $DataRoot = Join-Path $env:ProgramData 'Lantern' }
     Write-Host "    WARN Legacy installation detected at: $(Split-Path $LegacyConfigFile -Parent)" -ForegroundColor Yellow
     Write-Host "    WARN Run Migrate-Lantern.ps1 to move data into this installation directory." -ForegroundColor Yellow
-} else {
-    # Fresh install: use portable defaults
-    $ConfigFile = $PortableConfigFile
-    if (-not $DataRoot) { $DataRoot = $InstallRoot }
 }
+if ($isPortable -and $DataRoot) { $DataRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot) }
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -66,6 +63,23 @@ function Write-Step([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan 
 function Write-OK([string]$msg)   { Write-Host "    OK   $msg" -ForegroundColor Green }
 function Write-Warn([string]$msg) { Write-Host "    WARN $msg" -ForegroundColor Yellow }
 function Fail([string]$msg)       { Write-Host "`nERROR: $msg`n" -ForegroundColor Red; exit 1 }
+
+function Read-Configuration([byte[]]$bytes) {
+    $json = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF)
+    # Match the application's support for comments and trailing commas.
+    $json = [regex]::Replace($json, '"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*[\s\S]*?\*/', {
+        param($match)
+        if ($match.Value.StartsWith('/')) { return ' ' }
+        return $match.Value
+    })
+    $json = [regex]::Replace($json, '"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])', {
+        param($match)
+        if ($match.Value -eq ',') { return '' }
+        return $match.Value
+    })
+    if (-not $json.TrimStart().StartsWith('{')) { throw 'Expected a UTF-8 JSON object.' }
+    ConvertFrom-Json -InputObject $json -ErrorAction Stop
+}
 
 # ── Validate installation ──────────────────────────────────────────────────────
 
@@ -86,14 +100,47 @@ Write-OK "Installation verified."
 
 # ── First-run setup ────────────────────────────────────────────────────────────
 
-$isFirstRun = -not (Test-Path -LiteralPath $ConfigFile -PathType Leaf)
+$configDirectory = Split-Path -LiteralPath $ConfigFile
+$setupPending = Join-Path $configDirectory '.setup-pending'
+if (-not (Test-Path -LiteralPath $ConfigFile)) {
+    $template = Join-Path $configDirectory 'appsettings.example.json'
+    try {
+        $templateBytes = [IO.File]::ReadAllBytes($template)
+        $null = Read-Configuration $templateBytes
+    } catch {
+        Fail "Cannot use configuration template '$template'. Restore a readable, valid UTF-8 JSON template from the release archive."
+    }
+    $temporaryConfig = Join-Path $configDirectory ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllBytes($temporaryConfig, $templateBytes)
+        [IO.File]::Open($setupPending, [IO.FileMode]::OpenOrCreate).Dispose()
+        [IO.File]::Move($temporaryConfig, $ConfigFile)
+        Write-OK "Created initial configuration: $ConfigFile"
+    } catch {
+        Fail "Cannot create '$ConfigFile'. Check that the configuration directory is writable and the destination is available."
+    } finally {
+        if ([IO.File]::Exists($temporaryConfig)) { [IO.File]::Delete($temporaryConfig) }
+    }
+}
+
+try {
+    $settings = Read-Configuration ([IO.File]::ReadAllBytes($ConfigFile))
+} catch {
+    Fail "Cannot read configuration '$ConfigFile'. Check permissions and correct the UTF-8 JSON before retrying."
+}
+
+$isFirstRun = $isPortable -and (Test-Path -LiteralPath $setupPending -PathType Leaf)
 if ($isFirstRun) {
     Write-Step "First-run initialisation..."
+    $previousStorageRoot = $env:LANTERN_STORAGE_ROOT
     Push-Location -LiteralPath $AppDir
     try {
-        & $AppExe setup --data-dir $DataRoot
-        if ($LASTEXITCODE -ne 0) { Fail "Lantern setup failed (exit code $LASTEXITCODE)." }
+        if ($DataRoot) { $env:LANTERN_STORAGE_ROOT = $DataRoot }
+        & $AppExe setup --portable
+        if ($LASTEXITCODE -ne 0) { Fail "Lantern setup failed (exit code $LASTEXITCODE). Resolve the setup error and rerun this script." }
+        Remove-Item -LiteralPath $setupPending
     } finally {
+        $env:LANTERN_STORAGE_ROOT = $previousStorageRoot
         Pop-Location
     }
 }
@@ -102,22 +149,14 @@ if ($isFirstRun) {
 
 $lanternUrl = 'http://127.0.0.1:5000'
 $requireHttps = $false
-foreach ($urlConfigFile in @($ConfigFile)) {
-    if (-not (Test-Path -LiteralPath $urlConfigFile -PathType Leaf)) { continue }
-    try {
-        $settings = Get-Content -LiteralPath $urlConfigFile -Raw | ConvertFrom-Json
-        $cfgUrls = $settings.PSObject.Properties['Urls']
-        if ($cfgUrls -and $cfgUrls.Value) {
-            $lanternUrl = $cfgUrls.Value.Split(';')[0].Trim().TrimEnd('/')
-        }
-        $security = $settings.PSObject.Properties['Security']
-        if ($security -and $security.Value) {
-            $https = $security.Value.PSObject.Properties['RequireHttps']
-            if ($https) { $requireHttps = [bool]::Parse([string]$https.Value) }
-        }
-    } catch {
-        Write-Warn "Could not read transport settings from $urlConfigFile"
-    }
+$cfgUrls = $settings.PSObject.Properties['Urls']
+if ($cfgUrls -and $cfgUrls.Value -is [string] -and $cfgUrls.Value) {
+    $lanternUrl = $cfgUrls.Value.Split(';')[0].Trim().TrimEnd('/')
+}
+$security = $settings.PSObject.Properties['Security']
+if ($security -and $security.Value) {
+    $https = $security.Value.PSObject.Properties['RequireHttps']
+    if ($https) { $requireHttps = [string]$https.Value -eq 'true' }
 }
 
 # ── Launch Lantern ─────────────────────────────────────────────────────────────
@@ -129,6 +168,10 @@ $psi                  = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName         = $AppExe
 $psi.WorkingDirectory = $AppDir
 $psi.UseShellExecute  = $false   # inherit current console; no new window
+if ($isPortable) {
+    $psi.Arguments = '--portable'
+    if ($DataRoot) { $psi.EnvironmentVariables['LANTERN_STORAGE_ROOT'] = $DataRoot }
+}
 
 $proc = [System.Diagnostics.Process]::Start($psi)
 if (-not $proc) { Fail "Failed to start Lantern." }

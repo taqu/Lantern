@@ -2,10 +2,16 @@
 @rendermode InteractiveServer
 @implements IDisposable
 @using Lantern.Core.Jobs
+@using Lantern.Core.Crawling
+@using Lantern.Core.Search
 @using Lantern.Crawling.Jobs
+@using Lantern.Infrastructure.Search
 @inject CrawlerJobService Jobs
 @inject NavigationManager Nav
 @inject ILogger<JobDetails> Logger
+@inject ICrawlStateRepository CrawlState
+@inject Microsoft.Extensions.Options.IOptions<MeilisearchOptions> SearchOptions
+@inject Microsoft.Extensions.Options.IOptions<HybridSearchOptions> HybridOptions
 
 <PageTitle>Job · Lantern Administration</PageTitle>
 
@@ -112,6 +118,32 @@ else
         </div>
     </div>
 
+    @if (_indexing.Count > 0)
+    {
+        <h2 class="h5 mt-3">Indexing tasks</h2>
+        <p class="small text-muted" role="status">@PendingIndexingCount awaiting confirmation. The original task is checked again when its outcome is unknown.</p>
+        @if (OldestPendingSubmission is { } submitted)
+        {
+            <p class="small text-muted">Oldest pending task age: @FormatDuration(DateTimeOffset.UtcNow - submitted)</p>
+        }
+        <div class="table-responsive">
+            <table class="table table-sm">
+                <thead><tr><th>Task</th><th>Target index</th><th>Operation</th><th>Submitted</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (FileState file in _indexing)
+                    {
+                        <tr>
+                            <td>@(file.PendingMeilisearchTaskUid?.ToString() ?? "—")</td>
+                            <td>@(file.IndexingStage == FileIndexingStage.Parent ? SearchOptions.Value.IndexName : HybridOptions.Value.ChunkIndexName)</td>
+                            <td>@file.IndexingStage</td>
+                            <td>@file.IndexingTaskSubmittedAt?.ToLocalTime().ToString("g")</td>
+                            <td>@IndexingObservation(file)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
     @if (_events.Count > 0)
     {
         <h2 class="h5 mt-3">Event Log</h2>
@@ -144,6 +176,19 @@ else
 
     private CrawlerJob? _job;
     private IReadOnlyList<CrawlerJobEvent> _events = [];
+    private IReadOnlyList<FileState> _indexing = [];
+    private int PendingIndexingCount => _indexing.Count(file => file.SyncStatus == CrawlSyncStatus.IndexingPending);
+    private DateTimeOffset? OldestPendingSubmission => _indexing
+        .Where(file => file.SyncStatus == CrawlSyncStatus.IndexingPending)
+        .Min(file => file.IndexingTaskSubmittedAt);
+    private static string IndexingObservation(FileState file) => file.SyncStatus switch
+    {
+        CrawlSyncStatus.IndexingPending => file.LastError ?? "Submitted. Waiting for Meilisearch.",
+        CrawlSyncStatus.IndexingCanceled => "Canceled by Meilisearch",
+        CrawlSyncStatus.Failed => "Failed. See job error details.",
+        CrawlSyncStatus.ParentIndexed => "Document indexed. Crawl work remains.",
+        _ => "Succeeded"
+    };
     private bool _loading = true;
     private bool _busy;
     private string? _message;
@@ -157,6 +202,7 @@ else
         {
             _job = await Jobs.GetJobAsync(Id);
             _events = await Jobs.GetJobEventsAsync(Id);
+            _indexing = await CrawlState.GetJobIndexingStatesAsync(Id);
         }
         catch (Exception ex)
         {
@@ -167,7 +213,7 @@ else
 
     protected override void OnAfterRender(bool firstRender)
     {
-        if (firstRender && (_job?.Status == JobStatus.Running || _job?.Status == JobStatus.Pending))
+        if (firstRender && (_job?.Status == JobStatus.Running || _job?.Status == JobStatus.Pending || PendingIndexingCount > 0))
             StartPolling();
     }
 
@@ -186,8 +232,9 @@ else
             {
                 _job = await Jobs.GetJobAsync(Id);
                 _events = await Jobs.GetJobEventsAsync(Id);
+                _indexing = await CrawlState.GetJobIndexingStatesAsync(Id);
                 await InvokeAsync(StateHasChanged);
-                if (_job?.Status != JobStatus.Running && _job?.Status != JobStatus.Pending)
+                if (_job?.Status != JobStatus.Running && _job?.Status != JobStatus.Pending && PendingIndexingCount == 0)
                     StopPolling();
             }
         }

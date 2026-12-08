@@ -94,7 +94,8 @@ public sealed class FileCrawler(
                     try
                     {
                         (FileSyncOutcome outcome, string error) = await syncService.SyncAsync(
-                            file, configuration.CrawlerId, scanId, cancellationToken);
+                            file, configuration.CrawlerId, scanId, cancellationToken, configuration.ConfirmIndexing,
+                            configuration.IndexingJobId);
 
                         switch (outcome)
                         {
@@ -121,6 +122,16 @@ public sealed class FileCrawler(
 
         await producerTask;
         await Task.WhenAll(workers);
+        if (!cancellationToken.IsCancellationRequested && configuration.IndexingJobId is Guid jobId)
+        {
+            try
+            {
+                IReadOnlyList<string> outstandingErrors = await syncService.ObserveRemainingJobTasksAsync(jobId, scanId, cancellationToken);
+                failed += outstandingErrors.Count;
+                foreach (string error in outstandingErrors) errors.Add(error);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        }
 
         bool wasCanceled = cancellationToken.IsCancellationRequested;
         if (wasCanceled)

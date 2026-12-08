@@ -42,10 +42,7 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
                     continue;
                 }
 
-                HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler())))
-                {
-                    BaseAddress = new Uri(_options.Url),
-                };
+                HttpClient http = CreateHttpClient(role);
                 MeilisearchCredential credential;
                 try
                 {
@@ -81,15 +78,22 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
             if (_clients.TryGetValue(role, out MeilisearchClient? existing))
                 return existing;
 
-            HttpClient http = new HttpClient(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new HttpClientHandler())))
-            {
-                BaseAddress = new Uri(_options.Url),
-            };
+            HttpClient http = CreateHttpClient(role);
             MeilisearchClient client = new MeilisearchClient(http, "");
             _clients[role] = client;
             return client;
         }
     }
+
+    private HttpClient CreateHttpClient(MeilisearchCredentialRole role) =>
+        new(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds))
+        })))
+        {
+            BaseAddress = new Uri(_options.Url),
+            Timeout = TimeSpan.FromSeconds(Math.Max(1, _options.HttpRequestTimeoutSeconds))
+        };
 
     /// <summary>Attaches the role's Bearer token to each outgoing request.</summary>
     private sealed class CredentialHandler(

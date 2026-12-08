@@ -142,6 +142,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Test startup configuration
+        run: python -B -m unittest discover -s source/scripts -p test_start_lantern.py
+
       - name: Cache Windows Meilisearch
         if: matrix.runtime == 'win-x64'
         uses: actions/cache@v4

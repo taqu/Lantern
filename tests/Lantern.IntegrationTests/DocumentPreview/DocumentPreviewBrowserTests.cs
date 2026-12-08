@@ -11,24 +11,229 @@ using Lantern.Core.Jobs;
 using Lantern.Core.Search;
 using Lantern.Crawling.Jobs;
 using Lantern.Infrastructure.DocumentPreview;
+using Lantern.Infrastructure.Persistence;
 using Lantern.Infrastructure.Search;
 using Lantern.Infrastructure.Secrets;
 using Lantern.IntegrationTests.SourceLocations;
 using Lantern.Web.Administration;
 using Meilisearch;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Playwright;
+using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests.DocumentPreview;
 
 [Trait("Category", "Browser")]
 [Trait("Feature", "UX5")]
 [Collection(nameof(RealEmbeddingTests))]
-public sealed class DocumentPreviewBrowserTests
+public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CrawlCompletionAndRegisteredSourceAgreeWithSearch(bool replaceCrawler)
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("crawl-visibility");
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["HybridSearch:Enabled"] = "false"
+        };
+        await using PreviewTestSite site = new(configuration, liveClient: indexes.Client);
+        await site.SeedCrawlersAsync(enabled: true);
+        const string file = "crawlercontinuity.txt";
+        string path = site.PathOf(file);
+        await File.WriteAllTextAsync(path, "continuitytoken marks the original indexed file.");
+        var crawler = site.Services.GetRequiredService<IFileCrawler>();
+        var state = site.Services.GetRequiredService<ICrawlStateRepository>();
+        await using var scope = site.Services.CreateAsyncScope();
+        var management = scope.ServiceProvider.GetRequiredService<CrawlerManagementService>();
+        Assert.Equal(JobSubmissionStatus.Submitted, (await management.TryStartAsync(site.AllowedCrawler)).Status);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await AssertCrawlerJobAsync(site, site.AllowedCrawler, 1, deadline.Token);
+        if (!replaceCrawler)
+        {
+            FileState persisted = Assert.IsType<FileState>(await state.FindAsync(site.AllowedCrawler, path));
+            Assert.Equal(CrawlSyncStatus.Indexed, persisted.SyncStatus);
+        }
+        else
+        {
+            // Wait for the original writes so deleting the crawler reproduces a populated old index.
+            await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).UpdateSettingsAsync(new Settings()));
+            await management.DeleteAsync(site.AllowedCrawler);
+            var factory = scope.ServiceProvider.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<LanternDbContext>>();
+            await using LanternDbContext db = await factory.CreateDbContextAsync();
+            var profile = await db.FileCrawlerProfiles.FindAsync(site.BlockedCrawler);
+            profile!.RootPath = site.FilesRoot;
+            await db.SaveChangesAsync();
+            FileCrawlResult replacement = await crawler.CrawlAsync(new() { CrawlerId = site.BlockedCrawler, RootPath = site.FilesRoot });
+            Assert.Equal(1, replacement.IndexedFiles);
+            await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).UpdateSettingsAsync(new Settings()));
+            Assert.Equal(2, (await indexes.Client.Index(documents).GetStatsAsync()).NumberOfDocuments);
+        }
+
+        var search = site.Services.GetRequiredService<ISearchService>();
+        SearchPageResponse response = await search.SearchPageAsync("continuitytoken", 1);
+        SearchPageItem result = Assert.Single(response.Items);
+        Assert.Equal(1, response.TotalHits);
+        Assert.Equal((replaceCrawler ? site.BlockedCrawler : site.AllowedCrawler).ToString(), result.SourceId);
+    }
+
+    [Fact]
+    public async Task CrawlReportsFailedMeilisearchTaskAndKeepsTheKeywordDocument()
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("confirmed-documents");
+        string passages = indexes.NewIndexUid("failed-passages");
+        await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(passages, "id"));
+        await indexes.WaitForSuccessAsync(await indexes.Client.Index(passages).UpdateSettingsAsync(new Settings
+        {
+            Embedders = new Dictionary<string, Embedder> { ["required-vector"] = new() { Source = EmbedderSource.UserProvided, Dimensions = 3 } }
+        }));
+        await using PreviewTestSite site = new(new Dictionary<string, string?>
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["HybridSearch:Enabled"] = "true",
+            ["HybridSearch:ChunkIndexName"] = passages,
+            ["HybridSearch:EmbedderName"] = "required-vector"
+        }, liveClient: indexes.Client);
+        await site.SeedCrawlersAsync(enabled: true);
+        string path = site.PathOf("confirmed-keyword.txt");
+        await File.WriteAllTextAsync(path, "keywordstillvisible is saved before a chunk task fails.");
+        await using var scope = site.Services.CreateAsyncScope();
+        var management = scope.ServiceProvider.GetRequiredService<CrawlerManagementService>();
+        JobSubmissionResult submission = await management.TryStartAsync(site.AllowedCrawler);
+        Assert.Equal(JobSubmissionStatus.Submitted, submission.Status);
+        var jobs = site.Services.GetRequiredService<ICrawlerJobRepository>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CrawlerJob? job;
+        do
+        {
+            await Task.Delay(200, deadline.Token);
+            job = await jobs.GetJobAsync(submission.JobId!.Value, deadline.Token);
+        } while (job is null || job.Status is JobStatus.Pending or JobStatus.Running);
+        Assert.Equal(0, job.Progress.IndexedFiles);
+        Assert.Equal(1, job.Progress.FailedFiles);
+        Assert.Contains("index document passages", job.ErrorMessage);
+        var tasks = await indexes.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery { IndexUids = [passages], Limit = 10 });
+        TaskResource failedTask = Assert.Single(tasks.Results, task => task.Status == TaskInfoStatus.Failed);
+        Assert.NotNull(failedTask.Error);
+        output.WriteLine($"Chunk task {failedTask.Uid}: {failedTask.Status}, {failedTask.Error.GetValueOrDefault("code")}.");
+        SearchPageResponse result = await site.Services.GetRequiredService<ISearchService>().SearchPageAsync("keywordstillvisible", 1);
+        Assert.Single(result.Items);
+    }
+
+    [Fact]
+    public async Task PublishedCrawlerKeepsSlowMeilisearchTaskUntilItSucceeds()
+    {
+        await using MeilisearchTestSession indexes = new();
+        string documents = indexes.NewIndexUid("slow-parent");
+        string passages = indexes.NewIndexUid("slow-passages");
+        const string user = "slow-indexing-admin";
+        string password = Guid.NewGuid().ToString("N");
+        var config = new Dictionary<string, string?>
+        {
+            ["Meilisearch:Url"] = indexes.Settings.Endpoint.AbsoluteUri,
+            ["Meilisearch:IndexName"] = documents,
+            ["Meilisearch:TaskTimeoutSeconds"] = "1",
+            ["HybridSearch:Enabled"] = "true",
+            ["HybridSearch:ChunkIndexName"] = passages,
+            ["HybridSearch:EmbedderName"] = "slow-embedder",
+            ["HybridSearch:RankingScoreThreshold"] = "0"
+        };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var releaseEmbedding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var embeddingRequest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var embedBuilder = WebApplication.CreateSlimBuilder();
+        embedBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using WebApplication embedder = embedBuilder.Build();
+        embedder.MapPost("/embed", async (HttpContext context) =>
+        {
+            using JsonDocument request = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            if (request.RootElement.GetProperty("text").GetString()!.Contains("slowfixture", StringComparison.Ordinal))
+            {
+                embeddingRequest.TrySetResult();
+                await releaseEmbedding.Task.WaitAsync(context.RequestAborted);
+            }
+            float[] vector = new float[384];
+            vector[0] = 1;
+            return Results.Ok(new { embedding = vector });
+        });
+        await embedder.StartAsync(deadline.Token);
+        await using PreviewTestSite site = new(config, liveClient: indexes.Client);
+        bool published = Environment.GetEnvironmentVariable("LANTERN_PREVIEW_TEST_PACKAGE") is not null;
+        if (published)
+        {
+            await site.Services.GetRequiredService<JobDispatcherService>().StopAsync(deadline.Token);
+            await site.Services.GetRequiredService<CrawlerSchedulerService>().StopAsync(deadline.Token);
+        }
+        await site.SeedCrawlersAsync(enabled: true);
+        await File.WriteAllTextAsync(site.PathOf("slowfixture.txt"), "slowfixture delays a real indexing task.", deadline.Token);
+        await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(documents, "id"), deadline.Token);
+        await indexes.WaitForSuccessAsync(await indexes.Client.CreateIndexAsync(passages, "id"), deadline.Token);
+        await site.Services.GetRequiredService<EmbedderConfigurationService>()
+            .ConfigureEmbedderAsync($"{embedder.Urls.Single()}/embed", deadline.Token);
+        // Complete schema setup before shortening the observation window is exercised.
+        await site.Services.GetRequiredService<IDocumentIndexingService>().EnsureIndexAsync(deadline.Token);
+        await site.Services.GetRequiredService<IChunkIndexingService>().EnsureIndexAsync(deadline.Token);
+        await site.Services.GetRequiredService<AdministratorAuthentication>().ProvisionAsync(user, password, deadline.Token);
+
+        using Process? package = await StartPackageAsync(site, indexes, config);
+        try
+        {
+            using IPlaywright playwright = await Playwright.CreateAsync();
+            await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Channel = "chromium" });
+            IPage page = await browser.NewPageAsync(new() { BaseURL = config.GetValueOrDefault("Urls") ?? site.Client.BaseAddress!.AbsoluteUri });
+            await page.GotoAsync("/account/login");
+            await page.Locator("#username").FillAsync(user);
+            await page.Locator("#password").FillAsync(password);
+            await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
+            await Assertions.Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/admin/?$"));
+            await page.GotoAsync($"/admin/crawlers/{site.AllowedCrawler}", new() { WaitUntil = WaitUntilState.NetworkIdle });
+            await page.GetByRole(AriaRole.Button, new() { Name = "Run Now" }).ClickAsync();
+            await embeddingRequest.Task.WaitAsync(deadline.Token);
+            var jobs = site.Services.GetRequiredService<ICrawlerJobRepository>();
+            CrawlerJob job = Assert.IsType<CrawlerJob>(await jobs.GetActiveJobForCrawlerAsync(site.AllowedCrawler, deadline.Token));
+            await page.GotoAsync($"/admin/jobs/{job.Id}");
+            await Assertions.Expect(page.GetByText("Outcome unknown.", new() { Exact = false })).ToBeVisibleAsync(new() { Timeout = 10000 });
+            var stateRepository = site.Services.GetRequiredService<ICrawlStateRepository>();
+            FileState pending = Assert.Single(await stateRepository.GetJobIndexingStatesAsync(job.Id, deadline.Token));
+            int uid = Assert.IsType<int>(pending.PendingMeilisearchTaskUid);
+            Assert.Equal(TaskInfoStatus.Processing, (await indexes.Client.GetTaskAsync(uid, deadline.Token)).Status);
+            Assert.Equal(0, (await jobs.GetJobAsync(job.Id, deadline.Token))!.Progress.FailedFiles);
+            await Assertions.Expect(page.GetByText("Oldest pending task age", new() { Exact = false })).ToBeVisibleAsync();
+            await CaptureAsync(page, "indexing-pending");
+            releaseEmbedding.TrySetResult();
+            await AssertCrawlerJobAsync(site, site.AllowedCrawler, 1, deadline.Token);
+            Assert.Equal(TaskInfoStatus.Succeeded, (await indexes.Client.GetTaskAsync(uid, deadline.Token)).Status);
+            Assert.Equal(1, (await indexes.Client.Index(passages).GetStatsAsync()).NumberOfDocuments);
+            var tasks = await indexes.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery { IndexUids = [passages] });
+            Assert.Single(tasks.Results, task => task.Type.ToString().Equals("DocumentAdditionOrUpdate", StringComparison.OrdinalIgnoreCase));
+            await SearchForFileAsync(page, "keyword", "slowfixture", "slowfixture.txt");
+            await SearchForFileAsync(page, "hybrid", "slowfixture", "slowfixture.txt");
+            output.WriteLine($"Task {uid} stayed Processing after the observation window and succeeded after the gate opened. The passage index received one upsert.");
+        }
+        finally
+        {
+            releaseEmbedding.TrySetResult();
+            if (package is { HasExited: false })
+            {
+                package.Kill(entireProcessTree: true);
+                await package.WaitForExitAsync();
+            }
+            await embedder.StopAsync();
+        }
+    }
+
     [Fact]
     public async Task CrawlerIndexedPowerPointCanBePreviewedWithoutFileDelivery()
     {
@@ -110,11 +315,15 @@ public sealed class DocumentPreviewBrowserTests
         string fixtureSources = Path.Combine(Path.GetDirectoryName(site.FilesRoot)!, "fixture-sources");
         SourceLocationFixtures.WriteAll(fixtureSources);
         foreach (string name in new[] { SourceLocationFixtures.PdfName, SourceLocationFixtures.DocxName,
-            SourceLocationFixtures.OdtName, SourceLocationFixtures.TxtName, SourceLocationFixtures.HlslLfName })
+            SourceLocationFixtures.OdtName, SourceLocationFixtures.OdsName, SourceLocationFixtures.TxtName, SourceLocationFixtures.HlslLfName })
             File.Copy(Path.Combine(fixtureSources, name), site.PathOf(name));
+        string textPath = site.PathOf(SourceLocationFixtures.TxtName);
+        await File.AppendAllTextAsync(textPath, string.Concat(Enumerable.Repeat(
+            "\n\ncontinuityobsolete marks earlier content before the indexed document was changed.", 80)));
         await File.WriteAllBytesAsync(site.PathOf(SourceLocationFixtures.PptxName),
             SourceLocationFixtures.BuildPptx(3, slide => $"Slide {slide}", slide => $"indirectoverview{slide}", original: false));
         File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.ppt"), site.PathOf("crawlerlegacy.ppt"));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.xls"), site.PathOf("crawlerlegacy.xls"));
         await WritePreviewImageAsync(site.PathOf("crawlerdiagram.png"));
         await File.WriteAllTextAsync(Path.Combine(site.BlockedRoot, "crawlerblocked.txt"), "crawlerblocked content");
         string? actualPpt = hybrid ? null : Environment.GetEnvironmentVariable("LANTERN_UX5_ACTUAL_PPT");
@@ -150,14 +359,90 @@ public sealed class DocumentPreviewBrowserTests
             await page.Locator("#password").FillAsync(password);
             await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
             await Assertions.Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/admin/?$"));
-            await RunCrawlerAsync(page, site, site.AllowedCrawler, actualPpt == null ? 8 : 9, deadline.Token);
-            await RunCrawlerAsync(page, site, site.BlockedCrawler, 1, deadline.Token);
-            // Meilisearch completes tasks in index order. Wait behind the production upserts.
-            await indexes.WaitForSuccessAsync(await indexes.Client.Index(documents).UpdateSettingsAsync(new Settings()), deadline.Token);
-            if (hybrid)
-                await indexes.WaitForSuccessAsync(await indexes.Client.Index(passages).UpdateSettingsAsync(new Settings()), deadline.Token);
-            await page.Context.ClearCookiesAsync();
             string mode = hybrid ? "hybrid" : "keyword";
+            var parentIndex = indexes.Client.Index(documents);
+            var chunkIndex = indexes.Client.Index(passages);
+            Assert.Equal(0, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
+            if (hybrid)
+                Assert.Equal(0, (await chunkIndex.GetStatsAsync()).NumberOfDocuments);
+            int initialFiles = actualPpt is null ? 10 : 11;
+            CrawlerJob initial = await RunCrawlerAsync(page, site, site.AllowedCrawler, initialFiles, deadline.Token);
+            Assert.Equal(initialFiles, initial.Progress.ProcessedFiles);
+            Assert.Equal(initialFiles, initial.Progress.DiscoveredFiles);
+            Assert.Equal(initialFiles, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
+            long initialChunkCount = hybrid ? (await chunkIndex.GetStatsAsync()).NumberOfDocuments : 0;
+            string id = DocumentIdentity.Generate("file", site.AllowedCrawler.ToString(), textPath);
+            var original = await parentIndex.GetDocumentAsync<SearchDocument>(id, cancellationToken: deadline.Token);
+            Assert.Contains("continuityobsolete", original.Content, StringComparison.Ordinal);
+            await SearchForFileAsync(page, mode, "continuityobsolete", SourceLocationFixtures.TxtName);
+            var oldChunks = hybrid ? await GetDocumentChunksAsync(chunkIndex, id, deadline.Token) : [];
+            if (hybrid)
+            {
+                Assert.True(oldChunks.Count > 1);
+                string deckId = DocumentIdentity.Generate("file", site.AllowedCrawler.ToString(), site.PathOf(SourceLocationFixtures.PptxName));
+                var matches = await chunkIndex.SearchAsync<SearchChunk>("indirectoverview", new SearchQuery
+                {
+                    Filter = $"documentId = '{deckId}'"
+                }, deadline.Token);
+                Assert.True(matches.Hits.Count > 1);
+                output.WriteLine($"Raw uncollapsed deck hits: {matches.Hits.Count}; rendered deck cards: 1.");
+            }
+            output.WriteLine($"{mode}: 0 → {initialFiles} parent rows and 0 → {initialChunkCount} chunk rows in {documents} / {passages}. Document {id}; chunks {string.Join(", ", oldChunks.Select(chunk => chunk.Id))}.");
+
+            CrawlerJob repeated = await RunCrawlerAsync(page, site, site.AllowedCrawler, 0, deadline.Token);
+            Assert.Equal(initialFiles, repeated.Progress.UnchangedFiles);
+            Assert.Equal(initialFiles, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
+            if (hybrid)
+                Assert.Equal(initialChunkCount, (await chunkIndex.GetStatsAsync()).NumberOfDocuments);
+
+            await File.WriteAllTextAsync(textPath, "Target paragraph textlinetoken. continuityupdated.");
+            CrawlerJob updated = await RunCrawlerAsync(page, site, site.AllowedCrawler, 0, deadline.Token);
+            Assert.Equal(1, updated.Progress.ProcessedFiles);
+            SearchDocument replacement = await parentIndex.GetDocumentAsync<SearchDocument>(id, cancellationToken: deadline.Token);
+            Assert.Equal(original.Id, replacement.Id);
+            Assert.Contains("continuityupdated", replacement.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("continuityobsolete", replacement.Content, StringComparison.Ordinal);
+            if (hybrid)
+            {
+                var currentChunks = await GetDocumentChunksAsync(chunkIndex, id, deadline.Token);
+                SearchChunk surviving = Assert.Single(currentChunks);
+                Assert.Contains("continuityupdated", surviving.Content, StringComparison.Ordinal);
+                Assert.Equal(oldChunks[0].Id, surviving.Id);
+                Assert.Equal(initialChunkCount - oldChunks.Count + 1, (await chunkIndex.GetStatsAsync()).NumberOfDocuments);
+            }
+            await SearchForFileAsync(page, mode, "continuityupdated", SourceLocationFixtures.TxtName);
+            // Use keyword evidence for obsolete text even when the semantic engine finds loosely related documents.
+            await page.GotoAsync("/search?q=continuityobsolete&mode=keyword", new() { WaitUntil = WaitUntilState.NetworkIdle });
+            await Assertions.Expect(page.Locator(".result-item")).ToHaveCountAsync(0);
+
+            await File.WriteAllTextAsync(site.PathOf("crawlerincremental.txt"), "continuitynewtoken is the newly added searchable text.");
+            await RunCrawlerAsync(page, site, site.AllowedCrawler, 1, deadline.Token);
+            Assert.Equal(initialFiles + 1, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
+            await SearchForFileAsync(page, mode, "continuitynewtoken", "crawlerincremental.txt");
+            await SearchForFileAsync(page, mode, "continuityupdated", SourceLocationFixtures.TxtName);
+            await RunCrawlerAsync(page, site, site.BlockedCrawler, 1, deadline.Token);
+            var taskList = await indexes.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
+            {
+                IndexUids = hybrid ? [documents, passages] : [documents],
+                Limit = 100
+            }, deadline.Token);
+            Assert.All(taskList.Results, task => Assert.Equal(TaskInfoStatus.Succeeded, task.Status));
+            int outstanding = 0;
+            int peakOutstanding = 0;
+            foreach (var point in taskList.Results
+                .SelectMany(task => new[] { (At: (DateTimeOffset?)task.EnqueuedAt, Delta: 1), (At: (DateTimeOffset?)task.FinishedAt, Delta: -1) })
+                .Where(point => point.At.HasValue)
+                .OrderBy(point => point.At).ThenBy(point => point.Delta))
+            {
+                outstanding += point.Delta;
+                peakOutstanding = Math.Max(peakOutstanding, outstanding);
+            }
+            output.WriteLine($"{mode}: initial job {initial.Duration?.TotalMilliseconds:F0}ms, unchanged {repeated.Duration?.TotalMilliseconds:F0}ms, modified {updated.Duration?.TotalMilliseconds:F0}ms. " +
+                $"{taskList.Results.Count()} tasks including {taskList.Results.Count(task => task.Type.ToString().Contains("settings", StringComparison.OrdinalIgnoreCase))} settings updates, peak outstanding {peakOutstanding}, " +
+                $"maximum queue delay {taskList.Results.Max(task => ((DateTimeOffset?)task.StartedAt - (DateTimeOffset?)task.EnqueuedAt)?.TotalMilliseconds):F0}ms, maximum processing {taskList.Results.Max(task => ((DateTimeOffset?)task.FinishedAt - (DateTimeOffset?)task.StartedAt)?.TotalMilliseconds):F0}ms.");
+            output.WriteLine($"{mode}: final counts {(await parentIndex.GetStatsAsync()).NumberOfDocuments} parents, {(hybrid ? (await chunkIndex.GetStatsAsync()).NumberOfDocuments : 0)} chunks. Tasks {string.Join(", ", taskList.Results.Select(task => $"{task.Uid}:{task.Status}"))}.");
+
+            await page.Context.ClearCookiesAsync();
             foreach ((string query, string file, string? expected, string evidence) in new[]
             {
                 ("4567 Main Street", "crawlerlegacy.ppt", "4567 Main Street", "ppt"),
@@ -165,6 +450,7 @@ public sealed class DocumentPreviewBrowserTests
                 ("Lightprobe sampling", SourceLocationFixtures.PdfName, SourceLocationFixtures.PdfPage9Token, "pdf"),
                 ("tabletoken", SourceLocationFixtures.DocxName, "tabletoken", "docx"),
                 ("odtprobetoken", SourceLocationFixtures.OdtName, "odtprobetoken", "odt"),
+                ("odsrowtoken", SourceLocationFixtures.OdsName, "odsrowtoken", "ods"),
                 ("textlinetoken", SourceLocationFixtures.TxtName, "textlinetoken", "txt"),
                 ("EvaluateLighting", SourceLocationFixtures.HlslLfName, "EvaluateLighting", "source"),
                 ("crawlerdiagram", "crawlerdiagram.png", null, "png")
@@ -188,7 +474,10 @@ public sealed class DocumentPreviewBrowserTests
                     if (expected != null)
                         await Assertions.Expect(panel.Locator(".preview-body")).ToContainTextAsync(expected);
                     if (hybrid && file.EndsWith(".pptx", StringComparison.Ordinal))
+                    {
+                        await Assertions.Expect(result.Locator(".result-location")).ToContainTextAsync("Slide 2");
                         await Assertions.Expect(panel.Locator(".preview-body")).ToContainTextAsync("Slide 2");
+                    }
                 }
                 await CaptureAsync(page, $"crawler-{mode}-{evidence}");
             }
@@ -216,20 +505,37 @@ public sealed class DocumentPreviewBrowserTests
         }
     }
 
-    private static async Task RunCrawlerAsync(IPage page, PreviewTestSite site, Guid crawlerId, int files, CancellationToken ct)
+    private static async Task<IReadOnlyList<SearchChunk>> GetDocumentChunksAsync(Meilisearch.Index index, string id, CancellationToken ct)
     {
+        var result = await index.GetDocumentsAsync<SearchChunk>(new Meilisearch.QueryParameters.DocumentsQuery
+        {
+            Filter = $"documentId = '{id}'",
+            Limit = 100,
+        }, ct);
+        return result.Results.OrderBy(chunk => chunk.ChunkIndex).ToArray();
+    }
+
+    private static async Task<CrawlerJob> RunCrawlerAsync(IPage page, PreviewTestSite site, Guid crawlerId, int files, CancellationToken ct)
+    {
+        var jobs = site.Services.GetRequiredService<ICrawlerJobRepository>();
+        var (previous, _) = await jobs.GetJobsPagedAsync(1, 1, crawlerId, ct: ct);
         await page.GotoAsync($"/admin/crawlers/{crawlerId}", new() { WaitUntil = WaitUntilState.NetworkIdle });
         await page.GetByRole(AriaRole.Button, new() { Name = "Run Now" }).ClickAsync();
+        return await AssertCrawlerJobAsync(site, crawlerId, files, ct, previous.SingleOrDefault()?.Id);
+    }
+
+    private static async Task<CrawlerJob> AssertCrawlerJobAsync(PreviewTestSite site, Guid crawlerId, int files, CancellationToken ct, Guid? previousId = null)
+    {
         var jobs = site.Services.GetRequiredService<ICrawlerJobRepository>();
         while (true)
         {
             var (items, _) = await jobs.GetJobsPagedAsync(1, 1, crawlerId, ct: ct);
             CrawlerJob? job = items.SingleOrDefault();
-            if (job is not null && job.Status is not (JobStatus.Pending or JobStatus.Running))
+            if (job is not null && job.Id != previousId && job.Status is not (JobStatus.Pending or JobStatus.Running))
             {
                 Assert.True(job.Status == JobStatus.Completed && job.Progress.FailedFiles == 0, job.ErrorMessage);
                 Assert.Equal(files, job.Progress.IndexedFiles);
-                return;
+                return job;
             }
             await Task.Delay(200, ct);
         }
@@ -727,6 +1033,7 @@ public sealed class DocumentPreviewBrowserTests
         public bool IsEnabled => inner.IsEnabled;
 
         public bool IsPreviewCandidate(SearchPageItem item) => inner.IsPreviewCandidate(item);
+        public DocumentPreviewAvailability GetAvailability(SearchPageItem item) => inner.GetAvailability(item);
 
         public async Task<DocumentPreviewResult> GetPreviewAsync(DocumentPreviewRequest request, CancellationToken cancellationToken = default)
         {

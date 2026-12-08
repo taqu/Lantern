@@ -237,6 +237,8 @@ else
                     @foreach (var (item, itemIndex) in _response.Items.Select((x, i) => (x, i)))
                     {
                         bool isPreviewed = IsPreviewed(item);
+                        DocumentPreviewAvailability previewAvailability = PreviewService.GetAvailability(item);
+                        bool canPreview = previewAvailability == DocumentPreviewAvailability.Available;
                         bool canExpand = PassageService.IsExpansionCandidate(item, _response.Context);
                         bool expanded = canExpand && _expanded.Contains(item.Id);
                         string passagesId = $"passages-{itemIndex}";
@@ -283,9 +285,6 @@ else
                                 <div class="result-snippet">@item.Snippet</div>
                             }
                             <div class="result-footer">
-                                @{
-                                    bool canPreview = PreviewService.IsPreviewCandidate(item);
-                                }
                                 @if (!string.IsNullOrEmpty(item.DocumentType))
                                 {
                                     <span class="result-meta">@item.DocumentType</span>
@@ -306,12 +305,6 @@ else
                                             aria-label="@(isPreviewed ? $"Previewing {item.Title}" : $"Preview {item.Title}")"
                                             @onclick="@(() => OpenPreviewAsync(item))"
                                             @onclick:stopPropagation="true"><svg class="preview-btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M13 4v16" /></svg>@(isPreviewed ? "Previewing" : "Preview")</button>
-                                }
-                                else if (!SourcePathHelper.IsWebResult(item))
-                                {
-                                    <span class="result-meta">@(PreviewService.IsEnabled
-                                        ? item.DocumentAccess is null ? "Preview requires crawler access" : "Preview unavailable"
-                                        : "Preview disabled")</span>
                                 }
                                 @if (!SourcePathHelper.IsWebResult(item) && SourcePathHelper.GetCopyPath(item) is { } filePath)
                                 {
@@ -353,6 +346,17 @@ else
                                             @onclick="@(() => ToggleSimilar(item))" @onclick:stopPropagation="true">@SourceLocationFormatter.Text(simExpanded ? "HideSimilarDocuments" : "ShowSimilarDocuments")</button>
                                 }
                             </div>
+                            @if (!canPreview && (string.Equals(item.SourceType, "file", StringComparison.OrdinalIgnoreCase) ||
+                                (!SourcePathHelper.IsWebResult(item) && SourcePathHelper.GetCopyPath(item) is not null)))
+                            {
+                                <p class="result-preview-status">@(previewAvailability switch
+                                {
+                                    DocumentPreviewAvailability.Disabled => "Preview disabled by configuration",
+                                    DocumentPreviewAvailability.AccessRequired => "Preview requires crawler access",
+                                    DocumentPreviewAvailability.Unsupported => "Preview not supported for this file",
+                                    _ => "Preview metadata unavailable"
+                                })</p>
+                            }
                             @if (expanded && _response.Context != null)
                             {
                                 <MatchingPassageList @key="@($"{_response.Context.Id}:{item.Id}")" Item="item" Context="_response.Context" Id="@passagesId"

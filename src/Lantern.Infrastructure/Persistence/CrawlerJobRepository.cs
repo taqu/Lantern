@@ -136,6 +136,13 @@ public sealed class CrawlerJobRepository(IDbContextFactory<LanternDbContext> fac
         await using LanternDbContext db = await factory.CreateDbContextAsync(ct);
         DateTime nowUtc = DateTime.UtcNow;
         await db.CrawlerJobs
+            .Where(j => j.Status == "Running" && !j.CancellationRequested &&
+                db.CrawledFileStates.Any(f => f.IndexingJobId == j.Id &&
+                    (f.SyncStatus == "IndexingPending" || f.SyncStatus == "ParentIndexed")))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, "Pending")
+                .SetProperty(j => j.ErrorMessage, "Resuming previously submitted indexing tasks."), ct);
+        await db.CrawlerJobs
             .Where(j => j.Status == "Running")
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, "Failed")

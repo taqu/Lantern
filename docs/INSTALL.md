@@ -14,12 +14,15 @@ cd lantern
 ./start-lantern.sh
 ```
 
-Set `version` to the release version. Before the first start, give the
-account that runs Lantern access to write its configuration under `/etc/lantern`
-and its application data under `/var/lib/lantern`. The first start creates the
-local Meilisearch credentials and prompts for the initial administrator.
+Set `version` to the release version. The startup script requires Bash, Python 3,
+and curl. Run it as an account with write access to the extracted directory.
+The first start copies `config/appsettings.example.json` to
+`config/appsettings.json`, creates the local Meilisearch credentials, and
+prompts for the initial administrator. Edit `config/appsettings.json` to change
+local settings. Later launches and template updates preserve that file.
 The package includes .NET 10 and Meilisearch. Install the optional Granite GGUF
-model separately to enable hybrid search. The native embedding runtime also
+model under `models/` in the installation directory to enable hybrid search.
+The native embedding runtime also
 requires the system OpenMP runtime (`libgomp1` on Debian and Ubuntu).
 
 ## Windows x64 System Requirements
@@ -64,7 +67,9 @@ C:\Lantern\
 ```
 
 The installation directory must be writable by the user running Lantern.
-If you prefer to store data elsewhere, run `start-lantern.ps1 -DataRoot D:\YourDataPath`.
+To use a separate data directory, pass `-DataRoot D:\YourDataPath` on each
+Windows launch or `--data-dir /path/to/data` on each Linux launch. Use the
+same data directory across launches to keep your database and credentials.
 
 ### 2. Open PowerShell in the extracted directory
 
@@ -84,12 +89,13 @@ No elevation (Run as Administrator) is required unless you later install the Win
 
 ## First-Run Setup
 
-On the first launch, `start-lantern.ps1` runs `Lantern.Web.exe setup`:
+On the first launch, `start-lantern.ps1` performs these steps.
 
-1. Creates the persistent data directories inside the installation directory.
-2. Generates a cryptographically secure Meilisearch master key and stores it in
+1. Copies and validates the release template `config\appsettings.example.json`
+   as `config\appsettings.json`.
+2. Runs setup to create the persistent data directories.
+3. Generates a cryptographically secure Meilisearch master key and stores it in
    `secrets\` using user-scoped Windows DPAPI.
-3. Writes `config\appsettings.json` with the generated paths.
 4. **Prompts you to create the initial administrator account.**
 
 ### Administrator Setup
@@ -204,8 +210,9 @@ The production configuration file is created at `config\appsettings.json` inside
 installation directory during first-run setup. Edit it to change the application URL,
 Meilisearch settings, and other options.
 
-The `config\appsettings.example.json` file (included in the release) documents all
-supported configuration options and their defaults.
+The release includes `config\appsettings.example.json` as the first-run
+template. Subsequent launches and upgrades preserve `config\appsettings.json`.
+To adopt a setting from a newer template, add or update it in your local file.
 
 Changes require a service restart:
 

@@ -141,7 +141,7 @@ public sealed class CrawlerManagementService(
     }
 
     // Deletes the crawler definition and its profile and crawl state. Job history is preserved.
-    // Documents already indexed in Meilisearch are NOT deleted — they remain searchable.
+    // Existing Meilisearch rows are retained. Document search excludes unregistered crawler sources.
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         await using LanternDbContext db = await factory.CreateDbContextAsync(ct);

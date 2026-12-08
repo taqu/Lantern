@@ -24,7 +24,7 @@ mkdir -p "$stage"/{app,bin/meilisearch,config,docs}
     dotnet publish "$project" --configuration Release --runtime linux-x64 --self-contained true --no-restore \
         --output "$stage/app" "-p:Version=$version" "-p:InformationalVersion=$version+$commit"
 )
-find "$stage/app" -type f \( -iname 'appsettings*.local.json' -o -iname 'appsettings.development.json' -o -name '.env*' \) -delete
+find "$stage/app" -type f \( -iname 'appsettings*.json' -o -iname '.env*' \) -delete
 
 # LlamaPure 1.0.7 publishes unversioned filenames, while ELF dependencies use
 # SONAMEs. Give every library its own origin-relative search path so indirect
@@ -52,14 +52,7 @@ dpkg-deb -x "$meili_deb" "$work_dir/meili"
 install -m 755 "$work_dir/meili/usr/bin/meilisearch" "$stage/bin/meilisearch/meilisearch"
 cp "$tool_root/licenses/meilisearch-MIT.txt" "$stage/bin/meilisearch/LICENSE"
 install -m 755 "$tool_root/start-lantern.sh" "$stage/start-lantern.sh"
-jq '
-    .Meilisearch.ApiKeyFile = "" |
-    .SecretStore.Directory = "/etc/lantern/secrets" |
-    .MeilisearchProcess.ExecutablePath = "../bin/meilisearch/meilisearch" |
-    .MeilisearchProcess.DataDirectory = "/var/lib/lantern/meilisearch" |
-    .MeilisearchProcess.MasterKeyFile = "/etc/lantern/secrets/meili-master-key.txt" |
-    .Embedding.ModelPath = "../models/granite-embedding-97M-multilingual-r2.gguf"
-' "$source_root/config/appsettings.example.json" > "$stage/config/appsettings.example.json"
+cp "$source_root/config/appsettings.example.json" "$stage/config/"
 cp "$source_root/LICENSE" "$stage/"
 for doc in INSTALL.md administration.md operations.md backup-recovery.md security.md dependencies.md deployment.ja.md; do
     cp "$source_root/docs/$doc" "$stage/docs/"

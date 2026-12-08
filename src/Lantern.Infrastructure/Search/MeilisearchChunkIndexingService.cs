@@ -299,7 +299,11 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         _logger.LogDebug("Submitted chunk delete task {TaskUid} for document {DocumentId}", task.TaskUid, documentId);
     }
 
-    public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks, CancellationToken cancellationToken = default)
+    public Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks, CancellationToken cancellationToken = default) =>
+        ReplaceDocumentChunksAsync(documentId, newChunks, uid => WaitAsync(uid, cancellationToken), cancellationToken);
+
+    public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
+        Func<int, Task> observeRemoval, CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
         if (_readiness?.IsReady == false)
@@ -313,9 +317,8 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         // passages whose title, section title and content are unchanged keep their vectors —
         // including metadata-only changes such as source locations. Deleting first, as earlier
         // releases did, discarded every vector of the document and re-embedded all of it.
-        // Stale chunks (IDs the document no longer produces) are deleted first; they are never
-        // re-added, and the chunks that are kept are not touched by the deletion. Tasks are FIFO
-        // within the index, so the returned upsert task finishing implies the deletion finished too.
+        // Confirm stale removals independently. The subsequent upsert can succeed even if a
+        // removal failed, and a replacement with no passages has no upsert to wait for.
         IReadOnlyList<string> existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
         HashSet<string> keep = chunkList.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         List<string> stale = existingIds.Where(id => !keep.Contains(id)).ToList();
@@ -324,6 +327,7 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         {
             TaskInfo task = await index.DeleteDocumentsAsync(batch, cancellationToken);
             _logger.LogDebug("Submitted stale chunk delete task {TaskUid} ({Count} chunks) for document {DocumentId}", task.TaskUid, batch.Length, documentId);
+            await observeRemoval(task.TaskUid);
         }
         return chunkList.Count > 0 ? await SubmitChunkUpsertAsync(chunkList, cancellationToken) : null;
     }

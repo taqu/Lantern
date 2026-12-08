@@ -1,425 +1,513 @@
-# Improve Hybrid Search Precision and Default Relevance Threshold
+# Critical Regression — Meilisearch Indexing Task Lifecycle
 
-## 1. Objective
+## 1. Background
 
-Improve the default relevance quality of Lantern Hybrid Search by excluding low-relevance search results.
+Recent corrective implementations of UX-5 have introduced or exposed a critical indexing regression.
 
-The current Hybrid Search returns unrelated documents even for straightforward technical search queries.
+Crawl jobs now report multiple indexing timeouts.
 
-Introduce or refine a configurable minimum ranking score threshold in `appsettings.json`.
+Observed errors:
 
-Prioritize search precision while preserving useful semantic retrieval.
+```text
+Meilisearch index document, task 23 did not finish
+within 60 seconds. Its outcome is unknown.
 
-Keep the implementation focused on relevance threshold configuration and diagnostics.
+Meilisearch index document, task 22 timed out.
+Its outcome is unknown.
 
-## 2. Reported Problem
+Meilisearch index document, task 21 did not finish
+within 60 seconds. Its outcome is unknown.
 
-The query `Light` returns several low-relevance documents near the bottom of the Hybrid Search results.
+Meilisearch index document, task 19 did not finish
+within 60 seconds. Its outcome is unknown.
 
-Examples include:
+Meilisearch index document, task 18 did not finish
+within 60 seconds. Its outcome is unknown.
+```
 
-| Document | Displayed Content |
-|---|---|
-| 無題１.doc | Libre Writer |
-| 無題１.odt | Libre Writer。れぶれらいたー |
-| テスト.xls | test 無題１ |
-| テスト.ods | [Sheet1] R1: test 無題１ |
-| ShaderManagementPostmortem.ppt | Header(４６bit) Shader(15bit～) Shader… |
-| CEDEC2009_Anti-DownsizedBufferArtifacts.ppt | Imagire Day 2009 |
+Affected document formats include PPT, PPTX, PDF, XLS, and ODS.
 
-The first four documents appear unrelated to the search query.
+Previous manual verification also identified missing newly crawled documents and duplicated search results.
 
-Investigate the remaining technical documents using their actual indexed content, representative chunks, and ranking scores before determining whether they should be excluded.
+The relationship between these defects has not yet been established.
 
-The objective is not to maximize the number of returned documents.
+Treat this as a P0 regression in Lantern's core indexing infrastructure.
 
-Hybrid Search should return documents that are either lexically relevant or meaningfully related to the query.
+Suspend unrelated UX-5 development until indexing correctness has been restored.
 
-## 3. Investigate Existing Configuration
+## 2. Mandatory Investigation Rules
+
+- Do not increase the timeout as the sole corrective action.
+- Do not disable indexing completion verification.
+- Do not treat a polling timeout as a confirmed indexing failure.
+- Do not treat an accepted indexing request as successful indexing.
+- Do not blindly retry tasks whose outcomes are unknown.
+- Do not delete or recreate existing user indexes.
+- Do not change document identity generation without a compatibility strategy.
+- Do not introduce speculative architectural changes.
+- Identify the actual root cause using runtime evidence.
+
+## 3. Inspect Recent Git Changes
+
+Review the recent UX-5 corrective implementations.
+
+Compare the current indexing implementation with the last known working implementation.
+
+Identify changes affecting:
+
+- Meilisearch task completion polling.
+- Timeout handling.
+- HTTP client timeouts.
+- Cancellation tokens.
+- Document indexing.
+- Chunk indexing.
+- Index settings updates.
+- Embedding generation.
+- Batch submission.
+- Retry behavior.
+- Crawl job completion.
+- Document identity.
+- Incremental indexing.
+
+Determine whether a new fixed 60-second completion timeout has been introduced.
+
+Identify the actual source files, methods, and configuration values responsible for the observed error.
+
+## 4. Inspect Meilisearch Task State
+
+Query the actual Meilisearch Tasks API.
+
+Inspect the affected task UIDs:
+
+- 18
+- 19
+- 20
+- 21
+- 22
+- 23
+
+Where these tasks are still available, record:
+
+- Task UID.
+- Batch UID, if supported.
+- Index UID.
+- Task type.
+- Current status.
+- Enqueued timestamp.
+- Started timestamp.
+- Finished timestamp.
+- Processing duration.
+- Received document count.
+- Indexed document count.
+- Error details.
+
+Inspect all currently enqueued and processing tasks.
+
+Determine whether an earlier task is delaying subsequent indexing operations.
+
+Inspect pending settings updates, embedder configuration updates, and index creation tasks.
+
+Do not report a task as failed unless its actual final state confirms failure.
+
+If the original tasks are no longer available, explicitly report that limitation and reproduce the failure using isolated test indexes.
+
+## 5. Investigate Indexing Performance
+
+Measure the time spent in:
+
+- File discovery.
+- Document extraction.
+- Document preparation.
+- Chunk generation.
+- Embedding generation.
+- Indexing request submission.
+- Meilisearch queue waiting.
+- Meilisearch processing.
+- Task status polling.
+
+Collect relevant CPU, memory, and disk usage information.
+
+Inspect the local embedding service and LlamaPure logs where applicable.
+
+Determine whether slow indexing is caused by:
+
+- Excessive task submission.
+- Large embedding workloads.
+- Repeated index settings updates.
+- Full index rebuilding.
+- REST embedder failures or retries.
+- Resource contention.
+- Incorrect HTTP timeout configuration.
+- Incorrect polling behavior.
+- Cancellation token misuse.
+
+Do not disable embedding functionality merely to make indexing faster.
+
+Compare keyword-only and embedding-enabled indexing in a controlled environment.
+
+## 6. Correct Task Lifecycle Handling
+
+Meilisearch indexing operations are asynchronous.
+
+The application must distinguish the following states:
+
+- Enqueued.
+- Processing.
+- Succeeded.
+- Failed.
+- Canceled.
+- Outcome unknown due to a temporary polling or communication failure.
+
+The first five states correspond to Meilisearch task statuses.
+
+An unknown outcome is a Lantern-side observation, not a Meilisearch terminal task status.
+
+An HTTP response accepting a task is not evidence of successful indexing.
+
+A polling timeout must not automatically transition the indexing operation to a confirmed failure.
+
+Persist or otherwise reliably retain the task UID and its association with the corresponding indexing operation.
+
+Use the existing crawl job persistence infrastructure where practical.
+
+## 7. Reconcile Pending Tasks
+
+Implement reliable reconciliation for submitted indexing tasks.
+
+When polling reaches its configured deadline:
+
+- Preserve the task UID.
+- Preserve the associated document identities.
+- Record that the outcome remains unknown.
+- Avoid submitting the same operation again blindly.
+- Continue or resume status verification through the existing background processing infrastructure.
+
+When the task eventually reaches a terminal state:
+
+- Record success if it succeeded.
+- Record the actual error if it failed.
+- Record cancellation if it was canceled.
+- Update the associated crawl job appropriately.
+
+Support application restart recovery for pending tasks where the existing architecture permits it.
+
+Handle missing task records and temporary communication failures explicitly.
+
+Do not leave indexing operations indefinitely unresolved without administrator-visible diagnostics.
+
+## 8. Correct Timeout Configuration
+
+Inspect and distinguish:
+
+- HTTP request timeout.
+- Connection timeout.
+- Task polling interval.
+- Individual polling request timeout.
+- Task completion observation deadline.
+- Crawl job cancellation.
+- Application shutdown cancellation.
+
+These are separate concerns.
+
+Do not reuse a short HTTP timeout as the maximum duration of a potentially long-running indexing task.
+
+Make operational timeout values configurable where appropriate.
+
+Use documented defaults consistent with the existing configuration system.
+
+Use bounded polling intervals and backoff where necessary.
+
+Avoid tight polling loops.
+
+Document the behavior of each applicable timeout.
+
+Ensure supported settings are included in appsettings.example.json.
+
+## 9. Review Indexing Submission Strategy
+
+Inspect whether Lantern submits and waits for a separate Meilisearch task for every document or chunk.
+
+Where justified by measured evidence, improve submission efficiency using bounded batches.
+
+Batching must:
+
+- Preserve deterministic document identities.
+- Respect payload size limits.
+- Preserve document-to-task associations.
+- Preserve error attribution.
+- Avoid unbounded memory usage.
+- Avoid unbounded pending task accumulation.
+- Preserve cancellation behavior.
+
+Apply backpressure when the indexing queue grows excessively.
+
+Do not replace the entire indexing architecture unless a demonstrated defect requires it.
+
+## 10. Prevent Repeated Index Configuration
+
+Verify that index configuration and settings updates are not executed unnecessarily for each document.
 
 Inspect:
 
-- `appsettings.json`
-- Environment-specific configuration files.
-- Distributed release configuration.
-- Existing search configuration classes.
-- SearchService.
-- Meilisearch request construction.
-- Hybrid Search execution.
-- Existing relevance thresholds.
-- Search diagnostics.
-- Document-level result aggregation.
+- EnsureIndexAsync or equivalent.
+- ConfigureAsync or equivalent.
+- Searchable attributes.
+- Filterable attributes.
+- Primary key configuration.
+- Embedder configuration.
+- Index schema checks.
 
-Determine:
+Apply index settings changes only when required.
 
-- Current effective semantic ratio.
-- Current effective ranking score threshold.
-- Whether Meilisearch receives the threshold.
-- Whether application-side filtering is already implemented.
-- Whether ranking scores are preserved in search responses.
-- Whether configuration overrides affect Production behavior.
+Ensure concurrent indexing operations do not repeatedly trigger identical configuration updates.
 
-Reuse existing configuration properties where available.
+Preserve existing primary keys and index compatibility.
 
-Do not introduce duplicate settings for the same behavior.
+Do not trigger full reindexing unnecessarily.
 
-## 4. Configure a Minimum Ranking Score
+## 11. Preserve Indexing Idempotency
 
-Use Meilisearch native `rankingScoreThreshold` functionality.
+Ensure that temporary communication failures and task polling timeouts cannot create duplicate logical documents.
 
-The proposed configuration structure is:
+Verify:
 
-```json
-{
-  "Search": {
-    "Hybrid": {
-      "SemanticRatio": 0.5,
-      "RankingScoreThreshold": 0.6
-    }
-  }
-}
-```
+- Stable document IDs.
+- Stable or correctly replaceable chunk IDs.
+- Consistent normalized source identities.
+- Correct update semantics.
+- Correct chunk replacement.
+- Retry safety.
+- Concurrent crawl behavior.
+- Incremental indexing.
 
-Adapt this structure to the existing configuration architecture.
+Before retrying an operation whose outcome is unknown, attempt to reconcile its original task status.
 
-Requirements:
+Account for newer document updates so that delayed retries cannot overwrite newer indexed content.
 
-- Use 0.6 as the initial candidate for the default threshold.
-- Preserve the existing semantic ratio.
-- Allow administrators to override the threshold through supported application configuration mechanisms.
-- Use the same default in Development and Production.
-- Apply the threshold specifically to Hybrid Search.
-- Do not change Keyword Search behavior.
+Do not generate a new logical document ID for every indexing attempt.
 
-The final default must be validated against representative search queries before release.
+Do not conceal duplicate stored records through UI-only filtering.
 
-If the existing threshold is already higher than the proposed value, investigate the actual score distribution and request serialization instead of lowering it.
+## 12. Correct Crawl Job Status
 
-## 5. Configuration Validation
+The crawl job must not report a confirmed successful indexing result before the required indexing tasks have succeeded.
 
-Validate that the ranking score threshold is:
+Similarly, it must not report a confirmed indexing failure solely because task polling timed out.
 
-- A finite numeric value.
-- Greater than or equal to 0.0.
-- Less than or equal to 1.0.
+Use the existing job state model where possible.
 
-Use the existing options validation architecture.
+Distinguish:
 
-Invalid configuration must produce an actionable diagnostic.
+- Extracting documents.
+- Submitting indexing operations.
+- Waiting for indexing completion.
+- Completed.
+- Completed with confirmed errors.
+- Pending task reconciliation.
+- Canceled.
 
-A threshold of 0.0 must allow relevance-threshold filtering to be disabled for troubleshooting.
+If additional job states are necessary, implement them consistently across persistence, API responses, and the administration UI.
 
-Do not silently replace invalid configuration values with unrelated defaults.
+Display meaningful progress information.
 
-## 6. Apply the Threshold at the Search Engine Level
+Report successful, failed, and pending document counts separately where appropriate.
 
-Pass the configured threshold directly to Meilisearch.
+Do not display fabricated progress percentages.
 
-The following request illustrates the intended behavior:
+## 13. Administration Diagnostics
 
-```json
-{
-  "q": "Light",
-  "hybrid": {
-    "embedder": "<configured-embedder>",
-    "semanticRatio": 0.5
-  },
-  "rankingScoreThreshold": 0.6
-}
-```
+Provide sufficient diagnostics through the existing Jobs or System Status interface.
 
-Preserve the existing embedder name, semantic ratio, query vector handling, filters, pagination, distinct settings, highlighting, and cropping parameters.
+Include applicable information:
 
-Verify the actual serialized HTTP request.
+- Pending Meilisearch tasks.
+- Processing tasks.
+- Oldest pending task age.
+- Target index.
+- Task UID.
+- Actual task status.
+- Last observed status.
+- Confirmed indexing errors.
+- Pending reconciliation count.
 
-Do not assume that setting a property in the application configuration automatically applies it to Meilisearch.
+Reuse the existing administration UI and UX-3 design system.
 
-Prefer native search-engine filtering over application-side filtering.
+Do not expose API keys, credentials, or private document contents through diagnostics.
 
-Do not retrieve a page of results and remove low-scoring hits afterward as the primary implementation.
+Avoid introducing an unrelated monitoring subsystem.
 
-Filtering must remain compatible with document-level deduplication and pagination.
+## 14. Deterministic Regression Tests
 
-## 7. Preserve Existing Search Behavior
+Add controlled tests for the following scenarios.
 
-The change must not regress:
+### A. Immediate Success
 
-- Keyword Search.
-- Hybrid Search.
-- Search mode switching.
-- Search mode persistence.
-- Category filtering.
-- Document-level deduplication.
-- Pagination.
-- Query-aware snippets.
-- Keyword highlighting.
-- Clipboard actions.
-- Ordinary user search permissions.
+Submit an indexing task that succeeds normally.
 
-Documents containing relevant exact keyword matches must remain discoverable.
+Verify that the document is marked as successfully indexed.
 
-Documents without literal keyword matches must remain eligible for retrieval when their semantic relevance is sufficiently high.
+### B. Delayed Success
 
-Do not silently fall back to Keyword Search when all Hybrid Search results are below the threshold.
-
-A zero-result Hybrid Search response is valid.
-
-## 8. Add Ranking Score Diagnostics
-
-Add or improve optional search diagnostics.
-
-The proposed configuration is:
-
-```json
-{
-  "Search": {
-    "Diagnostics": {
-      "LogRankingScores": false
-    }
-  }
-}
-```
-
-When enabled, request `showRankingScore` from Meilisearch where supported.
-
-Log bounded diagnostic information, including:
-
-- Selected search mode.
-- Index UID.
-- Effective semantic ratio.
-- Effective ranking score threshold.
-- Number of returned hits.
-- Number of unique documents.
-- Result rank.
-- Ranking score.
-- Representative document or chunk identifier.
-- Search duration.
-
-Optionally support `showRankingScoreDetails` for detailed development diagnostics.
-
-Do not enable detailed ranking diagnostics by default.
-
-Do not log credentials, complete embedding vectors, or full document content.
-
-Avoid logging sensitive search queries and source paths by default.
-
-Do not expose ranking scores in the normal search result UI.
-
-Ranking scores are relevance measures, not calibrated probabilities or confidence percentages.
-
-## 9. Evaluate the Default Threshold
-
-Evaluate at least the following threshold values:
-
-- Current effective threshold.
-- 0.0
-- 0.4
-- 0.5
-- 0.6
-- 0.7
-- 0.8
-
-Keep all other search parameters unchanged during the comparison.
-
-Use representative technical queries, including:
-
-- Light
-- Light Probe
-- Global Illumination
-- Shader
-- Shadow Map
-- GPU
-- Render Target
-- 間接照明
-- 光源
-- 影の描画
-
-Include exact technical identifiers, short keyword queries, Japanese queries, and natural-language queries.
-
-Include deliberately unrelated documents in the evaluation corpus.
-
-For each threshold, record:
-
-- Returned document count.
-- Relevant document count.
-- Irrelevant document count.
-- Precision at 5 and 10.
-- Recall against the labeled evaluation corpus.
-- Relevant semantic matches excluded by the threshold.
-- Search latency.
-
-Do not evaluate search quality solely by result count.
-
-Select a default that provides a reasonable balance between precision and recall, with preference given to precision for ordinary technical searches.
-
-Do not overfit the threshold exclusively to the `Light` query.
-
-## 10. Investigate Embedding Score Distribution
-
-Lantern uses a local multilingual embedding model.
-
-Inspect the observed score distribution for:
-
-- Clearly relevant documents.
-- Partially relevant documents.
-- Unrelated documents.
-- Very short documents.
-- Long technical documents.
-- English documents.
-- Japanese documents.
-
-Determine whether low-relevance results receive unexpectedly high ranking scores.
-
-Inspect any existing Meilisearch embedder `distribution` configuration.
-
-Do not assume that raw cosine similarity and Meilisearch ranking scores are interchangeable.
-
-Do not modify embedding distribution settings during this phase unless measurements demonstrate that threshold adjustment alone is insufficient.
-
-Do not change the embedding model.
-
-Do not regenerate existing document embeddings solely to adjust the query-time relevance threshold.
-
-Document any recommended future score calibration separately.
-
-## 11. Preserve Pagination and Result Counts
-
-Ensure that relevance filtering occurs consistently before final result pagination.
+Simulate a task that remains enqueued or processing beyond the initial observation deadline and subsequently succeeds.
 
 Verify that:
 
-- Page sizes represent eligible unique documents.
-- Low-scoring documents do not appear on subsequent pages.
-- Document-level deduplication remains correct.
-- Result counts do not misleadingly include excluded documents.
-- Empty result pages are handled correctly.
-- Category filtering remains consistent.
+- The task is not incorrectly marked as failed.
+- Its UID is retained.
+- The operation is reconciled successfully.
+- The document is not submitted again unnecessarily.
 
-Preserve the existing distinction between exact and estimated result counts.
+Use a controlled clock or shortened test deadlines rather than requiring long-running unit tests.
 
-Do not implement UI-only relevance filtering.
+### C. Delayed Failure
 
-## 12. Automated Regression Tests
+Simulate a task that fails after the initial observation deadline.
 
-Add tests using the existing unit and integration test infrastructure.
+Verify that the actual Meilisearch error is eventually reported.
 
-Cover at least the following scenarios:
+### D. Temporary Communication Failure
 
-| Scenario | Expected Behavior |
-|---|---|
-| Default Hybrid configuration | Valid configured threshold applied |
-| Explicit threshold override | Override applied to search request |
-| Threshold 0.0 | Threshold filtering disabled |
-| Negative threshold | Configuration validation failure |
-| Threshold greater than 1.0 | Configuration validation failure |
-| Relevant keyword match | Remains discoverable |
-| Relevant semantic match | Remains discoverable above threshold |
-| Unrelated low-scoring document | Excluded |
-| Score equal to threshold | Included according to Meilisearch semantics |
-| All results below threshold | Valid empty result |
-| Keyword Search | Existing behavior preserved |
-| Multiple matching chunks | Correct document-level aggregation |
-| Pagination | No low-scoring results on later pages |
-| Diagnostics disabled | No verbose ranking score logs |
-| Diagnostics enabled | Bounded ranking score diagnostics |
-| Production release | Same default relevance policy |
+Simulate a temporary failure while retrieving task status.
 
-Use actual Meilisearch integration tests to verify native threshold behavior.
+Verify that:
 
-Use controlled embeddings or deterministic fixtures where necessary.
+- The indexing outcome remains unknown.
+- The original task identity is retained.
+- Polling or reconciliation resumes correctly.
+- Duplicate indexing requests are not generated.
 
-Avoid tests that depend on unstable rankings from arbitrary real-world documents.
+### E. Repeated Crawl
 
-## 13. Release Package Verification
+Crawl the same unchanged documents repeatedly.
 
-Verify the implementation using the actual published release package running in Production.
+Verify that logical document counts remain stable.
 
-Confirm that:
+### F. Application Restart
 
-- The configured threshold is included in distributed configuration.
-- Existing user configuration overrides are preserved.
-- Missing new configuration properties receive the validated application default.
-- Existing indexes remain usable.
-- No index rebuild is required for query-time threshold changes.
-- Keyword Search remains functional.
-- Hybrid Search returns fewer unrelated results.
-- Relevant semantic matches remain discoverable.
-- Query-aware highlighting continues to work.
+Restart Lantern while an indexing operation remains pending.
 
-Preserve the existing release smoke test workflow.
+Verify that the operation can be reconciled according to the supported recovery design.
 
-Do not force Development mode.
+### G. Settings Configuration
 
-## 14. Documentation
+Verify that unchanged index settings are not repeatedly submitted for every document.
 
-Update English and Japanese documentation and configuration examples.
+### H. Cancellation
 
-Explain:
+Cancel a crawl while indexing operations are pending.
 
-- The purpose of the Hybrid Search relevance threshold.
-- The accepted range of values.
-- The selected default value.
-- The distinction between semantic ratio and ranking score threshold.
-- How administrators can override the threshold.
-- How to enable ranking diagnostics.
-- How to evaluate the precision and recall trade-off.
-- Whether configuration changes require an application restart.
+Verify that submitted tasks are handled consistently and their actual outcomes are not misrepresented.
 
-Document that increasing the threshold may exclude useful semantic matches.
+## 15. Real Meilisearch Integration Tests
 
-Do not describe the ranking score as a probability of correctness.
+Use a real Meilisearch instance and isolated test indexes.
 
-## 15. Non-Goals
+Exercise the actual production crawler and indexing pipeline.
 
-The following items are outside the scope of this task:
+Include representative:
 
-- Embedding model replacement.
-- Mandatory reindexing.
-- Embedding regeneration.
-- Search ranking architecture redesign.
-- Query-dependent dynamic thresholds.
-- Cross-encoder reranking.
-- LLM-based result filtering.
-- New relevance controls in the normal search UI.
-- Document format exclusions.
+- PPT.
+- PPTX.
+- PDF.
+- XLS.
+- ODS.
+- Text documents.
 
-Do not blacklist filenames or file extensions to remove the reported unrelated documents.
+Run both keyword-only and embedding-enabled configurations where supported.
 
-Correct the underlying relevance filtering behavior.
+Verify:
 
-## 16. Acceptance Criteria
+- Initial crawl.
+- Repeated crawl.
+- Incremental crawl.
+- Newly added documents.
+- Modified documents.
+- Document count stability.
+- Chunk count stability.
+- Final Meilisearch task states.
+- Keyword Search visibility.
+- Hybrid Search visibility.
+- Duplicate-free document-level search results.
 
-The implementation is complete when:
+Do not manually seed the primary production-pipeline test documents into Meilisearch.
 
-1. Hybrid Search has a configurable minimum ranking score threshold.
-2. The default threshold is validated against representative technical queries.
-3. The threshold is passed to Meilisearch correctly.
-4. Low-relevance results are excluded.
-5. Relevant lexical and semantic matches remain discoverable.
-6. Keyword Search behavior remains unchanged.
-7. Deduplication, pagination, and highlighting remain functional.
-8. Ranking score diagnostics are available when enabled.
-9. Existing indexes do not require unnecessary rebuilding.
-10. Regression tests pass.
-11. The Production release package uses the intended default settings.
-12. English and Japanese documentation is updated.
+## 16. Performance Verification
 
-## 17. Implementation Report
+Record before-and-after measurements using the same test corpus and configuration.
 
-Provide a report containing:
+Include:
 
-- Previous effective relevance threshold.
-- Previous effective semantic ratio.
-- Selected default threshold.
-- Reasons for the selected value.
-- Actual Meilisearch request changes.
-- Before-and-after results for the `Light` query.
-- Ranking score measurements.
-- Precision and recall comparison.
-- Search latency comparison.
-- Modified files.
-- Regression test results.
-- Production verification results.
-- Remaining limitations.
+- Total crawl duration.
+- Document extraction duration.
+- Embedding duration.
+- Number of indexing requests.
+- Number of indexing tasks.
+- Number of index settings update tasks.
+- Maximum pending task count.
+- Maximum queue waiting time.
+- Indexing processing duration.
+- Number of confirmed failures.
+- Number of unresolved tasks.
+- Final document and chunk counts.
 
-Clearly distinguish measured results from assumptions.
+Do not claim a performance improvement without measured evidence.
+
+## 17. Release Package Verification
+
+Build the actual release package.
+
+Initialize Lantern in a clean test directory.
+
+Run the production crawler against representative document fixtures.
+
+Verify that:
+
+- Indexing tasks complete correctly.
+- Newly indexed documents become searchable.
+- Repeated crawling does not create duplicate logical documents.
+- Slow indexing tasks are handled correctly.
+- The administration UI reports meaningful task status.
+- Existing user configuration remains compatible.
+
+Preserve the recently corrected MCP and Preview implementations.
+
+## 18. Acceptance Criteria
+
+The task is complete only when:
+
+- The actual cause of the indexing timeouts has been identified.
+- Meilisearch task submission and completion are handled correctly.
+- A polling timeout is not misclassified as a confirmed indexing failure.
+- Unknown task outcomes are reconciled.
+- Existing indexes remain intact.
+- Newly crawled documents become searchable.
+- Repeated crawling does not create duplicate logical documents.
+- Unnecessary index configuration updates are eliminated if identified.
+- Crawl job status accurately reflects indexing progress.
+- Confirmed Meilisearch failures include actionable error information.
+- Keyword Search and Hybrid Search remain functional.
+- Automated regression tests pass.
+- The actual release package passes production-pipeline verification.
+
+## 19. Required Verification Report
+
+Provide:
+
+1. Exact root cause.
+2. Relevant Git changes.
+3. Actual Meilisearch task states.
+4. Indexing queue and processing measurements.
+5. Explanation of the previous 60-second timeout behavior.
+6. Corrected task lifecycle design.
+7. Retry and idempotency behavior.
+8. Before-and-after performance measurements.
+9. Modified files.
+10. Regression test failure before correction.
+11. Regression test success after correction.
+12. Real Meilisearch integration test results.
+13. Release package verification results.
+14. Remaining limitations.
+
+Do not report completion solely because the timeout has been increased or the error message no longer appears.
+
+The primary acceptance criterion is correct, reliable, and duplicate-free indexing under the actual production workload.

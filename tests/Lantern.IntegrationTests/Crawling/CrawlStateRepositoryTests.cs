@@ -282,6 +282,31 @@ public sealed class CrawlStateRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OlderTaskCannotOverwriteAConfirmedCrawl()
+    {
+        CrawlStateRepository repo = CreateRepo();
+        FileState state = new()
+        {
+            CrawlerId = Guid.NewGuid(),
+            CanonicalPath = @"C:\current.txt",
+            DocumentId = "current",
+            SyncStatus = CrawlSyncStatus.IndexingPending,
+            PendingMeilisearchTaskUid = 41
+        };
+        await repo.SaveAsync(state);
+        state.SyncStatus = CrawlSyncStatus.Indexed;
+        state.PendingMeilisearchTaskUid = null;
+        state.FileSize = 200;
+        await repo.SaveAsync(state);
+
+        Assert.False(await repo.TryResolvePendingIndexingAsync(state.Id, 41, "Old task failed"));
+        FileState persisted = Assert.IsType<FileState>(await repo.FindAsync(state.CrawlerId, state.CanonicalPath));
+        Assert.Equal(CrawlSyncStatus.Indexed, persisted.SyncStatus);
+        Assert.Equal(200, persisted.FileSize);
+        Assert.Null(persisted.LastError);
+    }
+
+    [Fact]
     public async Task FindPendingIndexingRespectsMaxCount()
     {
         Guid crawlerId = Guid.NewGuid();

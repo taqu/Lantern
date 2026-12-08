@@ -278,7 +278,7 @@ else if (_item != null)
     {
         <div class="alert alert-warning mt-3" role="dialog" aria-label="Delete confirmation">
             <p class="mb-1">Delete <strong>@def.Name</strong>?</p>
-            <p class="small mb-2">Previously indexed documents will remain searchable. Crawl state records will be removed from the database.</p>
+            <p class="small mb-2">Documents from this crawler will be removed from search results. The search index and job history are retained.</p>
             <button class="btn btn-danger btn-sm me-2" @onclick="ConfirmDeleteAsync" disabled="@_busy">Delete</button>
             <button class="btn btn-secondary btn-sm" @onclick="() => _confirmDelete = false">Cancel</button>
         </div>
