@@ -1,5 +1,17 @@
-﻿@page "/not-found"
+@page "/not-found"
 @layout MainLayout
 
-<h3>Not Found</h3>
-<p>Sorry, the content you are looking for does not exist.</p>
+<PageTitle>Not Found — Lantern</PageTitle>
+
+<div class="error-page">
+    <div class="error-card">
+        <div class="error-logo" aria-hidden="true">
+            <img src="/branding/lantern-symbol.svg" alt="" width="40" height="40" />
+        </div>
+        <h1 class="error-title">Page not found</h1>
+        <p class="error-body">The page you requested does not exist or may have been moved.</p>
+        <div class="error-actions">
+            <a href="/search" class="error-action-link">Go to search</a>
+        </div>
+    </div>
+</div>

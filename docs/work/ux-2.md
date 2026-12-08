@@ -1,0 +1,1591 @@
+# Lantern UX-2 — Hybrid Search Relevance Tuning and Quality Evaluation
+
+## 1. Objective
+
+Improve the relevance and precision of Lantern Hybrid Search while preserving its multilingual semantic retrieval capabilities.
+
+Lantern currently returns relevant technical documents for semantic queries, but also includes a substantial number of unrelated documents.
+
+Previous relevance threshold adjustments have not sufficiently resolved this issue.
+
+This phase must establish a measurable and reproducible search quality evaluation process, identify the causes of irrelevant retrieval, and determine appropriate default search settings based on empirical results.
+
+Do not treat the problem exclusively as a ranking score threshold issue.
+
+Validate the complete retrieval pipeline before introducing additional relevance filtering.
+
+Preserve Lantern's local, lightweight, and on-premises search architecture.
+
+## 2. Background and Reported Problem
+
+The following query has demonstrated excessive irrelevant Hybrid Search results:
+
+```text
+Light
+```
+
+Relevant retrieved passages include:
+
+```text
+間接光の概要
+光源から一度以上物体に反射して届く光
+大きな光源 小さな光源
+Wavelet Relighting
+LIT_NUM_ADDITIVE_LIGHTS_3
+```
+
+These results demonstrate useful multilingual and technical semantic retrieval.
+
+However, apparently unrelated passages are also returned:
+
+```text
+最後に 御清聴ありがとうございました
+動画:
+デモ デモ 2
+Libre Writer
+Libre Writer。れぶれらいたー
+test 無題１
+[Sheet1] R1: test 無題１
+Imagire Day 2009
+```
+
+Some unrelated passages are ranked above potentially relevant technical passages.
+
+This indicates that increasing the minimum ranking score alone may not fully resolve the problem.
+
+Investigate whether irrelevant results originate from:
+
+- Incorrect search request construction.
+- Ineffective relevance threshold configuration.
+- Incorrect embedding generation.
+- Poor embedding score calibration.
+- Excessive semantic retrieval weighting.
+- Low-information indexed chunks.
+- Noisy embedding input.
+- Incorrect representative chunk selection.
+- Incompatible stored and query embeddings.
+
+Do not classify an entire document as irrelevant solely because its displayed snippet appears unrelated.
+
+First verify that the displayed snippet corresponds to the actual retrieved chunk.
+
+## 3. Design Principles
+
+The implementation must follow these principles:
+
+- Prioritize precision for technical document search.
+- Preserve relevant exact keyword matches.
+- Preserve useful cross-language semantic retrieval.
+- Prefer measured configuration changes over arbitrary tuning.
+- Maintain document-level search result semantics.
+- Preserve the original document content.
+- Keep search latency low.
+- Avoid unnecessary runtime dependencies.
+- Avoid mandatory external AI services.
+- Maintain backward compatibility.
+- Preserve the existing Lantern search experience.
+- Keep all production relevance parameters configurable.
+- Do not optimize exclusively for the reported Light query.
+
+A Hybrid Search query returning zero relevant results is valid.
+
+Returning unrelated documents merely to fill a result page is undesirable.
+
+## 4. Implementation Stages
+
+Complete UX-2 through the following stages:
+
+| Stage | Purpose |
+|---|---|
+| UX-2.1 | Search pipeline verification |
+| UX-2.2 | Embedding correctness validation |
+| UX-2.3 | Relevance evaluation framework |
+| UX-2.4 | Semantic score calibration and threshold tuning |
+| UX-2.5 | Hybrid retrieval optimization |
+| UX-2.6 | Production integration and regression verification |
+
+Record the findings from each stage before proceeding to configuration changes that depend on those findings.
+
+If previously implemented functionality already satisfies a requirement, verify and reuse it rather than rewriting it.
+
+The previously defined embedding validation and relevance calibration work is included in this phase.
+
+# UX-2.1 — Search Pipeline Verification
+
+## 5. Inspect the Existing Implementation
+
+Inspect:
+
+- SearchService and related search services.
+- Meilisearch client integration.
+- MeilisearchIndexingService.
+- Hybrid Search request construction.
+- Keyword Search request construction.
+- Search configuration classes.
+- appsettings.json.
+- Environment-specific configuration.
+- Distributed release configuration.
+- Document indexing.
+- Chunk indexing.
+- Embedding generation.
+- Document-level deduplication.
+- Representative chunk selection.
+- Query-aware snippets implemented in UX-1.
+- Source location metadata.
+- Existing diagnostics.
+- Existing regression tests.
+
+Determine the actual effective values of:
+
+- Semantic ratio.
+- Ranking score threshold.
+- Embedder name.
+- Embedder source.
+- Embedder distribution configuration.
+- Search candidate limits.
+- Pagination settings.
+- Distinct settings.
+- Searchable attributes.
+
+Do not assume that configuration values are effective merely because they appear in appsettings.json.
+
+## 6. Verify Actual Meilisearch Requests
+
+Inspect the serialized HTTP requests generated by Lantern.
+
+Record the following parameters where applicable:
+
+- q
+- hybrid
+- embedder
+- semanticRatio
+- vector
+- rankingScoreThreshold
+- filter
+- attributesToSearchOn
+- distinct
+- matchingStrategy
+- limit
+- offset
+- page
+- hitsPerPage
+- showRankingScore
+- showRankingScoreDetails
+
+Verify that:
+
+- Hybrid Search uses the intended embedder.
+- The configured semantic ratio is applied.
+- The configured ranking score threshold is applied.
+- Production overrides do not unintentionally disable filtering.
+- Retry requests preserve relevance settings.
+- Fallback requests do not silently remove relevance thresholds.
+- Query vectors are generated using the intended model.
+- Keyword Search remains independent of embedding availability.
+
+Inspect the actual bundled Meilisearch version and .NET client capabilities.
+
+If the client library does not expose a required parameter, extend the existing integration using the smallest appropriate change.
+
+Do not replace the entire Meilisearch client unnecessarily.
+
+## 7. Establish Search Baselines
+
+Execute controlled searches against the same index and document population.
+
+Use identical filters, access restrictions, and comparable candidate limits.
+
+Evaluate:
+
+| Configuration | Semantic Ratio | Ranking Threshold |
+|---|---:|---:|
+| Keyword baseline | 0.0 | 0.0 |
+| Keyword-oriented Hybrid | 0.3 | 0.0 |
+| Balanced Hybrid | 0.5 | 0.0 |
+| Semantic-only baseline | 1.0 | 0.0 |
+| Current Production configuration | Current value | Current value |
+
+Where necessary, generate compatible query embeddings using the existing embedding service.
+
+Enable ranking score diagnostics.
+
+For every configuration, record:
+
+- Returned document identifiers.
+- Returned chunk identifiers.
+- Ranking order.
+- Ranking scores.
+- Ranking score details.
+- Raw hit count.
+- Unique document count.
+- Representative passages.
+- Source locations.
+- Search duration.
+
+Where supported, compare results with and without distinct processing in an isolated diagnostic environment.
+
+Do not modify the Production index solely to collect diagnostic information.
+
+Do not assume that semantic ratio represents a simple linear interpolation of keyword and cosine similarity scores. Verify the actual behavior of the bundled Meilisearch version.
+
+## 8. Verify Representative Chunk Selection
+
+Ensure that the displayed search snippet corresponds to the actual representative search hit.
+
+For each problematic result, inspect:
+
+- Canonical document identifier.
+- Retrieved chunk identifier.
+- Selected representative chunk identifier.
+- Raw indexed chunk content.
+- Embedding input text.
+- Ranking score.
+- Formatted content.
+- Source location.
+- Displayed search snippet.
+
+All representative passage information must correspond to the intended retrieved record.
+
+For example:
+
+```text
+Retrieved passage:
+Indirect illumination using light probes.
+
+Displayed passage:
+最後に 御清聴ありがとうございました
+```
+
+Such a discrepancy indicates a result mapping or presentation problem rather than necessarily a retrieval quality problem.
+
+Preserve the existing document-level ranking and deduplication behavior.
+
+Do not replace the representative matching passage with an arbitrary document preview.
+
+Preserve UX-1 highlighting and cropping.
+
+# UX-2.2 — Embedding Correctness Validation
+
+## 9. Verify the Active Embedding Model
+
+Lantern is expected to use the following local embedding model:
+
+```text
+granite-embedding-97m-multilingual-r2
+```
+
+The existing implementation uses a GGUF model through LlamaPure and llama.cpp.
+
+Inspect the actual loaded model.
+
+Record:
+
+- Model identifier.
+- Model revision.
+- Model file hash.
+- GGUF quantization type.
+- Architecture.
+- Tokenizer configuration.
+- Embedding dimensions.
+- Maximum supported context.
+- Effective context length.
+- Pooling configuration.
+- Normalization configuration.
+- LlamaPure version.
+- llama.cpp version.
+
+Verify the model characteristics against the official model configuration and model card.
+
+Reference:
+
+https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2
+
+Expected characteristics to verify include:
+
+- ModernBERT architecture.
+- 384-dimensional embeddings.
+- CLS pooling.
+- Multilingual retrieval support.
+
+Do not assume that the configured filename proves that the correct model or model revision is loaded.
+
+## 10. Validate Embedding Inference
+
+Inspect the LlamaPure embedding implementation.
+
+Verify:
+
+- Correct encoder execution path.
+- Model-specific pooling behavior.
+- Tokenization.
+- Special token insertion.
+- CLS token placement.
+- Attention masks.
+- Input truncation.
+- Batch construction.
+- Output-token flags.
+- Embedding extraction.
+- Vector normalization.
+- Batch isolation.
+- Context reuse.
+- Concurrent request handling.
+
+Investigate the previously observed warnings:
+
+```text
+decode: cannot decode batches with this context
+(calling encode() instead)
+```
+
+```text
+init: embeddings required but some input tokens
+were not marked as outputs -> overriding
+```
+
+Determine whether these warnings indicate incorrect embedding generation or harmless internal fallback behavior.
+
+Do not change inference code solely to suppress warning messages.
+
+Verify actual embedding output correctness.
+
+If the model requires CLS pooling, do not substitute mean pooling without evidence that the substitution is appropriate.
+
+## 11. Implement a Reference Embedding Validation Utility
+
+Create a development-only utility that compares Lantern's embedding output with the official IBM model implementation.
+
+Suggested location:
+
+```text
+scripts/evaluation/
+    validate_embeddings.py
+```
+
+Adapt the location to existing repository conventions.
+
+The utility should support:
+
+1. Official Sentence Transformers inference.
+2. LlamaPure GGUF inference.
+3. Lantern Embedding Server HTTP inference.
+
+Use identical input strings and equivalent model-specific preprocessing.
+
+Do not introduce Python or Sentence Transformers as mandatory Lantern runtime dependencies.
+
+The reference implementation is for development and validation only.
+
+Compare:
+
+- Vector dimensions.
+- Finite numeric values.
+- Vector norms.
+- Repeated inference consistency.
+- Batched versus individual inference.
+- Query-to-document cosine similarity.
+- Similarity ranking.
+- English retrieval.
+- Japanese retrieval.
+- Cross-language retrieval.
+- Technical terminology retrieval.
+
+Allow reasonable numeric differences caused by GGUF quantization.
+
+Do not require exact floating-point equality.
+
+If embedding output spaces are not directly comparable across implementations, prioritize pairwise similarity and retrieval ranking comparisons.
+
+Document the selected comparison tolerances.
+
+## 12. Embedding Validation Fixtures
+
+Create deterministic test inputs.
+
+Include at least:
+
+```text
+Light
+Light Probe
+Directional Light
+Point Light
+Indirect illumination
+Global Illumination
+Wavelet Relighting
+間接光
+間接照明
+光源
+大きな光源 小さな光源
+```
+
+Include unrelated inputs:
+
+```text
+Libre Writer
+test 無題１
+最後に 御清聴ありがとうございました
+動画:
+デモ デモ 2
+Collision detection and rigid body simulation
+```
+
+Include technical identifiers:
+
+```text
+BRDF
+LTC
+SV_Position
+Texture2D
+RenderTarget
+LIT_NUM_ADDITIVE_LIGHTS_3
+```
+
+Include longer technical descriptions and multilingual passages.
+
+Verify that:
+
+- Relevant pairs generally receive higher similarity scores than unrelated pairs.
+- Distinct inputs do not incorrectly produce identical embeddings.
+- Batched inference does not mix outputs between input documents.
+- Empty or invalid inputs are handled correctly.
+- Non-finite and zero-length embeddings are rejected appropriately.
+- Repeated inference remains consistent within justified tolerances.
+
+If the official reference model exhibits similar retrieval limitations, report that finding instead of incorrectly attributing the issue to LlamaPure.
+
+# UX-2.3 — Relevance Evaluation Framework
+
+## 13. Create a Search Quality Evaluation Framework
+
+Introduce a reusable development tool for measuring Lantern search quality.
+
+Suggested structure:
+
+```text
+scripts/evaluation/
+    validate_embeddings.py
+    evaluate_search.py
+    compare_configurations.py
+    datasets/
+        relevance-v1.json
+    README.md
+```
+
+Generated evaluation reports should be stored outside version-controlled source directories or according to existing artifact conventions.
+
+The structure is illustrative.
+
+Reuse existing test and diagnostic infrastructure wherever possible.
+
+The evaluation framework must support:
+
+- Keyword Search.
+- Hybrid Search.
+- Semantic-only retrieval.
+- Multiple semantic ratios.
+- Multiple ranking score thresholds.
+- Optional distribution calibration.
+- Document-level evaluation.
+- Passage-level evaluation.
+- Ranking diagnostics.
+- Search latency measurement.
+- JSON or CSV report generation.
+
+Do not expose administrative credentials in generated reports.
+
+Do not use private Production documents as committed test fixtures.
+
+## 14. Evaluation Dataset Format
+
+Create a versioned relevance dataset containing queries, documents, passages, and relevance judgments.
+
+The following format is illustrative:
+
+```json
+{
+  "version": 1,
+  "queries": [
+    {
+      "id": "lighting-001",
+      "query": "Light",
+      "language": "en",
+      "category": "short-technical-query",
+      "judgments": [
+        {
+          "documentId": "lighting-guide",
+          "passageId": "lighting-guide-001",
+          "relevance": 3
+        },
+        {
+          "documentId": "lens-design",
+          "passageId": "lens-design-003",
+          "relevance": 1
+        },
+        {
+          "documentId": "office-test",
+          "passageId": "office-test-001",
+          "relevance": 0
+        }
+      ]
+    }
+  ]
+}
+```
+
+Use graded relevance labels:
+
+| Grade | Meaning |
+|---:|---|
+| 0 | Irrelevant |
+| 1 | Weakly or indirectly related |
+| 2 | Relevant |
+| 3 | Highly relevant |
+
+Assign relevance judgments before evaluating candidate configurations.
+
+Distinguish between document-level relevance and passage-level relevance.
+
+An irrelevant passage from a relevant technical document must not automatically cause the entire document to be labeled irrelevant.
+
+## 15. Evaluation Query Categories
+
+Include representative queries covering Lantern's intended use cases.
+
+### Short Technical Queries
+
+```text
+Light
+Shader
+GPU
+BRDF
+LTC
+HLSL
+```
+
+### Multi-Word Technical Queries
+
+```text
+Light Probe
+Shadow Map
+Global Illumination
+Render Target
+Temporal Anti-Aliasing
+Shader Compilation
+```
+
+### Exact Technical Identifiers
+
+```text
+SV_Position
+Texture2D
+LIT_NUM_ADDITIVE_LIGHTS_3
+```
+
+### Japanese Queries
+
+```text
+光源
+間接照明
+影の描画
+球面収差
+動的オブジェクト
+```
+
+### Natural-Language Queries
+
+```text
+How to calculate indirect illumination for dynamic objects
+How to reduce artifacts in low-resolution lighting buffers
+動的オブジェクトの間接照明を計算する方法
+リアルタイムレンダリングにおける影の描画方法
+```
+
+Include unrelated documents and difficult negative examples.
+
+Include queries for which no relevant documents exist.
+
+Do not optimize exclusively for graphics-related terminology or the reported Light query.
+
+Where practical, separate tuning queries from held-out validation queries to reduce overfitting.
+
+## 16. Evaluation Metrics
+
+Calculate the following metrics where applicable:
+
+### Precision at K
+
+The proportion of the top K results judged relevant according to a documented relevance cutoff.
+
+Report at least:
+
+- Precision@5.
+- Precision@10.
+
+Document how queries returning fewer than K results are handled.
+
+### Recall
+
+The proportion of known relevant documents retrieved.
+
+Calculate recall against the labeled evaluation corpus.
+
+Do not claim corpus-wide recall when only a partial set of relevance judgments is available.
+
+### Mean Reciprocal Rank
+
+Measure how early the first relevant result appears.
+
+### Normalized Discounted Cumulative Gain
+
+Calculate:
+
+- nDCG@5.
+- nDCG@10.
+
+Use graded relevance judgments.
+
+### Additional Metrics
+
+Record:
+
+- Number of irrelevant results.
+- Number of relevant results.
+- Number of excluded relevant results.
+- Unique document count.
+- Duplicate document count.
+- Zero-result query count.
+- Query embedding latency.
+- Meilisearch execution latency.
+- End-to-end search latency.
+- Median latency.
+- P95 latency.
+
+Evaluate semantic retrieval separately from lexical retrieval.
+
+Do not compare configurations exclusively by total result count.
+
+## 17. Evaluation Reports
+
+Generate reproducible evaluation reports.
+
+Include:
+
+- Dataset version.
+- Application version.
+- Model identifier and revision.
+- Model file hash where available.
+- Meilisearch version.
+- LlamaPure version.
+- Effective search configuration.
+- Evaluation timestamp.
+- Query-level results.
+- Aggregate metrics.
+- Raw cosine similarity measurements.
+- Meilisearch ranking scores.
+- Relevant and irrelevant result counts.
+- Search latency measurements.
+
+Produce machine-readable JSON or CSV output.
+
+Provide a human-readable comparison summary.
+
+Keep reports bounded and avoid including sensitive indexed content or absolute source paths by default.
+
+# UX-2.4 — Semantic Score Calibration and Threshold Tuning
+
+## 18. Analyze Semantic Score Distribution
+
+Measure the actual score distributions produced by the active embedding model and Meilisearch.
+
+Collect separate distributions for:
+
+- Highly relevant passages.
+- Relevant passages.
+- Weakly related passages.
+- Irrelevant passages.
+- English passages.
+- Japanese passages.
+- Cross-language matches.
+- Short technical identifiers.
+- Low-information passages.
+- Longer technical passages.
+
+Measure both:
+
+1. Raw cosine similarity calculated directly from embedding vectors.
+2. Ranking scores returned by Meilisearch.
+
+Do not assume that these values are interchangeable.
+
+Record descriptive statistics, including:
+
+- Minimum.
+- Maximum.
+- Mean.
+- Standard deviation.
+- Median.
+- Relevant quantiles.
+
+Determine whether unrelated passages systematically receive high scores.
+
+Determine whether the score distributions overlap substantially.
+
+Distinguish between poor ranking separation and poor absolute score calibration.
+
+If irrelevant passages consistently rank above relevant passages, a global score threshold alone cannot fully correct the problem.
+
+## 19. Evaluate Embedder Distribution Calibration
+
+Inspect the native Meilisearch embedder distribution configuration.
+
+Reference:
+
+https://www.meilisearch.com/blog/fixing-hybrid-search
+
+The conceptual configuration is:
+
+```json
+{
+  "distribution": {
+    "mean": 0.7,
+    "sigma": 0.2
+  }
+}
+```
+
+These values are illustrative only.
+
+Do not adopt them as Granite Embedding defaults without measurement.
+
+Verify:
+
+- Whether the bundled Meilisearch version supports distribution calibration.
+- The exact supported parameter semantics.
+- The accepted parameter ranges.
+- The relationship between distribution settings and semantic ranking scores.
+- Compatibility with the configured embedder source.
+- Whether changing distribution settings triggers indexing tasks.
+- Whether existing vectors must be regenerated.
+
+Derive candidate calibration parameters from measured retrieval behavior.
+
+Evaluate the effects on:
+
+- Semantic score separation.
+- Hybrid result ordering.
+- Ranking score threshold effectiveness.
+- Lexical and semantic result balance.
+- Multilingual semantic retrieval.
+- Irrelevant result exclusion.
+
+Do not use score calibration to conceal incorrect embedding generation.
+
+If distribution calibration provides no measurable improvement, retain the simpler configuration.
+
+## 20. Implement Configurable Ranking Score Thresholds
+
+Use native Meilisearch ranking score threshold functionality.
+
+The conceptual application configuration is:
+
+```json
+{
+  "Search": {
+    "Hybrid": {
+      "RankingScoreThreshold": 0.6
+    }
+  }
+}
+```
+
+Reuse existing settings where available.
+
+Requirements:
+
+- Apply the effective threshold to Hybrid Search.
+- Preserve Keyword Search behavior.
+- Validate the configured range.
+- Reject non-finite values.
+- Preserve explicit administrator overrides.
+- Include the setting in distributed configuration.
+- Use consistent defaults in Development and Production.
+- Allow 0.0 to disable threshold-based exclusion for diagnostics.
+
+Use native search-engine filtering rather than filtering only the currently displayed page in the UI.
+
+The threshold must remain compatible with:
+
+- Document-level deduplication.
+- Pagination.
+- Category filtering.
+- Search result counts.
+- Query-aware snippets.
+
+## 21. Evaluate Threshold Candidates
+
+Evaluate at least:
+
+```text
+0.00
+0.40
+0.50
+0.60
+0.65
+0.70
+0.75
+0.80
+0.85
+0.90
+```
+
+Include the current effective Production threshold.
+
+Keep all other search parameters unchanged during each controlled comparison.
+
+For every threshold, record:
+
+- Precision@5.
+- Precision@10.
+- Recall.
+- MRR.
+- nDCG@10.
+- Relevant document count.
+- Irrelevant document count.
+- Excluded relevant documents.
+- Zero-result queries.
+- Search latency.
+
+Select a validated default threshold.
+
+Prefer higher precision for ordinary technical document searches while retaining useful multilingual semantic matches.
+
+Do not automatically select the highest threshold.
+
+Do not select a threshold solely because it removes all reported unrelated Light query results.
+
+If exact lexical matches are unexpectedly excluded by the Hybrid threshold, investigate the score semantics and retrieval behavior before selecting a final policy.
+
+# UX-2.5 — Hybrid Retrieval Optimization
+
+## 22. Evaluate Semantic Ratio
+
+After verifying embedding correctness and establishing score calibration, evaluate the semantic ratio.
+
+Use candidate values such as:
+
+```text
+0.0
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+1.0
+```
+
+Preserve the same evaluation dataset and relevance judgments.
+
+Evaluate query categories separately:
+
+- Single technical terms.
+- Multi-word technical phrases.
+- Exact identifiers.
+- Japanese queries.
+- Cross-language queries.
+- Natural-language queries.
+
+Short technical queries should prioritize exact terminology without unnecessarily sacrificing cross-language retrieval.
+
+Natural-language queries should retain useful semantic retrieval.
+
+Determine whether a fixed semantic ratio provides acceptable quality.
+
+Prefer a fixed ratio when it satisfies the requirements.
+
+Do not introduce dynamic semantic ratios merely because they are more sophisticated.
+
+## 23. Optional Query-Dependent Semantic Ratio
+
+Only evaluate query-dependent semantic ratios if a fixed ratio cannot achieve acceptable results across query categories.
+
+A possible strategy is:
+
+| Query Type | Retrieval Preference |
+|---|---|
+| Exact identifier | Strong lexical preference |
+| Short technical term | Lexical-oriented Hybrid |
+| Technical phrase | Balanced Hybrid |
+| Natural-language query | Greater semantic contribution |
+
+This table represents an evaluation hypothesis, not a mandatory implementation.
+
+If dynamic ratios are introduced:
+
+- Keep the classification deterministic.
+- Make behavior configurable.
+- Preserve the ability to use a fixed ratio.
+- Avoid language-specific character-count assumptions.
+- Evaluate English and Japanese queries independently.
+- Preserve technical identifiers.
+- Do not require LLM inference.
+- Measure improvements against held-out queries.
+
+Do not assume that short queries are always unsuitable for semantic retrieval.
+
+The query Light retrieving relevant Japanese passages is an important capability that must be preserved.
+
+## 24. Investigate Embedding Input Construction
+
+Inspect the actual text used to generate stored embeddings.
+
+Determine whether the input includes:
+
+- Chunk body.
+- Local section heading.
+- Slide title.
+- Document title.
+- Filename.
+- Absolute filesystem path.
+- Directory path.
+- File extension.
+- Category.
+- Source location.
+- Modification timestamp.
+- Other metadata.
+
+Evaluate whether metadata causes semantic noise.
+
+Use the following initial design policy as a candidate:
+
+| Field | Keyword Index | Embedding Input |
+|---|---|---|
+| Chunk body | Yes | Yes |
+| Section heading | Yes | Yes, when meaningful |
+| Slide title | Yes | Yes, when meaningful |
+| Document title | Yes | Evaluate |
+| Filename | Preserve existing behavior | Normally exclude |
+| Absolute filesystem path | Preserve existing behavior | Exclude |
+| Directory path | Preserve existing behavior | Exclude |
+| File extension | Filter or metadata | Exclude |
+| Category | Filter or metadata | Normally exclude |
+| Page or slide number | Metadata | Exclude |
+| Modification timestamp | Sort or metadata | Exclude |
+
+Do not remove metadata from the keyword index solely because it should not participate in semantic embedding generation.
+
+If Lantern generates vectors externally, inspect the actual application-side embedding input rather than assuming that Meilisearch document templates control it.
+
+Compare content-only and context-enriched embedding inputs experimentally.
+
+Do not change the production embedding input format without demonstrating a measurable benefit.
+
+## 25. Investigate Low-Information Chunks
+
+Analyze whether low-information chunks contribute disproportionately to irrelevant semantic results.
+
+Examples:
+
+```text
+最後に 御清聴ありがとうございました
+動画:
+デモ デモ 2
+```
+
+Potential low-information content includes:
+
+- Empty headings.
+- Closing remarks.
+- Presentation acknowledgements.
+- Video placeholders.
+- Demo placeholders.
+- Repeated boilerplate.
+- Repeated headers and footers.
+- Formatting artifacts.
+- Extraction artifacts.
+
+Do not exclude chunks solely because they contain few characters or tokens.
+
+Short technical passages may contain highly valuable information:
+
+```text
+BRDF
+LTC
+Light Probe
+SV_Position
+光源
+```
+
+If low-information filtering provides measurable improvements:
+
+- Use conservative content-based rules.
+- Preserve meaningful technical terms.
+- Preserve multilingual content.
+- Preserve original extracted content.
+- Preserve canonical document metadata.
+- Preserve source location metadata.
+- Preserve keyword discoverability.
+- Make the policy deterministic.
+- Verify compatibility with the bundled Meilisearch version.
+
+Evaluate whether records without semantic embeddings remain searchable through Keyword Search and Hybrid Search.
+
+Do not silently remove entire documents from the keyword index.
+
+Do not implement query-specific filename exclusions.
+
+## 26. Preserve Document-Level Retrieval Semantics
+
+Maintain one search result per canonical document.
+
+Relevance tuning must remain compatible with:
+
+- Native distinct processing, where applicable.
+- Application-side document aggregation.
+- Representative chunk selection.
+- Document-level ranking.
+- Pagination.
+- Estimated and exact result counts.
+
+Apply relevance filtering before final document-level pagination wherever supported.
+
+Do not filter low-scoring documents only after retrieving a displayed page.
+
+Avoid introducing duplicate documents on subsequent pages.
+
+Do not give longer documents an artificial advantage merely because they contain more chunks.
+
+Preserve the relationship between:
+
+- Retrieved chunk.
+- Ranking score.
+- Displayed snippet.
+- Source location.
+- Canonical document identity.
+
+## 27. Advanced Reranking Evaluation
+
+Cross-encoder reranking is not part of the default UX-2 implementation.
+
+If embedding validation, threshold tuning, score calibration, and semantic ratio optimization cannot provide acceptable relevance:
+
+- Document the remaining limitations.
+- Identify representative ranking failures.
+- Estimate potential benefits of reranking.
+- Estimate latency and memory costs.
+- Propose a separate follow-up phase.
+
+Do not introduce an additional mandatory model during UX-2.
+
+Do not use external LLM services to judge every search result.
+
+# UX-2.6 — Production Integration
+
+## 28. Application Configuration
+
+Reuse the existing Lantern configuration architecture.
+
+The conceptual configuration structure is:
+
+```json
+{
+  "Search": {
+    "Hybrid": {
+      "SemanticRatio": 0.5,
+      "RankingScoreThreshold": 0.6
+    },
+    "Diagnostics": {
+      "LogRankingScores": false,
+      "LogRankingScoreDetails": false
+    }
+  }
+}
+```
+
+The values 0.5 and 0.6 are initial evaluation candidates.
+
+They must not be treated as mandatory final defaults.
+
+Select the final values using the evaluation framework.
+
+If distribution configuration is introduced, integrate it into the existing embedder configuration model.
+
+Requirements:
+
+- Validate configuration values.
+- Preserve administrator overrides.
+- Preserve existing configuration compatibility.
+- Use consistent defaults in Development and Production.
+- Include the settings in release configuration.
+- Document configuration precedence.
+- Document whether changing a setting requires restarting Lantern.
+- Document whether changing a setting requires an indexing task.
+
+Do not introduce redundant configuration properties.
+
+Do not require ordinary users to adjust relevance settings before searching.
+
+## 29. Search Diagnostics
+
+Provide optional diagnostics suitable for investigating relevance problems.
+
+When enabled, record:
+
+- Search mode.
+- Index UID.
+- Effective embedder.
+- Effective semantic ratio.
+- Effective ranking score threshold.
+- Raw result count.
+- Unique document count.
+- Returned page count.
+- Representative chunk identifiers.
+- Result ranking scores.
+- Ranking score details, where requested.
+- Search execution duration.
+
+Example:
+
+```text
+[Search] Mode=Hybrid
+[Search] SemanticRatio=0.5
+[Search] RankingScoreThreshold=0.65
+[Search] RawHits=12 UniqueDocuments=6
+[Search] Rank=1 Score=0.9231 DocumentId=...
+[Search] Rank=2 Score=0.8814 DocumentId=...
+[Search] DurationMs=42
+```
+
+The numeric values are illustrative.
+
+Diagnostics must be disabled by default.
+
+Do not log:
+
+- API keys.
+- Administrator credentials.
+- Complete embedding vectors.
+- Complete indexed documents.
+- Sensitive absolute file paths by default.
+- Private search queries by default.
+
+Bound the number of diagnostic entries.
+
+Do not execute a second unfiltered query during ordinary search solely to obtain rejected result scores.
+
+Use the development evaluation utility when complete candidate analysis is required.
+
+## 30. Embedding Compatibility and Migration
+
+If embedding generation changes are required, determine whether existing stored vectors remain compatible.
+
+Potential incompatibilities include:
+
+- Model changes.
+- Model revision changes.
+- Tokenizer changes.
+- Pooling changes.
+- Embedding dimension changes.
+- Normalization changes.
+- Embedding input changes.
+- Quantization changes that materially affect compatibility.
+
+Do not mix incompatible query and document embeddings.
+
+Introduce or reuse an embedding compatibility fingerprint containing relevant generation parameters.
+
+If regeneration is required:
+
+- Provide a controlled administrative migration workflow.
+- Preserve canonical document identifiers.
+- Preserve extracted text.
+- Preserve crawler definitions.
+- Preserve source metadata.
+- Preserve document access policies.
+- Avoid unnecessary recrawling when extracted text is available.
+- Preserve Keyword Search availability wherever practical.
+- Prevent Hybrid Search from silently using incompatible vector populations.
+
+Do not automatically delete existing Production indexes.
+
+Do not automatically regenerate all embeddings merely because Lantern is upgraded.
+
+If only query-time thresholds or semantic ratios change, do not regenerate embeddings.
+
+Report the exact migration requirements.
+
+## 31. Preserve Existing UX Features
+
+UX-2 must not regress:
+
+- UX-1 query-aware snippets.
+- Keyword highlighting.
+- Representative semantic passages.
+- Source location metadata.
+- Document-level deduplication.
+- Search mode selection.
+- Search mode persistence.
+- Category filtering.
+- Pagination.
+- Result counts.
+- Product branding.
+- Light, Dark, and System themes.
+- Document Access API.
+- Copy Path.
+- Copy Dir.
+- Copy URL.
+- English and Japanese localization.
+
+Do not introduce numerical relevance scores into the normal search result UI.
+
+Do not fabricate semantic highlights or relevance explanations.
+
+Do not redesign unrelated UI components.
+
+## 32. Performance Requirements
+
+Preserve Lantern's local and lightweight search architecture.
+
+Measure:
+
+- Query embedding generation latency.
+- Meilisearch execution latency.
+- Search service processing latency.
+- End-to-end search latency.
+- Median and P95 latency.
+- Meilisearch request count.
+- Retrieved candidate count.
+- Memory consumption where practical.
+
+Avoid:
+
+- One additional search request per displayed document.
+- Runtime LLM-based relevance evaluation.
+- Mandatory cross-encoder inference.
+- Unbounded candidate retrieval.
+- Unnecessary model loading.
+- Duplicate query embedding generation.
+- Unnecessary embedding regeneration.
+- Excessive diagnostic logging.
+
+Compare the final implementation with the established baseline under equivalent conditions.
+
+Report any measurable regression and explain its cause.
+
+## 33. Automated Regression Tests
+
+Add regression tests using existing unit, integration, and release test infrastructure.
+
+### Search Request Tests
+
+Verify:
+
+- Default semantic ratio.
+- Explicit semantic ratio overrides.
+- Default ranking score threshold.
+- Explicit threshold overrides.
+- Threshold value of zero.
+- Invalid numeric settings.
+- Correct embedder selection.
+- Production configuration.
+- Threshold preservation during retries.
+
+### Embedding Tests
+
+Verify:
+
+- Expected embedding dimensions.
+- Finite vector values.
+- Valid vector norms.
+- Correct pooling behavior.
+- Deterministic repeated inference within documented tolerances.
+- Batch consistency.
+- English retrieval.
+- Japanese retrieval.
+- Cross-language retrieval.
+- Invalid input handling.
+
+### Search Relevance Tests
+
+Verify:
+
+- Exact technical keyword matches.
+- Relevant semantic matches.
+- Cross-language retrieval.
+- Controlled irrelevant result exclusion.
+- Meaningful short technical passages.
+- Low-information passage handling.
+- Zero-result queries.
+- Configurable thresholds.
+- Configurable semantic ratios.
+
+### Document-Level Tests
+
+Verify:
+
+- No duplicate source documents.
+- Correct representative chunk.
+- Correct source location.
+- Correct snippet selection.
+- Consistent pagination.
+- Accurate result count semantics.
+
+### Compatibility Tests
+
+Verify:
+
+- Existing Keyword Search behavior.
+- Search without an available embedding server.
+- Existing document indexes.
+- Existing crawler definitions.
+- Existing configuration overrides.
+- Embedding compatibility handling.
+- Document Access API behavior.
+- Existing clipboard operations.
+
+Use actual Meilisearch integration tests to verify search-engine-specific relevance behavior.
+
+Use deterministic controlled vectors for CI tests where appropriate.
+
+Do not require downloading the official reference model during every ordinary unit test execution.
+
+Keep full embedding reference comparisons in a dedicated validation workflow.
+
+## 34. Production Release Verification
+
+Verify the actual published Lantern release packages.
+
+Test Windows and Linux using the existing release infrastructure.
+
+Do not force:
+
+```text
+ASPNETCORE_ENVIRONMENT=Development
+```
+
+Verify:
+
+1. The expected embedding model is loaded.
+2. The configured pooling behavior is correct.
+3. Query embeddings are compatible with stored document embeddings.
+4. The effective semantic ratio is applied.
+5. The effective ranking score threshold is applied.
+6. Relevant English documents remain discoverable.
+7. Relevant Japanese documents remain discoverable.
+8. Cross-language semantic retrieval remains functional.
+9. Controlled unrelated documents are excluded.
+10. Representative passages correspond to actual retrieved chunks.
+11. Keyword Search remains functional.
+12. Search result deduplication remains correct.
+13. Existing UX features remain functional.
+14. Existing configuration overrides are preserved.
+15. Search performance remains acceptable.
+
+Preserve existing release smoke tests.
+
+Add bounded deterministic relevance tests where practical.
+
+Do not make release publication dependent on unstable semantic rankings from uncontrolled external datasets.
+
+Do not weaken existing release validation.
+
+## 35. Documentation Updates
+
+Update English and Japanese documentation.
+
+Include:
+
+- Hybrid Search relevance configuration.
+- Semantic ratio.
+- Ranking score threshold.
+- Semantic score distribution.
+- Embedder distribution calibration, if implemented.
+- Embedding compatibility.
+- Search quality evaluation utilities.
+- Ranking diagnostics.
+- Configuration examples.
+- Troubleshooting irrelevant search results.
+- Re-embedding requirements.
+- Known limitations of short semantic queries.
+
+Document the empirical basis for selected defaults.
+
+Explain that ranking scores are not probabilities of correctness.
+
+Explain that raw cosine similarity and Meilisearch ranking scores may have different meanings and scales.
+
+Document how administrators can evaluate and adjust relevance settings for their own document collections.
+
+## 36. Non-Goals
+
+The following items are outside the scope of UX-2:
+
+- Replacing Meilisearch.
+- Replacing Granite Embedding without supporting evidence.
+- Introducing mandatory cross-encoder reranking.
+- Introducing LLM-based result filtering.
+- Retrieval-Augmented Generation chat.
+- External AI inference services.
+- Search UI redesign.
+- Document Access API redesign.
+- Authentication architecture changes.
+- Query-specific filename blacklists.
+- Mandatory index rebuilding.
+- Automatic deletion of production indexes.
+- Unnecessary embedding regeneration.
+
+Keep the implementation focused on measurable search quality improvements.
+
+## 37. Prohibited Workarounds
+
+Do not:
+
+- Disable semantic retrieval.
+- Replace Hybrid Search with Keyword Search.
+- Require Hybrid and Keyword Search to return identical results.
+- Arbitrarily raise the relevance threshold without evaluation.
+- Hide irrelevant results only in the UI.
+- Deduplicate using document titles alone.
+- Blacklist the reported test documents.
+- Remove meaningful short technical chunks.
+- Exclude Japanese content using inappropriate length heuristics.
+- Fabricate relevance scores.
+- Suppress embedding warnings without investigation.
+- Mix incompatible embedding populations.
+- Introduce administrator credentials into ordinary search requests.
+- Add mandatory cloud dependencies.
+- Force Development mode.
+- Disable release regression tests.
+
+## 38. Acceptance Criteria
+
+UX-2 is complete when:
+
+### Search Pipeline
+
+- [ ] Actual Meilisearch requests are verified.
+- [ ] Effective Production relevance settings are verified.
+- [ ] Representative chunks match displayed snippets and source locations.
+
+### Embedding Correctness
+
+- [ ] Active model metadata is verified.
+- [ ] Embedding dimensions are verified.
+- [ ] Pooling behavior is verified.
+- [ ] LlamaPure output is compared against the official reference implementation.
+- [ ] Query and document embedding compatibility is verified.
+- [ ] Historical inference warnings are investigated.
+
+### Search Quality Evaluation
+
+- [ ] A reusable relevance evaluation framework is available.
+- [ ] A versioned evaluation dataset is available.
+- [ ] English and Japanese queries are evaluated.
+- [ ] Technical identifiers are evaluated.
+- [ ] Raw cosine similarity distributions are measured.
+- [ ] Meilisearch ranking score distributions are measured.
+- [ ] Precision, recall, MRR, and nDCG are reported.
+
+### Relevance Improvements
+
+- [ ] The selected default threshold is justified by measurement.
+- [ ] The selected semantic ratio is justified by measurement.
+- [ ] Distribution calibration is evaluated.
+- [ ] Embedding input quality is evaluated.
+- [ ] Low-information chunk handling is evaluated.
+- [ ] Controlled unrelated Light query results are excluded.
+- [ ] Relevant multilingual lighting passages remain discoverable.
+- [ ] Held-out query evaluation does not reveal unacceptable relevance regressions.
+
+### Production Integration
+
+- [ ] Keyword Search behavior remains unchanged.
+- [ ] Existing document-level deduplication remains correct.
+- [ ] Existing UX-1 functionality remains correct.
+- [ ] Existing Document Access and clipboard functionality remains correct.
+- [ ] Existing configuration overrides remain supported.
+- [ ] Unnecessary re-embedding is avoided.
+- [ ] Search performance remains acceptable.
+- [ ] Automated regression tests pass.
+- [ ] Windows and Linux Production release verification succeeds.
+- [ ] English and Japanese documentation is updated.
+
+Do not report successful completion when irrelevant retrieval remains unexplained or essential validation has not been performed.
+
+## 39. Implementation Report
+
+Provide a final implementation report containing:
+
+### Executive Summary
+
+- Confirmed root causes.
+- Selected solution.
+- Main relevance improvements.
+- Remaining limitations.
+
+### Search Pipeline Analysis
+
+- Previous effective configuration.
+- Actual Meilisearch request parameters.
+- Representative chunk verification.
+- Document-level aggregation verification.
+
+### Embedding Validation
+
+- Active model metadata.
+- Pooling configuration.
+- Reference comparison results.
+- Inference warning investigation.
+- Embedding compatibility findings.
+
+### Relevance Evaluation
+
+- Dataset description.
+- Relevance judgment methodology.
+- Raw cosine similarity measurements.
+- Meilisearch ranking score measurements.
+- Threshold comparison.
+- Semantic ratio comparison.
+- Distribution calibration comparison.
+- Low-information chunk analysis.
+- Embedding input analysis.
+
+### Before-and-After Comparison
+
+Provide a table including:
+
+| Metric | Before | After |
+|---|---|---|
+| Precision@5 | Measured | Measured |
+| Precision@10 | Measured | Measured |
+| Recall | Measured | Measured |
+| MRR | Measured | Measured |
+| nDCG@10 | Measured | Measured |
+| Irrelevant results | Measured | Measured |
+| Median search latency | Measured | Measured |
+| P95 search latency | Measured | Measured |
+
+Provide the before-and-after ranked results for the reported Light query.
+
+### Implementation Details
+
+- Selected final configuration.
+- Modified files.
+- New development utilities.
+- Regression tests.
+- Configuration compatibility.
+- Migration requirements.
+- Re-embedding requirements.
+- Windows verification.
+- Linux verification.
+- Production release verification.
+- Documentation changes.
+
+### Follow-Up Recommendations
+
+Identify remaining relevance limitations.
+
+If further improvements require dynamic query-dependent retrieval, a different embedding model, or a reranker, propose these as separate implementation phases.
+
+Clearly distinguish measured findings, implementation decisions, assumptions, and untested scenarios.
+
+Never fabricate evaluation measurements.

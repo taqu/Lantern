@@ -10,10 +10,12 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     private MeilisearchClient? _client;
     private readonly MeilisearchOptions _options;
     private readonly ILogger<MeilisearchIndexingService> _logger;
+    private readonly string? _chunkIndex;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _initialized;
 
-    public MeilisearchIndexingService(IMeilisearchClientFactory clientFactory, MeilisearchOptions options, ILogger<MeilisearchIndexingService> logger)
+    public MeilisearchIndexingService(IMeilisearchClientFactory clientFactory, MeilisearchOptions options, ILogger<MeilisearchIndexingService> logger,
+        HybridSearchOptions? hybridOptions = null)
     {
         if (string.IsNullOrWhiteSpace(options.IndexName) || options.MaxDocumentsPerBatch <= 0 ||
             options.MaxPayloadBytesPerBatch < 2 || options.TaskTimeoutSeconds <= 0)
@@ -23,6 +25,7 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         _clientFactory = clientFactory;
         _options = options;
         _logger = logger;
+        _chunkIndex = hybridOptions?.ChunkIndexName;
     }
 
     public async Task WaitAsync(int taskUid, string operation, CancellationToken cancellationToken = default)
@@ -34,13 +37,64 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         try
         {
             result = await _client.WaitForTaskAsync(taskUid, timeoutMs: _options.TaskTimeoutSeconds * 1000d,
-                intervalMs: 100, cancellationToken: deadline.Token);
+                intervalMs: Math.Max(100, _options.TaskPollIntervalMilliseconds), cancellationToken: deadline.Token);
         }
         catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key") { throw new MeilisearchAuthenticationException(ex); }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} did not finish within {_options.TaskTimeoutSeconds} seconds. Its outcome is unknown.", ex); }
-        catch (MeilisearchTimeoutError ex) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} timed out. Its outcome is unknown.", ex); }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Meilisearch {operation}, task {taskUid}: the {_options.TaskTimeoutSeconds}-second observation window expired.", ex);
+        }
+        catch (MeilisearchTimeoutError ex) { throw new TimeoutException($"Meilisearch {operation}, task {taskUid} timed out.", ex); }
         if (result.Status != TaskInfoStatus.Succeeded)
             throw new InvalidOperationException($"Meilisearch {operation}, task {taskUid}: {result.Status}; {System.Text.Json.JsonSerializer.Serialize(result.Error)}");
+    }
+
+    public async Task WaitForCrawlTaskAsync(int taskUid, string operation, bool? passageTask,
+        Func<string, Task> observeStatus, CancellationToken cancellationToken)
+    {
+        MeilisearchClient client = _clientFactory.GetIndexingClient();
+        string? expectedIndex = passageTask switch { true => _chunkIndex, false => _options.IndexName, _ => null };
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(_options.TaskTimeoutSeconds));
+        try
+        {
+            while (true)
+            {
+                TaskResource result = await client.GetTaskAsync(taskUid, deadline.Token);
+                if (expectedIndex != null && result.IndexUid != expectedIndex)
+                    throw new IndexingTaskOutcomeUnknownException(
+                        $"Meilisearch task {taskUid} belongs to a different index. Verify the configured endpoint and restored task history.");
+                if (result.Status == TaskInfoStatus.Succeeded)
+                    return;
+                if (result.Status is TaskInfoStatus.Failed or TaskInfoStatus.Canceled)
+                    throw new IndexingTaskTerminalException(
+                        $"Meilisearch {operation}, task {taskUid}: {result.Status}. {DescribeCrawlTaskError(result)}",
+                        result.Status == TaskInfoStatus.Canceled);
+
+                await observeStatus(result.Status.ToString());
+                await Task.Delay(Math.Max(100, _options.TaskPollIntervalMilliseconds), deadline.Token);
+            }
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IndexingTaskOutcomeUnknownException($"Meilisearch {operation}, task {taskUid}: the {_options.TaskTimeoutSeconds}-second observation window expired.", ex);
+        }
+        catch (Exception ex) when (ex is MeilisearchTimeoutError or HttpRequestException or MeilisearchApiError or IOException or System.Text.Json.JsonException)
+        {
+            string reason = ex is MeilisearchApiError api ? api.Code : ex.GetType().Name;
+            throw new IndexingTaskOutcomeUnknownException($"Meilisearch {operation}, task {taskUid}: outcome unknown ({reason}).", ex);
+        }
+    }
+
+    internal static string DescribeCrawlTaskError(TaskResource task)
+    {
+        string? code = task.Error?.GetValueOrDefault("code")?.ToString();
+        if (code is not { Length: > 0 and <= 100 } ||
+            code.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_'))
+            return "Check this task in Meilisearch for details.";
+        return code == "vector_embedding_error"
+            ? $"{code}. Check the index embedder configuration and embedding service logs."
+            : $"{code}. Check this task in Meilisearch for details.";
     }
 
     private async Task EnsureCompatiblePrimaryKeyAsync(Meilisearch.Index index, string name, CancellationToken ct)

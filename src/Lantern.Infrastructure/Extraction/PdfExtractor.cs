@@ -48,6 +48,7 @@ public sealed class PdfExtractor : IDocumentExtractor
 
             List<ExtractedBlock> blocks = new List<ExtractedBlock>();
             int pageCount = pdf.NumberOfPages;
+            string?[]? pageLabels = PdfPageLabels.Read(pdf, pageCount);
 
             for (int pageNum = 1; pageNum <= pageCount; pageNum++)
             {
@@ -73,7 +74,9 @@ public sealed class PdfExtractor : IDocumentExtractor
                     foreach (string para in paragraphs)
                     {
                         if (!string.IsNullOrWhiteSpace(para))
-                            blocks.Add(new ExtractedBlock(BlockType.Paragraph, para.Trim(), PageNumber: pageNum));
+                            // Physical page index (1-based); pages without text are skipped without renumbering.
+                            blocks.Add(new ExtractedBlock(BlockType.Paragraph, para.Trim(), PageNumber: pageNum,
+                                PageLabel: pageLabels?[pageNum - 1]));
                     }
                 }
                 catch (Exception) { /* Skip pages that fail */ }

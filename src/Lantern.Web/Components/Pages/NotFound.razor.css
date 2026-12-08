@@ -1,0 +1,57 @@
+.error-page {
+    min-height: 60vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1rem;
+}
+
+.error-card {
+    max-width: 480px;
+    width: 100%;
+    text-align: center;
+    padding: 2.5rem 2rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+}
+
+.error-logo {
+    margin-bottom: 1.25rem;
+    opacity: 0.6;
+}
+
+.error-title {
+    font-size: var(--font-title-size);
+    font-weight: 600;
+    color: var(--text);
+    margin: 0 0 0.5rem;
+}
+
+.error-body {
+    color: var(--text-secondary);
+    font-size: var(--font-body-size);
+    margin: 0 0 1rem;
+}
+
+.error-actions {
+    margin-top: 1.25rem;
+}
+
+.error-action-link {
+    display: inline-block;
+    padding: 0.5rem 1.25rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-radius: var(--radius-md);
+    text-decoration: none;
+    font-size: var(--font-control-size);
+    font-weight: 500;
+}
+
+.error-action-link:hover {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+    text-decoration: none;
+}

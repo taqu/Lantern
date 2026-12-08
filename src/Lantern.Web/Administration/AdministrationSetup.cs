@@ -16,8 +16,15 @@ public static class AdministrationSetup
         string root = builder.Environment.IsDevelopment()
             ? Path.Combine(builder.Environment.ContentRootPath, "AppData")
             : PlatformDirectories.DefaultDataRoot;
-        string dbPath = Path.GetFullPath(builder.Configuration["Storage:DatabasePath"] ?? Path.Combine(root, "database", "lantern.db"), builder.Environment.ContentRootPath);
-        string keyPath = Path.GetFullPath(builder.Configuration["Storage:DataProtectionKeysPath"] ?? Path.Combine(root, "keys"), builder.Environment.ContentRootPath);
+        var deployment = PlatformDirectories.Resolved;
+        string defaultDbPath = builder.Environment.IsDevelopment()
+            ? Path.Combine(root, "database", "lantern.db")
+            : deployment.DatabaseFile;
+        string defaultKeyPath = builder.Environment.IsDevelopment()
+            ? Path.Combine(root, "keys")
+            : deployment.DataProtectionDirectory;
+        string dbPath = Path.GetFullPath(builder.Configuration["Storage:DatabasePath"] ?? defaultDbPath, builder.Environment.ContentRootPath);
+        string keyPath = Path.GetFullPath(builder.Configuration["Storage:DataProtectionKeysPath"] ?? defaultKeyPath, builder.Environment.ContentRootPath);
         string webRoot = Path.GetFullPath(builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot"));
         foreach (string? path in new[] { dbPath, keyPath })
             if (path.Equals(webRoot, StringComparison.OrdinalIgnoreCase) || path.StartsWith(webRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))

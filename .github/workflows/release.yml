@@ -142,6 +142,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Test startup configuration
+        run: python -B -m unittest discover -s source/scripts -p test_start_lantern.py
+
       - name: Cache Windows Meilisearch
         if: matrix.runtime == 'win-x64'
         uses: actions/cache@v4
@@ -209,10 +212,72 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # Desktop Helper packages are built independently of the server packages, from the same source.
+  helper-package:
+    name: Desktop Helper ${{ matrix.runtime }}
+    needs: qualify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-x64
+          - os: ubuntu-latest
+            runtime: linux-x64
+    env:
+      RELEASE_VERSION: ${{ needs.qualify.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.qualify.outputs.commit }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout qualified source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.qualify.outputs.commit }}
+          path: source
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: source/global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Package Windows x64 Helper
+        if: matrix.runtime == 'win-x64'
+        shell: pwsh
+        run: ./source/scripts/desktop-helper/Build-Package.ps1 -Version $env:RELEASE_VERSION -SourceRoot source -OutputDir artifacts/release
+
+      - name: Package Linux x64 Helper
+        if: matrix.runtime == 'linux-x64'
+        run: bash source/scripts/desktop-helper/build-package.sh "$RELEASE_VERSION" source artifacts/release
+
+      - name: Validate Helper package and checksum
+        run: >-
+          python scripts/validate_desktop_helper.py --version "${{ env.RELEASE_VERSION }}"
+          --runtime "${{ matrix.runtime }}" --commit "${{ env.RELEASE_COMMIT }}"
+
+      - name: Upload Helper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-helper-${{ matrix.runtime }}
+          path: |
+            artifacts/release/lantern-desktop-helper-${{ env.RELEASE_VERSION }}-${{ matrix.runtime }}.*
+          if-no-files-found: error
+          retention-days: 90
+
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [qualify, package]
+    needs: [qualify, package, helper-package]
     permissions:
       contents: write
     env:
@@ -243,8 +308,20 @@ jobs:
           name: release-linux-x64
           path: artifacts/release
 
+      - name: Download Desktop Helper artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-helper-*
+          merge-multiple: true
+          path: artifacts/release
+
       - name: Validate downloaded packages
         run: python scripts/validate_release.py --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT"
+
+      - name: Validate downloaded Desktop Helper packages
+        run: |
+          python -B -m unittest discover -s scripts -p test_validate_desktop_helper.py
+          python scripts/validate_desktop_helper.py --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT"
 
       - name: Verify draft destination
         shell: bash
@@ -280,10 +357,16 @@ jobs:
             artifacts/release/Lantern-${{ env.RELEASE_VERSION }}-win-x64.zip.sha256
             artifacts/release/Lantern-${{ env.RELEASE_VERSION }}-linux-x64.tar.gz
             artifacts/release/Lantern-${{ env.RELEASE_VERSION }}-linux-x64.tar.gz.sha256
+            artifacts/release/lantern-desktop-helper-${{ env.RELEASE_VERSION }}-win-x64.zip
+            artifacts/release/lantern-desktop-helper-${{ env.RELEASE_VERSION }}-win-x64.zip.sha256
+            artifacts/release/lantern-desktop-helper-${{ env.RELEASE_VERSION }}-linux-x64.tar.gz
+            artifacts/release/lantern-desktop-helper-${{ env.RELEASE_VERSION }}-linux-x64.tar.gz.sha256
           body: |
             Self-contained Windows x64 and Linux x64 packages with Meilisearch ${{ env.MEILISEARCH_VERSION }}.
             Verify the archive against its SHA-256 sidecar, extract it, and follow `docs/INSTALL.md`.
             The Granite GGUF model is a separate download for hybrid search.
+            The optional Lantern Desktop Helper (`lantern-desktop-helper-*`) is a separate per-user package for
+            opening authorized documents with local applications; see `docs/desktop-helper.md`. It is not code-signed.
 
       - name: Verify attached GitHub Release assets
         env:
@@ -292,3 +375,4 @@ jobs:
         run: |
           gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release.json
           python scripts/validate_release.py --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --github-release release.json
+          python scripts/validate_desktop_helper.py --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --github-release release.json

@@ -32,15 +32,27 @@ public static class LanternSetup
     /// </summary>
     public static async Task<string> RunPhase1Async(string[] args, string? portableConfig = null, CancellationToken ct = default)
     {
-        string dataRoot = Path.GetFullPath(GetArg(args, "--data-dir") ??
-            (portableConfig == null ? PlatformDirectories.DefaultDataRoot :
-                Path.Combine(Path.GetDirectoryName(portableConfig)!, "..", "data")));
-        bool showMasterKey = args.Contains("--show-master-key");
+        string? explicitDataDir = GetArg(args, "--data-dir");
         string configFile = portableConfig ?? PlatformDirectories.ProductionConfigFile;
+        string? newPortableRoot = portableConfig != null && !File.Exists(configFile)
+            ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(configFile)!, ".."))
+            : null;
+        string dataRoot = Path.GetFullPath(explicitDataDir ?? newPortableRoot ?? PlatformDirectories.DefaultDataRoot);
+        bool showMasterKey = args.Contains("--show-master-key");
 
-        string secretsDir = OperatingSystem.IsWindows() || portableConfig != null
+        string defaultSecretsDir = explicitDataDir != null || newPortableRoot != null
             ? Path.Combine(dataRoot, "secrets")
-            : "/etc/lantern/secrets";
+            : PlatformDirectories.DefaultSecretsDir;
+        string secretsDir = defaultSecretsDir;
+        bool migrateSecrets = OperatingSystem.IsWindows() && args.Contains("--migrate-windows-secrets");
+        JsonElement existingConfig = default;
+        if ((portableConfig != null || migrateSecrets) && File.Exists(configFile))
+        {
+            using JsonDocument config = JsonDocument.Parse(await File.ReadAllTextAsync(configFile, ct),
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            existingConfig = config.RootElement.Clone();
+            secretsDir = ReadPath(existingConfig, "SecretStore", "Directory", secretsDir);
+        }
 
         Console.WriteLine($"Lantern setup — data root: {dataRoot}");
 
@@ -51,16 +63,10 @@ public static class LanternSetup
         ApplySecretPermissions(secretsDir);
 
         // Generate Meilisearch master key if absent.
-        string masterKeyFile = Path.Combine(secretsDir, "meili-master-key.txt");
-        if (OperatingSystem.IsWindows() && args.Contains("--migrate-windows-secrets"))
+        string masterKeyFile = ReadPath(existingConfig, "MeilisearchProcess", "MasterKeyFile",
+            Path.Combine(defaultSecretsDir, "meili-master-key.txt"));
+        if (migrateSecrets)
         {
-            if (File.Exists(configFile))
-            {
-                using JsonDocument config = JsonDocument.Parse(await File.ReadAllTextAsync(configFile, ct),
-                    new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-                masterKeyFile = ReadPath(config.RootElement, "MeilisearchProcess", "MasterKeyFile", masterKeyFile);
-                secretsDir = ReadPath(config.RootElement, "SecretStore", "Directory", secretsDir);
-            }
             await SecretFile.MigrateWindowsSecretAsync(masterKeyFile, ct);
             foreach (string name in new[] { "meili-api-key", "meili-search-key", "meili-indexing-key", "meili-admin-key" })
                 await SecretFile.MigrateWindowsSecretAsync(Path.Combine(secretsDir, name + ".txt"), ct);
@@ -79,7 +85,8 @@ public static class LanternSetup
 
     private static string ReadPath(JsonElement config, string section, string key, string fallback)
     {
-        if (config.TryGetProperty(section, out var settings) && settings.TryGetProperty(key, out var property) &&
+        if (config.ValueKind == JsonValueKind.Object && config.TryGetProperty(section, out var settings) &&
+            settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty(key, out var property) &&
             !string.IsNullOrWhiteSpace(property.GetString()))
             return Path.GetFullPath(property.GetString()!, AppContext.BaseDirectory);
         return fallback;
@@ -240,18 +247,12 @@ public static class LanternSetup
 
     private static async Task EnsureDirectoriesAsync(string dataRoot, string secretsDir)
     {
-        string[] dirs = OperatingSystem.IsWindows()
+        // Legacy Linux: use the old /etc/lantern + /var/lib/lantern convention
+        bool isLegacyLinux = OperatingSystem.IsLinux()
+            && PlatformDirectories.Resolved.Mode == Lantern.Core.Deployment.DeploymentMode.Legacy;
+
+        string[] dirs = isLegacyLinux
             ? [
-                dataRoot,
-                Path.Combine(dataRoot, "config"),
-                Path.Combine(dataRoot, "database"),
-                Path.Combine(dataRoot, "meilisearch"),
-                Path.Combine(dataRoot, "keys"),
-                Path.Combine(dataRoot, "logs"),
-                Path.Combine(dataRoot, "backups"),
-                secretsDir,
-            ]
-            : [
                 "/etc/lantern",
                 secretsDir,
                 dataRoot,
@@ -260,6 +261,18 @@ public static class LanternSetup
                 Path.Combine(dataRoot, "keys"),
                 Path.Combine(dataRoot, "logs"),
                 Path.Combine(dataRoot, "backups"),
+            ]
+            : [
+                dataRoot,
+                Path.Combine(dataRoot, "config"),
+                Path.Combine(dataRoot, "data", "lantern"),
+                Path.Combine(dataRoot, "data", "meilisearch"),
+                Path.Combine(dataRoot, "logs"),
+                Path.Combine(dataRoot, "backups"),
+                Path.Combine(dataRoot, "temp"),
+                Path.Combine(dataRoot, "runtime"),
+                secretsDir,
+                Path.Combine(secretsDir, "data-protection"),
             ];
 
         foreach (string dir in dirs)
@@ -379,7 +392,7 @@ public static class LanternSetup
             {
                 ["Managed"] = true,
                 ["ExecutablePath"] = meiliExe,
-                ["DataDirectory"] = Path.Combine(dataRoot, "meilisearch"),
+                ["DataDirectory"] = Path.Combine(dataRoot, "data", "meilisearch"),
                 ["MasterKeyFile"] = masterKeyFile,
                 ["BindAddress"] = "127.0.0.1",
                 ["Port"] = 7700,
@@ -389,8 +402,8 @@ public static class LanternSetup
             },
             ["Storage"] = new JsonObject
             {
-                ["DatabasePath"] = Path.Combine(dataRoot, "database", "lantern.db"),
-                ["DataProtectionKeysPath"] = Path.Combine(dataRoot, "keys"),
+                ["DatabasePath"] = Path.Combine(dataRoot, "data", "lantern", "lantern.db"),
+                ["DataProtectionKeysPath"] = Path.Combine(secretsDir, "data-protection"),
             },
             ["Embedding"] = new JsonObject
             {

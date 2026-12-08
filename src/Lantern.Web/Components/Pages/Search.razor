@@ -1,24 +1,108 @@
 @page "/search"
 @rendermode InteractiveServer
 @implements IAsyncDisposable
+@using Lantern.Core.DocumentAccess
+@using Lantern.Core.DocumentPreview
 @using Lantern.Core.Search
 @using Lantern.Core.Administration
 @using Lantern.Infrastructure.Search
+@using Lantern.Web.Components.Search
+@using Lantern.Web.DocumentPreview
 @using Microsoft.Extensions.Options
 @inject ISearchService SearchService
+@inject IDocumentPreviewService PreviewService
+@inject IMatchingPassageService PassageService
+@inject ISimilarDocumentService SimilarDocsService
 @inject ISearchCategoryRepository CategoryRepo
 @inject NavigationManager Nav
 @inject IOptions<HybridSearchOptions> HybridOptions
+@inject IOptions<SearchAssistanceOptions> AssistanceOptions
+@inject ISearchSuggestionService SuggestionService
 @inject IServiceProvider Services
 @inject IJSRuntime JS
+@inject Lantern.Web.Desktop.DesktopLaunchService Desktop
+@inject Lantern.Core.Desktop.IDesktopSourceResolver DesktopSources
+@inject AntiforgeryStateProvider AntiforgeryState
 
-<PageTitle>Search — Lantern</PageTitle>
+<PageTitle>@(_submittedQuery.Length > 0 ? $"{_submittedQuery} \u2014 Lantern" : "Lantern")</PageTitle>
 
-<div class="search-page">
-    <header class="search-header">
-        <h1 class="search-brand">Lantern</h1>
+<div class="search-page @(_submittedQuery.Length > 0 ? "search-page--results" : "") @(_previewItem != null ? "search-page--preview" : "")">
+
+@if (_submittedQuery.Length == 0)
+{
+    <header class="search-hero">
+        <div class="search-hero-symbol" aria-hidden="true">
+            <img src="/branding/lantern-symbol.svg" alt="" width="52" height="52" />
+        </div>
+        <h1 class="search-hero-name">Lantern</h1>
+        <p class="search-hero-tagline">Illuminate your knowledge.</p>
     </header>
+}
 
+@if (_submittedQuery.Length > 0)
+{
+    <header class="search-compact-header">
+        <a href="/search" class="search-compact-logo" aria-label="Lantern home">
+            <img src="/branding/lantern-symbol.svg" alt="" width="28" height="28" aria-hidden="true" />
+            <span class="search-compact-name">Lantern</span>
+        </a>
+        <form @onsubmit="HandleSubmit" @onsubmit:preventDefault class="search-compact-form">
+            <div class="search-input-row">
+                <label for="search-input" class="visually-hidden">Search documents</label>
+                <input id="search-input"
+                       type="search"
+                       class="search-input"
+                       placeholder="Search documents..."
+                       @bind="_query"
+                       @bind:event="oninput"
+                       maxlength="500"
+                       autocomplete="off"
+                       aria-label="Search documents"
+                       role="combobox"
+                       aria-expanded="@(_isDropdownOpen ? "true" : "false")"
+                       aria-haspopup="listbox"
+                       aria-autocomplete="list"
+                       aria-controls="search-suggestion-listbox"
+                       aria-activedescendant="@ActiveDescendant"
+                       @onfocus="OnSearchInputFocus" />
+                <button type="submit" class="search-button" disabled="@_isLoading">
+                    @(_isLoading ? "Searching\u2026" : "Search")
+                </button>
+                <SearchSuggestionDropdown
+                    IsOpen="_isDropdownOpen"
+                    HistoryEntries="_historyEntries"
+                    Suggestions="_suggestions"
+                    SelectedIndex="_selectedSuggestionIndex"
+                    Prefix="_query.Trim()"
+                    ListboxId="search-suggestion-listbox"
+                    ShowHistoryControls="true"
+                    OnSelect="SelectSuggestion"
+                    OnRemoveHistory="RemoveHistoryEntry"
+                    OnClearHistory="ClearAllHistory" />
+            </div>
+            @if (HybridEnabled)
+            {
+                <div class="search-mode-row">
+                    <span class="search-mode-label">Mode:</span>
+                    <label class="search-mode-option">
+                        <input type="radio" name="search-mode" value="Keyword"
+                               checked="@(_searchMode == SearchMode.Keyword)"
+                               @onchange="@(() => ChangeMode(SearchMode.Keyword))" />
+                        Keyword
+                    </label>
+                    <label class="search-mode-option">
+                        <input type="radio" name="search-mode" value="Hybrid"
+                               checked="@(_searchMode == SearchMode.Hybrid)"
+                               @onchange="@(() => ChangeMode(SearchMode.Hybrid))" />
+                        Hybrid
+                    </label>
+                </div>
+            }
+        </form>
+    </header>
+}
+else
+{
     <section class="search-form-section">
         <form @onsubmit="HandleSubmit" @onsubmit:preventDefault>
             <div class="search-input-row">
@@ -31,10 +115,28 @@
                        @bind:event="oninput"
                        maxlength="500"
                        autocomplete="off"
-                       aria-label="Search documents" />
+                       aria-label="Search documents"
+                       role="combobox"
+                       aria-expanded="@(_isDropdownOpen ? "true" : "false")"
+                       aria-haspopup="listbox"
+                       aria-autocomplete="list"
+                       aria-controls="search-suggestion-listbox"
+                       aria-activedescendant="@ActiveDescendant"
+                       @onfocus="OnSearchInputFocus" />
                 <button type="submit" class="search-button" disabled="@_isLoading">
                     @(_isLoading ? "Searching\u2026" : "Search")
                 </button>
+                <SearchSuggestionDropdown
+                    IsOpen="_isDropdownOpen"
+                    HistoryEntries="_historyEntries"
+                    Suggestions="_suggestions"
+                    SelectedIndex="_selectedSuggestionIndex"
+                    Prefix="_query.Trim()"
+                    ListboxId="search-suggestion-listbox"
+                    ShowHistoryControls="true"
+                    OnSelect="SelectSuggestion"
+                    OnRemoveHistory="RemoveHistoryEntry"
+                    OnClearHistory="ClearAllHistory" />
             </div>
             @if (HybridEnabled)
             {
@@ -56,6 +158,7 @@
             }
         </form>
     </section>
+}
 
     @if (_categories.Count > 0 && !string.IsNullOrEmpty(_submittedQuery))
     {
@@ -84,11 +187,41 @@
     }
     else if (_response != null)
     {
+        <div class="search-layout @(_previewItem != null ? "search-layout--preview" : "")">
         <section class="search-results" aria-label="Search results">
             @if (_response.Items.Count == 0)
             {
-                <p class="search-noresults">@(_response.Page > 1 && _response.HasNextPage.HasValue
-                    ? "No documents on this page." : "No documents matched your search.")</p>
+                @if (_response.Page > 1 && _response.HasNextPage.HasValue)
+                {
+                    <p class="search-noresults">No documents on this page.</p>
+                }
+                else
+                {
+                    <div class="search-empty">
+                        <div class="search-empty-icon" aria-hidden="true">
+                            <img src="/branding/lantern-symbol-monochrome.svg" alt="" width="36" height="36" />
+                        </div>
+                        <p class="search-empty-heading">No results found</p>
+                        <p class="search-empty-hint">No documents matched <em>@_submittedQuery</em>. Try different keywords or switch search mode.</p>
+                        @if (ZeroResultAssistanceEnabled)
+                        {
+                            <div class="zero-result-assistance" role="group" aria-label="Recovery suggestions">
+                                @if (!string.IsNullOrEmpty(_activeCategory))
+                                {
+                                    <a class="zero-result-action" href="@BuildUrl(_submittedQuery, 1, _searchMode, null)">Search all categories</a>
+                                }
+                                @if (HybridEnabled && _searchMode == SearchMode.Keyword)
+                                {
+                                    <a class="zero-result-action" href="@BuildUrl(_submittedQuery, 1, SearchMode.Hybrid, _activeCategory)">Try Hybrid Search</a>
+                                }
+                                @if (HybridEnabled && _searchMode == SearchMode.Hybrid)
+                                {
+                                    <a class="zero-result-action" href="@BuildUrl(_submittedQuery, 1, SearchMode.Keyword, _activeCategory)">Try Keyword Search</a>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
             }
             else
             {
@@ -101,17 +234,28 @@
                     <p class="search-count">Showing @_response.Items.Count document@(_response.Items.Count == 1 ? "" : "s") on this page</p>
                 }
                 <ol class="result-list">
-                    @foreach (var item in _response.Items)
+                    @foreach (var (item, itemIndex) in _response.Items.Select((x, i) => (x, i)))
                     {
-                        <li class="result-item">
+                        bool isPreviewed = IsPreviewed(item);
+                        DocumentPreviewAvailability previewAvailability = PreviewService.GetAvailability(item);
+                        bool canPreview = previewAvailability == DocumentPreviewAvailability.Available;
+                        bool canExpand = PassageService.IsExpansionCandidate(item, _response.Context);
+                        bool expanded = canExpand && _expanded.Contains(item.Id);
+                        string passagesId = $"passages-{itemIndex}";
+                        <li class="result-item @(isPreviewed ? "result-item--selected" : "")">
                             <div class="result-title">
-                                @if (UrlValidator.IsSafeDisplayUrl(item.Url))
+                                @{
+                                    string? titleHref = item.DocumentAccess?.CanOpen == true
+                                        ? item.DocumentAccess.OpenUrl
+                                        : (UrlValidator.IsSafeDisplayUrl(item.Url) ? item.Url : null);
+                                }
+                                @if (titleHref != null)
                                 {
-                                    <a href="@item.Url" target="_blank" rel="noopener noreferrer">@(item.Title.Length > 0 ? item.Title : "(Untitled)")</a>
+                                    <a href="@titleHref" target="_blank" rel="noopener noreferrer">@if (item.TitleSegments is { Count: > 0 }) { foreach (var seg in item.TitleSegments) { if (seg.IsHighlighted) { <strong class="search-highlight">@seg.Text</strong> } else { @seg.Text } } } else { @(item.Title.Length > 0 ? item.Title : "(Untitled)") }</a>
                                 }
                                 else
                                 {
-                                    <span>@(item.Title.Length > 0 ? item.Title : "(Untitled)")</span>
+                                    <span>@if (item.TitleSegments is { Count: > 0 }) { foreach (var seg in item.TitleSegments) { if (seg.IsHighlighted) { <strong class="search-highlight">@seg.Text</strong> } else { @seg.Text } } } else { @(item.Title.Length > 0 ? item.Title : "(Untitled)") }</span>
                                 }
                             </div>
                             @if (UrlValidator.IsSafeDisplayUrl(item.Url))
@@ -143,7 +287,24 @@
                             <div class="result-footer">
                                 @if (!string.IsNullOrEmpty(item.DocumentType))
                                 {
-                                    <span class="result-type">@item.DocumentType</span>
+                                    <span class="result-meta">@item.DocumentType</span>
+                                }
+                                @if (item.SourceLocation != null)
+                                {
+                                    <SourceLocationLabel Location="item.SourceLocation" Url="@item.Url" Title="@item.Title"
+                                                         CanJump="canPreview" OnJump="@(() => OpenPreviewAsync(item))" />
+                                }
+                                else if (!string.IsNullOrEmpty(item.LocationLabel))
+                                {
+                                    <span class="result-meta">@item.LocationLabel</span>
+                                }
+                                @if (canPreview)
+                                {
+                                    <button class="copy-btn preview-btn @(isPreviewed ? "active" : "")" type="button"
+                                            aria-controls="document-preview" aria-expanded="@(isPreviewed ? "true" : "false")"
+                                            aria-label="@(isPreviewed ? $"Previewing {item.Title}" : $"Preview {item.Title}")"
+                                            @onclick="@(() => OpenPreviewAsync(item))"
+                                            @onclick:stopPropagation="true"><svg class="preview-btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M13 4v16" /></svg>@(isPreviewed ? "Previewing" : "Preview")</button>
                                 }
                                 @if (!SourcePathHelper.IsWebResult(item) && SourcePathHelper.GetCopyPath(item) is { } filePath)
                                 {
@@ -163,7 +324,50 @@
                                             @onclick="@(() => CopyToClipboard(webUrl, "URL copied."))"
                                             @onclick:stopPropagation="true">Copy URL</button>
                                 }
+                                @if (item.DocumentAccess?.CanDownload == true && item.DocumentAccess.DownloadUrl != null)
+                                {
+                                    <a class="copy-btn" href="@item.DocumentAccess.DownloadUrl" target="_blank" rel="noopener noreferrer" download aria-label="Download file">Download</a>
+                                }
+                                <DesktopDocumentActions DocumentId="@item.Id" Title="@item.Title" ChunkId="@item.RepresentativeChunkId" Operations="@_desktop.For(item)" />
+                                @if (canExpand)
+                                {
+                                    <button class="copy-btn passages-toggle @(expanded ? "active" : "")" type="button"
+                                            aria-expanded="@(expanded ? "true" : "false")" aria-controls="@passagesId"
+                                            aria-label="@($"{SourceLocationFormatter.Text(expanded ? "HideMatchingPassages" : "ShowMatchingPassages")}: {item.Title}")"
+                                            @onclick="@(() => TogglePassages(item))" @onclick:stopPropagation="true"><svg class="passages-toggle-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="@(expanded ? "m18 15-6-6-6 6" : "m6 9 6 6 6-6")" /></svg>@SourceLocationFormatter.Text(expanded ? "HideMatchingPassages" : "ShowMatchingPassages")</button>
+                                }
+                                @if (SimilarDocsService.IsAvailable(item, _response?.Context))
+                                {
+                                    bool simExpanded = _similarExpanded.Contains(item.Id);
+                                    string simId = $"similar-{itemIndex}";
+                                    <button class="copy-btn passages-toggle @(simExpanded ? "active" : "")" type="button"
+                                            aria-expanded="@(simExpanded ? "true" : "false")" aria-controls="@simId"
+                                            aria-label="@($"{SourceLocationFormatter.Text(simExpanded ? "HideSimilarDocuments" : "ShowSimilarDocuments")}: {item.Title}")"
+                                            @onclick="@(() => ToggleSimilar(item))" @onclick:stopPropagation="true">@SourceLocationFormatter.Text(simExpanded ? "HideSimilarDocuments" : "ShowSimilarDocuments")</button>
+                                }
                             </div>
+                            @if (!canPreview && (string.Equals(item.SourceType, "file", StringComparison.OrdinalIgnoreCase) ||
+                                (!SourcePathHelper.IsWebResult(item) && SourcePathHelper.GetCopyPath(item) is not null)))
+                            {
+                                <p class="result-preview-status">@(previewAvailability switch
+                                {
+                                    DocumentPreviewAvailability.Disabled => "Preview disabled by configuration",
+                                    DocumentPreviewAvailability.AccessRequired => "Preview requires crawler access",
+                                    DocumentPreviewAvailability.Unsupported => "Preview not supported for this file",
+                                    _ => "Preview metadata unavailable"
+                                })</p>
+                            }
+                            @if (expanded && _response.Context != null)
+                            {
+                                <MatchingPassageList @key="@($"{_response.Context.Id}:{item.Id}")" Item="item" Context="_response.Context" Id="@passagesId"
+                                                     InitialCount="PassageInitialCount" OnPreview="OpenPreviewAsync" Desktop="_desktop" />
+                            }
+                            @if (SimilarDocsService.IsAvailable(item, _response?.Context) && _similarExpanded.Contains(item.Id) && _response?.Context != null)
+                            {
+                                <SimilarDocumentsPanel @key="@($"sim:{_response.Context.Id}:{item.Id}")" Item="item"
+                                    CategoryId="@_activeCategory"
+                                    OnPreview="OpenPreviewAsync" InitialCount="@SimilarDocsInitialCount" />
+                            }
                         </li>
                     }
                 </ol>
@@ -194,10 +398,23 @@
                 </nav>
             }
         </section>
+        @if (_previewItem != null)
+        {
+            <DocumentPreviewPanel Item="_previewItem" Query="@_submittedQuery" OnClose="ClosePreviewAsync" OnCopy="CopyFromPreview" Desktop="_desktop" />
+        }
+        </div>
     }
     else if (!_isLoading)
     {
         <p class="search-hint">Enter a search query above to find documents.</p>
+    }
+
+    @if (!_desktop.IsEmpty && _desktopToken != null)
+    {
+        @* Configuration for desktop.js; the antiforgery token pairs with this circuit's cookie. *@
+        <div id="lantern-desktop" hidden data-endpoint="api/desktop/launch-tickets" data-token="@_desktopToken"
+             data-msg-requesting="@SourceLocationFormatter.Text("DesktopRequesting")" data-msg-requested="@SourceLocationFormatter.Text("DesktopRequested")"
+             data-msg-again="@SourceLocationFormatter.Text("DesktopLaunchAgain")" data-msg-failed="@SourceLocationFormatter.Text("DesktopFailed")"></div>
     }
 
     @if (_toastMessage != null)
@@ -210,6 +427,10 @@
 
 @code {
     private bool HybridEnabled => HybridOptions.Value.Enabled;
+    private bool AutocompleteEnabled => AssistanceOptions.Value.Enabled && AssistanceOptions.Value.Autocomplete.Enabled;
+    private bool ZeroResultAssistanceEnabled => AssistanceOptions.Value.Enabled && AssistanceOptions.Value.ZeroResultAssistance.Enabled;
+    private bool HistoryAllowed => AssistanceOptions.Value.History.Allowed;
+
     [SupplyParameterFromQuery(Name = "q")] public string? QueryParam { get; set; }
     [SupplyParameterFromQuery(Name = "page")] public int? PageParam { get; set; }
     [SupplyParameterFromQuery(Name = "category")] public string? CategoryParam { get; set; }
@@ -229,6 +450,118 @@
     private string? _toastMessage;
     private bool _toastIsError;
     private CancellationTokenSource? _toastCts;
+    private SearchPageItem? _previewItem;
+    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _similarExpanded = new(StringComparer.Ordinal);
+    private int PassageInitialCount => Services.GetService<IOptions<MatchingPassageOptions>>()?.Value.InitialPassageCount ?? 3;
+    private int SimilarDocsInitialCount => Services.GetService<IOptions<SimilarDocumentOptions>>()?.Value.InitialResultCount ?? 5;
+
+    private void TogglePassages(SearchPageItem item)
+    {
+        if (!_expanded.Remove(item.Id)) _expanded.Add(item.Id);
+    }
+
+    private void ToggleSimilar(SearchPageItem item)
+    {
+        if (!_similarExpanded.Remove(item.Id)) _similarExpanded.Add(item.Id);
+    }
+    private IJSObjectReference? _previewModule;
+    [CascadingParameter] private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthenticationStateTask { get; set; }
+    private Lantern.Web.Desktop.DesktopActionContext _desktop = Lantern.Web.Desktop.DesktopActionContext.None;
+    private string? _desktopToken;
+    private IJSObjectReference? _desktopModule;
+
+    // ── Autocomplete state ────────────────────────────────────────────────────
+
+    private List<SearchSuggestion> _suggestions = [];
+    private List<SearchHistoryEntry> _historyEntries = [];
+    private int _selectedSuggestionIndex = -1;
+    private bool _isDropdownOpen = false;
+    private CancellationTokenSource? _suggestionCts;
+    private IJSObjectReference? _assistanceModule;
+    private IJSObjectReference? _historyModule;
+    private DotNetObjectReference<Search>? _dotNetRef;
+    private bool _lastLayoutHadQuery = false;
+    private bool _historyEnabled = false;
+
+    private string HistoryStorageKey => "lantern.search-history.v1";
+
+    private string? ActiveDescendant =>
+        _isDropdownOpen && _selectedSuggestionIndex >= 0
+            ? $"search-suggestion-listbox-item-{_selectedSuggestionIndex}"
+            : null;
+
+    // ── Desktop context ───────────────────────────────────────────────────────
+
+    private async Task<Lantern.Web.Desktop.DesktopActionContext> LoadDesktopContextAsync(CancellationToken ct)
+    {
+        if (!Desktop.Options.Enabled) return Lantern.Web.Desktop.DesktopActionContext.None;
+        bool isAdministrator = AuthenticationStateTask != null
+            && (await AuthenticationStateTask).User.IsInRole(Lantern.Web.Administration.AdministratorAuthentication.Policy);
+        if (!Desktop.CanRequest(isAdministrator)) return Lantern.Web.Desktop.DesktopActionContext.None;
+        _desktopToken ??= AntiforgeryState.GetAntiforgeryToken()?.Value;
+        if (_desktopToken == null) return Lantern.Web.Desktop.DesktopActionContext.None;
+        try
+        {
+            return new(Desktop.AllowedOperations(), await DesktopSources.GetDesktopEnabledCrawlerIdsAsync(ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Lantern.Web.Desktop.DesktopActionContext.None;
+        }
+    }
+
+    // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Desktop module
+        if (!_desktop.IsEmpty && _desktopModule == null)
+        {
+            try
+            {
+                _desktopModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/desktop.js");
+                await _desktopModule.InvokeVoidAsync("install");
+            }
+            catch (JSDisconnectedException) { }
+        }
+
+        // Assistance module: reinstall when layout switches between home and results
+        // because Blazor re-renders the input element.
+        if (AutocompleteEnabled)
+        {
+            bool layoutHasQuery = _submittedQuery.Length > 0;
+            if (firstRender || layoutHasQuery != _lastLayoutHadQuery)
+            {
+                _lastLayoutHadQuery = layoutHasQuery;
+                await EnsureAssistanceModuleInstalledAsync();
+            }
+        }
+    }
+
+    private async Task EnsureAssistanceModuleInstalledAsync()
+    {
+        try
+        {
+            _assistanceModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/search-assistance.js");
+
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+
+            int debounceMs = AssistanceOptions.Value.Autocomplete.DebounceMilliseconds;
+            await _assistanceModule.InvokeVoidAsync("install", "search-input", _dotNetRef, debounceMs);
+
+            // History module loaded lazily on first install
+            if (HistoryAllowed && _historyModule == null)
+            {
+                _historyModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/search-history.js");
+                _historyEnabled = await LoadHistoryPreferenceAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { }
+    }
 
     private int? TotalPages => _response is { TotalHits: long totalHits, PageSize: > 0 }
         ? (int)Math.Ceiling((double)totalHits / _response.PageSize)
@@ -260,8 +593,11 @@
         }
 
         _cts?.Cancel();
+        _previewItem = null;
         _submittedQuery = "";
         _response = null;
+        _expanded.Clear();
+        _similarExpanded.Clear();
         _errorMessage = null;
         _isLoading = false;
     }
@@ -281,6 +617,20 @@
     {
         var q = _query.Trim();
         if (string.IsNullOrEmpty(q)) return;
+
+        // Close dropdown and cancel pending suggestion requests before submitting
+        CloseDropdown();
+        _suggestionCts?.Cancel();
+        if (_assistanceModule != null)
+        {
+            try { await _assistanceModule.InvokeVoidAsync("cancelDebounce"); }
+            catch (JSDisconnectedException) { }
+        }
+
+        // Record to browser-local history (only on explicit user submission)
+        string modeStr = _searchMode == SearchMode.Hybrid ? "hybrid" : "keyword";
+        _ = RecordHistoryEntryAsync(q, modeStr, _activeCategory);
+
         var url = BuildUrl(q, 1, _searchMode, _activeCategory);
         if (Nav.ToAbsoluteUri(url).AbsoluteUri == Nav.Uri)
             await ExecuteSearchAsync(q, 1, _searchMode, _activeCategory);
@@ -299,6 +649,9 @@
         _errorMessage = null;
         _submittedQuery = query;
         _response = null;
+        _expanded.Clear();
+        _similarExpanded.Clear();
+        _previewItem = null;
 
         try
         {
@@ -317,11 +670,14 @@
             }
 
             var filters = string.IsNullOrEmpty(category) ? null : new SearchFilters(CategoryKey: category);
-            var response = mode == SearchMode.Hybrid
+            var response = HybridEnabled
                 ? await SearchService.SearchChunksPageAsync(query, page, mode, filters, ct)
                 : await SearchService.SearchPageAsync(query, page, filters, ct);
             if (!ct.IsCancellationRequested)
+            {
+                _desktop = await LoadDesktopContextAsync(ct);
                 _response = response;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -343,6 +699,296 @@
             }
         }
     }
+
+    // ── Autocomplete ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Called by JS after the debounce delay fires with stable (non-composing) input.
+    /// </summary>
+    [JSInvokable]
+    public async Task OnSuggestionQueryDebounced(string value)
+    {
+        await InvokeAsync(async () =>
+        {
+            await FetchSuggestionsAsync(value.Trim());
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>
+    /// Called by JS for ArrowDown, ArrowUp, Escape, and Enter while the dropdown may be open.
+    /// </summary>
+    [JSInvokable]
+    public async Task OnSuggestionKeydown(string key)
+    {
+        await InvokeAsync(() =>
+        {
+            HandleSuggestionKeydown(key);
+            StateHasChanged();
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>
+    /// Called by JS after a 150 ms delay when the input loses focus (to allow suggestion clicks).
+    /// </summary>
+    [JSInvokable]
+    public Task OnSuggestionInputBlur()
+    {
+        return InvokeAsync(() =>
+        {
+            CloseDropdown();
+            StateHasChanged();
+        });
+    }
+
+    private void HandleSuggestionKeydown(string key)
+    {
+        int total = _historyEntries.Count + _suggestions.Count;
+        switch (key)
+        {
+            case "ArrowDown":
+                if (!_isDropdownOpen && total > 0)
+                {
+                    _isDropdownOpen = true;
+                    _selectedSuggestionIndex = 0;
+                }
+                else if (_isDropdownOpen && total > 0)
+                {
+                    _selectedSuggestionIndex = (_selectedSuggestionIndex + 1) % total;
+                }
+                break;
+            case "ArrowUp":
+                if (_isDropdownOpen && total > 0)
+                {
+                    _selectedSuggestionIndex = _selectedSuggestionIndex <= 0
+                        ? total - 1
+                        : _selectedSuggestionIndex - 1;
+                }
+                break;
+            case "Escape":
+                CloseDropdown();
+                break;
+            case "Enter":
+                if (_isDropdownOpen && _selectedSuggestionIndex >= 0)
+                {
+                    string? selectedText = GetSuggestionText(_selectedSuggestionIndex);
+                    if (!string.IsNullOrEmpty(selectedText))
+                    {
+                        _query = selectedText;
+                        CloseDropdown();
+                        _ = HandleSubmit();
+                    }
+                }
+                break;
+        }
+    }
+
+    private string? GetSuggestionText(int index)
+    {
+        if (index < _historyEntries.Count)
+            return _historyEntries[index].Query;
+        int suggIdx = index - _historyEntries.Count;
+        return suggIdx < _suggestions.Count ? _suggestions[suggIdx].Text : null;
+    }
+
+    private async Task FetchSuggestionsAsync(string prefix)
+    {
+        if (!AutocompleteEnabled) return;
+
+        // Always refresh history display (available without network round-trip)
+        await RefreshHistoryDisplayAsync(prefix);
+
+        var opts = AssistanceOptions.Value.Autocomplete;
+
+        // For index-derived suggestions, enforce minimum prefix length
+        if (string.IsNullOrEmpty(prefix) || prefix.Length < opts.MinimumQueryLength || prefix.Length > opts.MaxQueryCharacters)
+        {
+            _suggestions = [];
+            _isDropdownOpen = _historyEntries.Count > 0;
+            _selectedSuggestionIndex = -1;
+            return;
+        }
+
+        _suggestionCts?.Cancel();
+        using var cts = new CancellationTokenSource(opts.RequestTimeoutMilliseconds);
+        _suggestionCts = cts;
+
+        try
+        {
+            var results = await SuggestionService.GetSuggestionsAsync(
+                prefix, _activeCategory, opts.MaxSuggestions, cts.Token);
+
+            if (!cts.IsCancellationRequested)
+            {
+                _suggestions = [.. results];
+                _isDropdownOpen = _suggestions.Count > 0 || _historyEntries.Count > 0;
+                _selectedSuggestionIndex = -1;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            // Suggestion service failure must not break the search input
+            _suggestions = [];
+            _isDropdownOpen = _historyEntries.Count > 0;
+        }
+        finally
+        {
+            if (_suggestionCts == cts) _suggestionCts = null;
+        }
+    }
+
+    private async Task OnSearchInputFocus()
+    {
+        if (!AutocompleteEnabled) return;
+        // Show recent history when input is focused with empty query
+        await RefreshHistoryDisplayAsync(_query.Trim());
+        if (_historyEntries.Count > 0)
+        {
+            _isDropdownOpen = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task SelectSuggestion(string text)
+    {
+        _query = text;
+        CloseDropdown();
+        if (_assistanceModule != null)
+        {
+            try { await _assistanceModule.InvokeVoidAsync("cancelDebounce"); }
+            catch (JSDisconnectedException) { }
+        }
+        await HandleSubmit();
+    }
+
+    private async Task RemoveHistoryEntry(string query)
+    {
+        if (_historyModule == null) return;
+        try
+        {
+            await _historyModule.InvokeVoidAsync("removeEntry", HistoryStorageKey, query);
+            await RefreshHistoryDisplayAsync(_query.Trim());
+            _isDropdownOpen = _historyEntries.Count > 0 || _suggestions.Count > 0;
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task ClearAllHistory()
+    {
+        if (_historyModule == null) return;
+        try
+        {
+            await _historyModule.InvokeVoidAsync("clearHistory", HistoryStorageKey);
+            _historyEntries = [];
+            _isDropdownOpen = _suggestions.Count > 0;
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task RefreshHistoryDisplayAsync(string prefix)
+    {
+        if (!HistoryAllowed || !_historyEnabled || _historyModule == null)
+        {
+            _historyEntries = [];
+            return;
+        }
+
+        try
+        {
+            var opts = AssistanceOptions.Value.History;
+            var allEntries = await _historyModule.InvokeAsync<SearchHistoryEntry[]>(
+                "getHistory", HistoryStorageKey);
+
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now.AddDays(-opts.RetentionDays);
+
+            IEnumerable<SearchHistoryEntry> filtered = allEntries
+                .Where(e => !string.IsNullOrWhiteSpace(e.Query) && e.LastUsedAt >= cutoff);
+
+            if (!string.IsNullOrEmpty(prefix))
+                filtered = filtered.Where(e =>
+                    e.Query.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+
+            _historyEntries = filtered.Take(opts.MaxVisibleEntries).ToList();
+        }
+        catch
+        {
+            _historyEntries = [];
+        }
+    }
+
+    private void CloseDropdown()
+    {
+        _isDropdownOpen = false;
+        _selectedSuggestionIndex = -1;
+    }
+
+    private async Task RecordHistoryEntryAsync(string query, string mode, string? category)
+    {
+        if (!HistoryAllowed || !_historyEnabled || _historyModule == null) return;
+        var opts = AssistanceOptions.Value.History;
+        try
+        {
+            await _historyModule.InvokeVoidAsync("recordQuery",
+                HistoryStorageKey, query, mode, category, opts.MaxEntries, opts.RetentionDays);
+        }
+        catch { }
+    }
+
+    private async Task<bool> LoadHistoryPreferenceAsync()
+    {
+        if (_historyModule == null) return AssistanceOptions.Value.History.DefaultEnabled;
+        try
+        {
+            bool available = await _historyModule.InvokeAsync<bool>("isStorageAvailable");
+            if (!available) return false;
+            return AssistanceOptions.Value.History.DefaultEnabled;
+        }
+        catch { return false; }
+    }
+
+    // ── Preview ───────────────────────────────────────────────────────────────
+
+    private bool IsPreviewed(SearchPageItem item) =>
+        _previewItem != null && _previewItem.Id == item.Id && _previewItem.RepresentativeChunkId == item.RepresentativeChunkId;
+
+    private async Task OpenPreviewAsync(SearchPageItem item)
+    {
+        if (IsPreviewed(item)) return;
+        if (_previewItem == null)
+        {
+            try
+            {
+                _previewModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/preview.js");
+                await _previewModule.InvokeVoidAsync("rememberOpener");
+            }
+            catch (JSDisconnectedException) { }
+        }
+        _previewItem = item;
+    }
+
+    private async Task ClosePreviewAsync()
+    {
+        _previewItem = null;
+        StateHasChanged();
+        try
+        {
+            if (_previewModule != null)
+            {
+                await Task.Yield();
+                await _previewModule.InvokeVoidAsync("restoreFocus");
+            }
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    private Task CopyFromPreview(PreviewCopyRequest request) => CopyToClipboard(request.Text, request.SuccessMessage);
+
+    // ── Clipboard ─────────────────────────────────────────────────────────────
 
     private async Task CopyToClipboard(string text, string successMessage)
     {
@@ -382,6 +1028,8 @@
         catch (OperationCanceledException) { }
     }
 
+    // ── URL building ──────────────────────────────────────────────────────────
+
     private static string BuildUrl(string q, int page, SearchMode mode, string? category)
     {
         string modeParam = mode == SearchMode.Hybrid ? "hybrid" : "keyword";
@@ -389,13 +1037,32 @@
         return string.IsNullOrEmpty(category) ? url : $"{url}&category={Uri.EscapeDataString(category)}";
     }
 
+    // ── Disposal ──────────────────────────────────────────────────────────────
+
     public async ValueTask DisposeAsync()
     {
         _cts?.Cancel();
         _toastCts?.Cancel();
         _toastCts?.Dispose();
-        if (_clipboardModule is not null)
-            await _clipboardModule.DisposeAsync();
+        _suggestionCts?.Cancel();
+        _dotNetRef?.Dispose();
+        try
+        {
+            if (_assistanceModule != null)
+            {
+                try { await _assistanceModule.InvokeVoidAsync("uninstall"); } catch { }
+                await _assistanceModule.DisposeAsync();
+            }
+            if (_historyModule != null)
+                await _historyModule.DisposeAsync();
+            if (_clipboardModule is not null)
+                await _clipboardModule.DisposeAsync();
+            if (_previewModule is not null)
+                await _previewModule.DisposeAsync();
+            if (_desktopModule is not null)
+                await _desktopModule.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
     }
 
     private sealed class ClipboardResult

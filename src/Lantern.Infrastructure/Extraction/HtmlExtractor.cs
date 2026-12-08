@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using HtmlAgilityPack;
 using Lantern.Core.Extraction;
+using Lantern.Core.Search;
 
 namespace Lantern.Infrastructure.Extraction;
 
@@ -93,11 +94,11 @@ public sealed class HtmlExtractor : IDocumentExtractor
         string? currentSection = null;
 
         HtmlNode body = htmlDoc.DocumentNode.SelectSingleNode("//body") ?? htmlDoc.DocumentNode;
-        WalkNode(body, blocks, ref currentSection);
+        WalkNode(body, blocks, ref currentSection, new HeadingTracker());
         return blocks;
     }
 
-    private static void WalkNode(HtmlNode node, List<ExtractedBlock> blocks, ref string? currentSection)
+    private static void WalkNode(HtmlNode node, List<ExtractedBlock> blocks, ref string? currentSection, HeadingTracker headings)
     {
         foreach (HtmlNode? child in node.ChildNodes)
         {
@@ -116,7 +117,8 @@ public sealed class HtmlExtractor : IDocumentExtractor
                         if (!string.IsNullOrEmpty(text))
                         {
                             if (level <= 2) currentSection = text;
-                            blocks.Add(new ExtractedBlock(BlockType.Heading, text, SectionTitle: currentSection, HeadingLevel: level));
+                            headings.Enter(level, text, HeadingAnchor(child));
+                            blocks.Add(new ExtractedBlock(BlockType.Heading, text, SectionTitle: currentSection, HeadingLevel: level, HeadingPath: headings.Path, Anchor: headings.Anchor));
                         }
                         break;
                     }
@@ -125,7 +127,7 @@ public sealed class HtmlExtractor : IDocumentExtractor
                         string text = WebUtility.HtmlDecode(child.InnerText).Trim();
                         text = TextNormalizer.Normalize(text);
                         if (!string.IsNullOrWhiteSpace(text))
-                            blocks.Add(new ExtractedBlock(BlockType.Paragraph, text, SectionTitle: currentSection));
+                            blocks.Add(new ExtractedBlock(BlockType.Paragraph, text, SectionTitle: currentSection, HeadingPath: headings.Path, Anchor: headings.Anchor));
                         break;
                     }
                 case "ul":
@@ -140,14 +142,14 @@ public sealed class HtmlExtractor : IDocumentExtractor
                         }
                         string listText = sb.ToString().Trim();
                         if (!string.IsNullOrEmpty(listText))
-                            blocks.Add(new ExtractedBlock(BlockType.List, listText, SectionTitle: currentSection));
+                            blocks.Add(new ExtractedBlock(BlockType.List, listText, SectionTitle: currentSection, HeadingPath: headings.Path, Anchor: headings.Anchor));
                         break;
                     }
                 case "table":
                     {
                         string tableText = ExtractTableText(child);
                         if (!string.IsNullOrEmpty(tableText))
-                            blocks.Add(new ExtractedBlock(BlockType.Table, tableText, SectionTitle: currentSection));
+                            blocks.Add(new ExtractedBlock(BlockType.Table, tableText, SectionTitle: currentSection, HeadingPath: headings.Path, Anchor: headings.Anchor));
                         break;
                     }
                 case "div":
@@ -155,7 +157,7 @@ public sealed class HtmlExtractor : IDocumentExtractor
                 case "article":
                 case "main":
                     {
-                        WalkNode(child, blocks, ref currentSection);
+                        WalkNode(child, blocks, ref currentSection, headings);
                         break;
                     }
                 case "br":
@@ -165,13 +167,30 @@ public sealed class HtmlExtractor : IDocumentExtractor
                     {
                         string text = WebUtility.HtmlDecode(child.InnerText).Trim();
                         if (!string.IsNullOrWhiteSpace(text) && text.Length > 10)
-                            blocks.Add(new ExtractedBlock(BlockType.PlainText, text, SectionTitle: currentSection));
+                            blocks.Add(new ExtractedBlock(BlockType.PlainText, text, SectionTitle: currentSection, HeadingPath: headings.Path, Anchor: headings.Anchor));
                     }
                     else if (child.HasChildNodes)
-                        WalkNode(child, blocks, ref currentSection);
+                        WalkNode(child, blocks, ref currentSection, headings);
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// The anchor a browser can navigate to for a heading: the heading's own id, or the id/name of an
+    /// anchor element inside it. Anchors are taken from the page verbatim and never generated from
+    /// heading text; values that are unsafe to place in a URL fragment are ignored.
+    /// </summary>
+    private static string? HeadingAnchor(HtmlNode heading)
+    {
+        string? id = WebUtility.HtmlDecode(heading.GetAttributeValue("id", "")).Trim();
+        if (DocumentSourceLocation.IsValidAnchor(id)) return id;
+        foreach (HtmlNode anchor in heading.Descendants("a"))
+        {
+            string? value = WebUtility.HtmlDecode(anchor.GetAttributeValue("id", null) ?? anchor.GetAttributeValue("name", "")).Trim();
+            if (DocumentSourceLocation.IsValidAnchor(value)) return value;
+        }
+        return null;
     }
 
     private static string ExtractTableText(HtmlNode tableNode)

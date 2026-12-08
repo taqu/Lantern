@@ -1,0 +1,136 @@
+@page "/admin/mcp"
+@using Lantern.Core.Mcp
+@using Lantern.Infrastructure.Mcp
+@using Microsoft.Extensions.Options
+@inject IOptions<McpOptions> McpOptionsSnapshot
+@inject IMcpTokenService TokenService
+@inject McpFeatureService FeatureService
+@inject NavigationManager Navigation
+
+<PageTitle>MCP Integration · Lantern Administration</PageTitle>
+<h1>MCP Integration</h1>
+
+@if (_error != null)
+{
+    <p class="alert alert-danger" role="alert">@_error</p>
+}
+@if (_success != null)
+{
+    <p class="alert alert-success" role="status">@_success</p>
+}
+
+<h2 class="h5 mt-4">Status</h2>
+<dl class="detail-list">
+    <dt>Access mode</dt>
+    <dd>@_options.AccessMode</dd>
+    <dt>MCP route</dt>
+    <dd>@(_options.AccessMode == McpAccessMode.Disabled ? "Not initialized" : (FeatureService.IsEnabled ? "Active" : ($"Unavailable — {FeatureService.FailureReason ?? "unknown error"}")))</dd>
+    <dt>Gateway endpoint</dt>
+    <dd>
+        <span class="mcp-inline-actions">
+            <code>@GatewayUrl</code>
+            <button class="btn btn-sm btn-outline-secondary" type="button"
+                    onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)"
+                    title="Copy endpoint">Copy</button>
+        </span>
+    </dd>
+    <dt>Connection info page</dt>
+    <dd>@(_options.ExposeConnectionInfo ? "Visible to public" : "Hidden")</dd>
+    <dt>Anonymous key disclosure</dt>
+    <dd>@(_options.AllowAnonymousKeyDisclosure ? "Enabled — anonymous users can retrieve the public token" : "Disabled")</dd>
+    <dt>Allowed indexes</dt>
+    <dd>@(_options.AllowedIndexes.Count == 0 ? "None configured" : string.Join(", ", _options.AllowedIndexes))</dd>
+    <dt>Document read</dt>
+    <dd>@(_options.AllowDocumentRead ? "Enabled" : "Disabled")</dd>
+</dl>
+
+<div class="alert alert-secondary" role="note" style="font-size:.875rem">
+    <strong>Note:</strong> Access mode and allowed-index configuration are managed in <code>appsettings.json</code>
+    or environment-specific configuration. Restart Lantern after changing these values.
+</div>
+
+<h2 class="h5 mt-4">Client Credentials</h2>
+
+@if (_restricted is { } restricted && _public is { } shared)
+{
+    @if (_options.AccessMode == McpAccessMode.Disabled)
+    {
+        <p class="alert alert-secondary" role="note">MCP is currently disabled. Administrators can still manage credentials below.</p>
+    }
+
+    <McpCredentialPanel Type="McpTokenType.Restricted" Status="restricted.Status" Token="@restricted.Token" />
+
+    <McpCredentialPanel Type="McpTokenType.Public" Status="shared.Status" Token="@shared.Token">
+        @if (_options.AccessMode != McpAccessMode.Public)
+        {
+            <p class="text-secondary small">The MCP gateway accepts Public tokens only in Public mode.</p>
+        }
+        else
+        {
+            @if (_options.AllowedIndexes.Count == 0)
+            {
+                <div class="alert alert-warning" role="note">Configure at least one allowed index before enabling Public mode.</div>
+            }
+            @if (shared.Status.State == McpCredentialState.NotGenerated && _options.AllowAnonymousKeyDisclosure)
+            {
+                <div class="alert alert-warning" role="note">
+                    <strong>Warning:</strong> Public MCP access allows anonymous users to obtain a shared connection token
+                    and retrieve indexed content from approved indexes. External AI services may process this content.
+                    Enable this mode only for data intended for the exposed audience.
+                </div>
+            }
+        }
+    </McpCredentialPanel>
+}
+
+<h2 class="h5 mt-4">Rate Limiting</h2>
+<dl class="detail-list">
+    <dt>Enabled</dt><dd>@(_options.RateLimiting.Enabled ? "Yes" : "No")</dd>
+    <dt>Requests/min</dt><dd>@_options.RateLimiting.RequestsPerMinute</dd>
+    <dt>Max concurrent</dt><dd>@_options.RateLimiting.MaxConcurrentRequests</dd>
+</dl>
+
+<h2 class="h5 mt-4">Limits</h2>
+<dl class="detail-list">
+    <dt>Max body size</dt><dd>@(_options.Limits.MaxRequestBodyBytes / 1024) KB</dd>
+    <dt>Max results/query</dt><dd>@_options.Limits.MaxSearchResultsPerQuery</dd>
+    <dt>Max queries/request</dt><dd>@_options.Limits.MaxQueriesPerRequest</dd>
+    <dt>Request timeout</dt><dd>@_options.Limits.RequestTimeoutSeconds s</dd>
+</dl>
+
+@code {
+    [SupplyParameterFromQuery] public string? Success { get; set; }
+    [SupplyParameterFromQuery] public string? Err { get; set; }
+
+    private McpOptions _options = new();
+    private (McpCredentialStatus Status, string? Token)? _restricted;
+    private (McpCredentialStatus Status, string? Token)? _public;
+    private string? _error;
+    private string? _success;
+    private string GatewayUrl =>
+        (!string.IsNullOrEmpty(_options.ExternalBaseUrl)
+            ? _options.ExternalBaseUrl.TrimEnd('/')
+            : Navigation.BaseUri.TrimEnd('/')) + "/mcp";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = McpOptionsSnapshot.Value;
+        _error = Err switch
+        {
+            "revoke_failed" => "Token revocation failed. Check server logs.",
+            "generate_failed" => "Token generation failed. Check server logs.",
+            _ => null
+        };
+        _success = Success switch
+        {
+            "revoked_restricted" => "Restricted token revoked.",
+            "revoked_public" => "Public token revoked.",
+            "generated_restricted" => "Restricted token generated.",
+            "generated_public" => "Public token generated.",
+            _ => null
+        };
+
+        _restricted = await TokenService.GetCredentialAsync(McpTokenType.Restricted, default);
+        _public = await TokenService.GetCredentialAsync(McpTokenType.Public, default);
+    }
+}

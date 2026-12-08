@@ -1,479 +1,513 @@
-# Investigate and Fix Missing Keyword Search Results
+# Critical Regression — Meilisearch Indexing Task Lifecycle
 
-## 1. Objective
+## 1. Background
 
-Investigate and fix a search regression in Lantern where Keyword Search fails to return documents containing the exact search term, while Hybrid Search successfully returns those documents.
+Recent corrective implementations of UX-5 have introduced or exposed a critical indexing regression.
 
-Ensure that Keyword Search correctly searches indexed document content, including extracted text and chunk content.
+Crawl jobs now report multiple indexing timeouts.
 
-Preserve the relevance benefits of Hybrid Search and the existing document-level deduplication behavior.
-
-## 2. Reported Issue
-
-Search query:
+Observed errors:
 
 ```text
-Light
+Meilisearch index document, task 23 did not finish
+within 60 seconds. Its outcome is unknown.
+
+Meilisearch index document, task 22 timed out.
+Its outcome is unknown.
+
+Meilisearch index document, task 21 did not finish
+within 60 seconds. Its outcome is unknown.
+
+Meilisearch index document, task 19 did not finish
+within 60 seconds. Its outcome is unknown.
+
+Meilisearch index document, task 18 did not finish
+within 60 seconds. Its outcome is unknown.
 ```
 
-Observed results:
+Affected document formats include PPT, PPTX, PDF, XLS, and ODS.
 
-| Search Mode | Result Count |
-|---|---:|
-| Keyword | 1 |
-| Hybrid | 14 |
+Previous manual verification also identified missing newly crawled documents and duplicated search results.
 
-One of the Hybrid Search results contains the following text:
+The relationship between these defects has not yet been established.
 
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
-```
+Treat this as a P0 regression in Lantern's core indexing infrastructure.
 
-Despite containing the exact search term multiple times, this document does not appear in Keyword Search results.
+Suspend unrelated UX-5 development until indexing correctness has been restored.
 
-The difference in result counts alone is not necessarily a defect. However, the missing document containing the explicit search term requires investigation.
+## 2. Mandatory Investigation Rules
 
-Do not attempt to make the result counts identical artificially.
+- Do not increase the timeout as the sole corrective action.
+- Do not disable indexing completion verification.
+- Do not treat a polling timeout as a confirmed indexing failure.
+- Do not treat an accepted indexing request as successful indexing.
+- Do not blindly retry tasks whose outcomes are unknown.
+- Do not delete or recreate existing user indexes.
+- Do not change document identity generation without a compatibility strategy.
+- Do not introduce speculative architectural changes.
+- Identify the actual root cause using runtime evidence.
 
-## 3. Investigate the Existing Search Architecture
+## 3. Inspect Recent Git Changes
 
-Inspect the implementation of:
+Review the recent UX-5 corrective implementations.
 
-- Keyword Search.
-- Hybrid Search.
-- SearchService and related search services.
-- MeilisearchIndexingService.
+Compare the current indexing implementation with the last known working implementation.
+
+Identify changes affecting:
+
+- Meilisearch task completion polling.
+- Timeout handling.
+- HTTP client timeouts.
+- Cancellation tokens.
 - Document indexing.
 - Chunk indexing.
-- Text extraction.
+- Index settings updates.
 - Embedding generation.
-- Search request construction.
-- SearchPageItem construction.
-- Document-level aggregation.
-- Deduplication.
-- Pagination.
-- Search capability detection.
-
-Determine whether Keyword and Hybrid Search operate on:
-
-- The same index.
-- Different indexes.
-- Document-level records.
-- Chunk-level records.
-- Different indexed fields.
-- Different searchable document populations.
-
-Identify all differences between the two search execution paths.
-
-Do not assume that Hybrid Search is implemented correctly merely because it returns more results.
-
-## 4. Reproduce the Missing Result
-
-Reproduce the reported query using the existing indexed data where available.
-
-Identify the document containing:
-
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
-```
-
-Record:
-
-- Canonical document identifier.
-- Chunk identifiers.
-- Index UID.
-- Source path or URL.
-- Indexed title.
-- Indexed content.
-- Relevant searchable attributes.
-- Embedding availability.
-- Raw Keyword Search response.
-- Raw Hybrid Search response.
-- Final Lantern search response.
-
-Determine whether the document is missing from the raw Meilisearch response or removed during Lantern-side processing.
-
-## 5. Compare Raw Meilisearch Queries
-
-Execute the following searches against the same index using equivalent filters, permissions, and pagination settings:
-
-1. Standard full-text Keyword Search.
-2. Hybrid Search with `semanticRatio = 0.0`.
-3. Hybrid Search with the configured semantic ratio.
-4. Semantic Search with `semanticRatio = 1.0`.
-
-Use the currently configured embedder and query vector generation mechanism where required.
-
-Use a sufficiently large but bounded diagnostic result limit.
-
-Enable ranking score diagnostics where supported by the bundled Meilisearch version.
-
-Compare:
-
-- Returned document identifiers.
-- Returned chunk identifiers.
-- Ranking order.
-- Ranking scores.
-- Ranking score details.
-- Total or estimated hit counts.
-- Matching attributes.
-- Matching positions.
-- Applied filters.
-- Distinct behavior.
-
-Repeat the comparison with and without optional ranking thresholds and request-level deduplication where supported.
-
-Use these comparisons to isolate the root cause.
-
-Do not expose Meilisearch credentials in diagnostic logs.
-
-## 6. Verify Search Request Construction
-
-Compare the actual serialized Meilisearch requests generated by Keyword and Hybrid Search.
-
-Inspect the following parameters where supported:
-
-- `q`
-- `hybrid`
-- `semanticRatio`
-- `vector`
-- `filter`
-- `attributesToSearchOn`
-- `matchingStrategy`
-- `rankingScoreThreshold`
-- `distinct`
-- `limit`
-- `offset`
-- `page`
-- `hitsPerPage`
-- `locales`
-- `sort`
-
-Verify that Keyword Search does not unintentionally:
-
-- Restrict matching to titles or filenames.
-- Exclude chunk content.
-- Apply different category filters.
-- Require embedding availability.
-- Apply an inappropriate ranking score threshold.
-- Use stale index identifiers.
-- Retrieve too few candidates.
-- Apply incompatible pagination settings.
-
-Preserve intentional differences required by the respective search algorithms.
-
-## 7. Verify Meilisearch Index Settings
-
-Inspect the actual runtime index settings rather than relying exclusively on source code defaults.
-
-Check:
-
-- `searchableAttributes`
-- `displayedAttributes`
-- `filterableAttributes`
-- `rankingRules`
-- `distinctAttribute`
-- `stopWords`
-- `synonyms`
-- `dictionary`
-- `separatorTokens`
-- `nonSeparatorTokens`
-- `localizedAttributes`
-- `typoTolerance`
-- `prefixSearch`
-- Pagination settings
-- Search cutoff settings
-- Embedder configuration
-
-Confirm that all intended searchable text fields are included in `searchableAttributes`.
-
-In particular, verify that extracted document text and indexed chunk content are searchable.
-
-Do not confuse displayed attributes with searchable attributes.
-
-A field being present in a search result does not prove that the field participates in full-text search.
-
-## 8. Verify Indexed Document Content
-
-Inspect the actual indexed records associated with the missing document.
-
-Confirm that:
-
-- Extracted text is present in the expected indexed fields.
-- Chunk content is not stored exclusively in the embedding input.
-- Indexed text is not unexpectedly truncated.
-- UTF-8 normalization preserves English and Japanese text.
-- Text extraction preserves searchable word boundaries.
-- Canonical document identifiers are valid.
-- Document metadata is consistent across related chunks.
-- Obsolete records are not interfering with search.
-
-Verify that the text used for embedding generation corresponds to the intended searchable document content.
-
-If separate full-text and vector indexes are used, verify their synchronization and completeness.
-
-Do not require a complete index rebuild unless it is necessary to correct the identified issue.
-
-## 9. Establish Consistent Search Semantics
-
-Keyword Search and Hybrid Search must operate over the same intended document population.
-
-Keyword Search must search:
-
-- Document titles.
-- Filenames, where applicable.
-- Extracted document content.
-- Indexed chunk content.
-- Other existing searchable metadata.
-
-Hybrid Search must combine full-text relevance and semantic relevance using the existing configured search strategy.
-
-Do not implement Hybrid Search as semantic-only search unless explicitly configured.
-
-The two modes may produce different result counts and ranking orders.
-
-However, there must be no unintended differences in:
-
-- Indexed document coverage.
-- Searchable content coverage.
-- Category filtering.
-- Access permissions.
+- Batch submission.
+- Retry behavior.
+- Crawl job completion.
 - Document identity.
-- Result aggregation.
+- Incremental indexing.
 
-Prefer shared index configuration and shared search request construction where practical.
+Determine whether a new fixed 60-second completion timeout has been introduced.
 
-Do not introduce unnecessary architectural changes.
+Identify the actual source files, methods, and configuration values responsible for the observed error.
 
-## 10. Verify Document-Level Deduplication
+## 4. Inspect Meilisearch Task State
 
-Review the recently introduced document-level result aggregation and deduplication behavior.
+Query the actual Meilisearch Tasks API.
 
-Verify that:
+Inspect the affected task UIDs:
 
-- Distinct documents are not incorrectly merged.
-- Chunk IDs and document IDs are not confused.
-- Missing document IDs do not cause unrelated documents to be grouped together.
-- The highest-ranked matching chunk represents the document.
-- Deduplication preserves ranking order.
-- Pagination operates on unique documents.
-- Keyword Search does not discard valid results during aggregation.
+- 18
+- 19
+- 20
+- 21
+- 22
+- 23
 
-Compare raw hit counts, unique document counts, and final UI result counts.
+Where these tasks are still available, record:
 
-Do not remove deduplication merely to increase the number of search results.
-
-## 11. Add Multilingual Search Regression Fixtures
-
-Create deterministic test documents containing English and Japanese text.
-
-Include at least the following examples:
-
-### Document A
-
-Title:
-
-```text
-Light Probe
-```
-
-Content:
-
-```text
-Light Light Probe 背景以外のオブジェクトには Light Probe を用いる
-```
-
-### Document B
-
-Title:
-
-```text
-Rendering Architecture
-```
-
-Content:
-
-```text
-Indirect illumination is calculated using light probes.
-```
-
-### Document C
-
-Title:
-
-```text
-Global Illumination
-```
-
-Content:
-
-```text
-間接照明の計算には環境光の情報を使用する。
-```
-
-### Document D
-
-Title:
-
-```text
-Physics Simulation
-```
-
-Content:
-
-```text
-Collision detection and rigid body simulation.
-```
-
-Ensure that Document B has no occurrence of the search term in its title or filename.
-
-Its matching text must exist only in the document body.
-
-Test both document-level and chunk-level indexing where applicable.
-
-## 12. Automated Regression Tests
-
-Add actual Meilisearch integration tests covering:
-
-| Scenario | Expected behavior |
-|---|---|
-| `Light` in document title | Keyword match |
-| `Light` only in document body | Keyword match |
-| `Light` only in chunk content | Keyword match |
-| `Light` mixed with Japanese text | Keyword match |
-| `light` with different letter casing | Keyword match |
-| Multiple occurrences of `Light` | One document result |
-| Exact term in multiple documents | All matching fixtures discoverable through Keyword Search |
-| Related text without exact term | Eligible for semantic retrieval |
-| Unrelated text | No exact Keyword match |
-| Hybrid ratio 0.0 | Consistent with equivalent full-text search |
-| Embedding disabled | Keyword Search remains functional |
-| Missing document embedding | Keyword Search remains functional |
-| Multiple matching chunks | One result per document |
-| Category filtering | Consistent filtering in both modes |
-| Multiple result pages | No unintended missing or duplicate documents |
-| Ordinary non-admin user | Both supported modes remain functional |
-
-Also test the actual reported mixed-language phrase.
-
-Do not assert that Keyword and Hybrid Search always return identical result counts.
-
-Do not require nondeterministic semantic rankings to match an arbitrary fixed order.
-
-Use deterministic embeddings or controlled fixtures where necessary for automated semantic search testing.
-
-## 13. Index Configuration Migration
-
-If the root cause involves incorrect index settings or missing indexed text:
-
-- Determine whether a settings update is sufficient.
-- Determine whether Meilisearch must reindex existing records.
-- Determine whether Lantern must regenerate or synchronize documents.
-- Await asynchronous Meilisearch indexing and settings tasks before reporting readiness.
-- Verify that existing data remains searchable after migration.
-- Preserve existing document and chunk identities.
-- Preserve existing embeddings when possible.
-
-Use the existing administrative migration or reindexing workflow.
-
-Do not automatically delete production indexes.
-
-Do not require administrators to manually repair Meilisearch internals for routine application upgrades.
-
-## 14. Search Diagnostics
-
-Add or improve structured search diagnostics at an appropriate debug logging level.
-
-Include:
-
-- Selected search mode.
+- Task UID.
+- Batch UID, if supported.
 - Index UID.
-- Effective semantic ratio.
-- Effective searchable attributes.
-- Applied filters.
-- Raw hit count.
-- Unique document count.
-- Returned page count.
-- Search processing duration.
+- Task type.
+- Current status.
+- Enqueued timestamp.
+- Started timestamp.
+- Finished timestamp.
+- Processing duration.
+- Received document count.
+- Indexed document count.
+- Error details.
 
-Avoid logging credentials, complete embedding vectors, or sensitive document content.
+Inspect all currently enqueued and processing tasks.
 
-Keep diagnostic logging bounded and suitable for Production troubleshooting.
+Determine whether an earlier task is delaying subsequent indexing operations.
 
-## 15. Production Release Verification
+Inspect pending settings updates, embedder configuration updates, and index creation tasks.
 
-Verify the fix using the actual published release package.
+Do not report a task as failed unless its actual final state confirms failure.
 
-Run Lantern in Production without forcing Development mode.
+If the original tasks are no longer available, explicitly report that limitation and reproduce the failure using isolated test indexes.
+
+## 5. Investigate Indexing Performance
+
+Measure the time spent in:
+
+- File discovery.
+- Document extraction.
+- Document preparation.
+- Chunk generation.
+- Embedding generation.
+- Indexing request submission.
+- Meilisearch queue waiting.
+- Meilisearch processing.
+- Task status polling.
+
+Collect relevant CPU, memory, and disk usage information.
+
+Inspect the local embedding service and LlamaPure logs where applicable.
+
+Determine whether slow indexing is caused by:
+
+- Excessive task submission.
+- Large embedding workloads.
+- Repeated index settings updates.
+- Full index rebuilding.
+- REST embedder failures or retries.
+- Resource contention.
+- Incorrect HTTP timeout configuration.
+- Incorrect polling behavior.
+- Cancellation token misuse.
+
+Do not disable embedding functionality merely to make indexing faster.
+
+Compare keyword-only and embedding-enabled indexing in a controlled environment.
+
+## 6. Correct Task Lifecycle Handling
+
+Meilisearch indexing operations are asynchronous.
+
+The application must distinguish the following states:
+
+- Enqueued.
+- Processing.
+- Succeeded.
+- Failed.
+- Canceled.
+- Outcome unknown due to a temporary polling or communication failure.
+
+The first five states correspond to Meilisearch task statuses.
+
+An unknown outcome is a Lantern-side observation, not a Meilisearch terminal task status.
+
+An HTTP response accepting a task is not evidence of successful indexing.
+
+A polling timeout must not automatically transition the indexing operation to a confirmed failure.
+
+Persist or otherwise reliably retain the task UID and its association with the corresponding indexing operation.
+
+Use the existing crawl job persistence infrastructure where practical.
+
+## 7. Reconcile Pending Tasks
+
+Implement reliable reconciliation for submitted indexing tasks.
+
+When polling reaches its configured deadline:
+
+- Preserve the task UID.
+- Preserve the associated document identities.
+- Record that the outcome remains unknown.
+- Avoid submitting the same operation again blindly.
+- Continue or resume status verification through the existing background processing infrastructure.
+
+When the task eventually reaches a terminal state:
+
+- Record success if it succeeded.
+- Record the actual error if it failed.
+- Record cancellation if it was canceled.
+- Update the associated crawl job appropriately.
+
+Support application restart recovery for pending tasks where the existing architecture permits it.
+
+Handle missing task records and temporary communication failures explicitly.
+
+Do not leave indexing operations indefinitely unresolved without administrator-visible diagnostics.
+
+## 8. Correct Timeout Configuration
+
+Inspect and distinguish:
+
+- HTTP request timeout.
+- Connection timeout.
+- Task polling interval.
+- Individual polling request timeout.
+- Task completion observation deadline.
+- Crawl job cancellation.
+- Application shutdown cancellation.
+
+These are separate concerns.
+
+Do not reuse a short HTTP timeout as the maximum duration of a potentially long-running indexing task.
+
+Make operational timeout values configurable where appropriate.
+
+Use documented defaults consistent with the existing configuration system.
+
+Use bounded polling intervals and backoff where necessary.
+
+Avoid tight polling loops.
+
+Document the behavior of each applicable timeout.
+
+Ensure supported settings are included in appsettings.example.json.
+
+## 9. Review Indexing Submission Strategy
+
+Inspect whether Lantern submits and waits for a separate Meilisearch task for every document or chunk.
+
+Where justified by measured evidence, improve submission efficiency using bounded batches.
+
+Batching must:
+
+- Preserve deterministic document identities.
+- Respect payload size limits.
+- Preserve document-to-task associations.
+- Preserve error attribution.
+- Avoid unbounded memory usage.
+- Avoid unbounded pending task accumulation.
+- Preserve cancellation behavior.
+
+Apply backpressure when the indexing queue grows excessively.
+
+Do not replace the entire indexing architecture unless a demonstrated defect requires it.
+
+## 10. Prevent Repeated Index Configuration
+
+Verify that index configuration and settings updates are not executed unnecessarily for each document.
+
+Inspect:
+
+- EnsureIndexAsync or equivalent.
+- ConfigureAsync or equivalent.
+- Searchable attributes.
+- Filterable attributes.
+- Primary key configuration.
+- Embedder configuration.
+- Index schema checks.
+
+Apply index settings changes only when required.
+
+Ensure concurrent indexing operations do not repeatedly trigger identical configuration updates.
+
+Preserve existing primary keys and index compatibility.
+
+Do not trigger full reindexing unnecessarily.
+
+## 11. Preserve Indexing Idempotency
+
+Ensure that temporary communication failures and task polling timeouts cannot create duplicate logical documents.
 
 Verify:
 
-1. Index the multilingual test documents.
-2. Wait for indexing completion.
-3. Search for `Light` using Keyword Search.
-4. Confirm that body-only matches are returned.
-5. Search for `Light` using Hybrid Search.
-6. Confirm that semantic retrieval remains functional.
-7. Verify that no duplicate documents appear.
-8. Switch search modes from the results page.
-9. Verify that result counts and pagination remain consistent.
-10. Restart Lantern and repeat the tests.
-11. Verify behavior as an ordinary non-administrator user.
+- Stable document IDs.
+- Stable or correctly replaceable chunk IDs.
+- Consistent normalized source identities.
+- Correct update semantics.
+- Correct chunk replacement.
+- Retry safety.
+- Concurrent crawl behavior.
+- Incremental indexing.
 
-Integrate deterministic regression coverage into the existing CI test infrastructure.
+Before retrying an operation whose outcome is unknown, attempt to reconcile its original task status.
 
-Preserve the existing release smoke test requirements.
+Account for newer document updates so that delayed retries cannot overwrite newer indexed content.
 
-## 16. Prohibited Workarounds
+Do not generate a new logical document ID for every indexing attempt.
 
-Do not:
+Do not conceal duplicate stored records through UI-only filtering.
 
-- Replace Keyword Search with Hybrid Search.
-- Force a non-zero semantic ratio for Keyword Search.
-- Generate query embeddings merely to compensate for missing full-text matches.
-- Disable document-level deduplication.
-- Artificially inflate Keyword Search result counts.
-- Require both modes to return identical results.
-- Remove category or permission filters indiscriminately.
-- Disable ranking thresholds without investigating their effects.
-- Automatically delete existing production indexes.
-- Introduce administrator credentials into ordinary search requests.
-- Perform unrelated search UI redesigns.
+## 12. Correct Crawl Job Status
 
-## 17. Acceptance Criteria
+The crawl job must not report a confirmed successful indexing result before the required indexing tasks have succeeded.
 
-The task is complete when:
+Similarly, it must not report a confirmed indexing failure solely because task polling timed out.
 
-1. The exact cause of the missing Keyword Search result is identified.
-2. The document containing the reported Light Probe phrase is discoverable through Keyword Search.
-3. Full-text search includes the intended extracted document and chunk content.
-4. Keyword Search works independently of embedding availability.
-5. Hybrid Search continues to provide semantic retrieval.
-6. Both modes operate over the same intended document population.
-7. Document-level deduplication remains correct.
-8. Result counts and pagination accurately reflect the available results.
-9. Mixed English and Japanese text is searchable.
-10. Existing indexed data is migrated safely if necessary.
-11. Automated regression tests pass.
-12. Production release verification succeeds.
+Use the existing job state model where possible.
 
-## 18. Implementation Report
+Distinguish:
 
-Provide a report containing:
+- Extracting documents.
+- Submitting indexing operations.
+- Waiting for indexing completion.
+- Completed.
+- Completed with confirmed errors.
+- Pending task reconciliation.
+- Canceled.
 
-- Confirmed root cause.
-- Keyword and Hybrid Search request comparison.
-- Actual index settings before and after the fix.
-- Indexed field analysis.
-- Raw Meilisearch result counts.
-- Document-level result counts.
-- Modified files.
-- Index migration requirements.
-- Regression tests added.
-- Search performance impact.
-- Production verification results.
-- Remaining limitations.
+If additional job states are necessary, implement them consistently across persistence, API responses, and the administration UI.
 
-Include a before-and-after comparison for the reported `Light` query.
+Display meaningful progress information.
 
-Clearly distinguish verified findings from hypotheses.
+Report successful, failed, and pending document counts separately where appropriate.
+
+Do not display fabricated progress percentages.
+
+## 13. Administration Diagnostics
+
+Provide sufficient diagnostics through the existing Jobs or System Status interface.
+
+Include applicable information:
+
+- Pending Meilisearch tasks.
+- Processing tasks.
+- Oldest pending task age.
+- Target index.
+- Task UID.
+- Actual task status.
+- Last observed status.
+- Confirmed indexing errors.
+- Pending reconciliation count.
+
+Reuse the existing administration UI and UX-3 design system.
+
+Do not expose API keys, credentials, or private document contents through diagnostics.
+
+Avoid introducing an unrelated monitoring subsystem.
+
+## 14. Deterministic Regression Tests
+
+Add controlled tests for the following scenarios.
+
+### A. Immediate Success
+
+Submit an indexing task that succeeds normally.
+
+Verify that the document is marked as successfully indexed.
+
+### B. Delayed Success
+
+Simulate a task that remains enqueued or processing beyond the initial observation deadline and subsequently succeeds.
+
+Verify that:
+
+- The task is not incorrectly marked as failed.
+- Its UID is retained.
+- The operation is reconciled successfully.
+- The document is not submitted again unnecessarily.
+
+Use a controlled clock or shortened test deadlines rather than requiring long-running unit tests.
+
+### C. Delayed Failure
+
+Simulate a task that fails after the initial observation deadline.
+
+Verify that the actual Meilisearch error is eventually reported.
+
+### D. Temporary Communication Failure
+
+Simulate a temporary failure while retrieving task status.
+
+Verify that:
+
+- The indexing outcome remains unknown.
+- The original task identity is retained.
+- Polling or reconciliation resumes correctly.
+- Duplicate indexing requests are not generated.
+
+### E. Repeated Crawl
+
+Crawl the same unchanged documents repeatedly.
+
+Verify that logical document counts remain stable.
+
+### F. Application Restart
+
+Restart Lantern while an indexing operation remains pending.
+
+Verify that the operation can be reconciled according to the supported recovery design.
+
+### G. Settings Configuration
+
+Verify that unchanged index settings are not repeatedly submitted for every document.
+
+### H. Cancellation
+
+Cancel a crawl while indexing operations are pending.
+
+Verify that submitted tasks are handled consistently and their actual outcomes are not misrepresented.
+
+## 15. Real Meilisearch Integration Tests
+
+Use a real Meilisearch instance and isolated test indexes.
+
+Exercise the actual production crawler and indexing pipeline.
+
+Include representative:
+
+- PPT.
+- PPTX.
+- PDF.
+- XLS.
+- ODS.
+- Text documents.
+
+Run both keyword-only and embedding-enabled configurations where supported.
+
+Verify:
+
+- Initial crawl.
+- Repeated crawl.
+- Incremental crawl.
+- Newly added documents.
+- Modified documents.
+- Document count stability.
+- Chunk count stability.
+- Final Meilisearch task states.
+- Keyword Search visibility.
+- Hybrid Search visibility.
+- Duplicate-free document-level search results.
+
+Do not manually seed the primary production-pipeline test documents into Meilisearch.
+
+## 16. Performance Verification
+
+Record before-and-after measurements using the same test corpus and configuration.
+
+Include:
+
+- Total crawl duration.
+- Document extraction duration.
+- Embedding duration.
+- Number of indexing requests.
+- Number of indexing tasks.
+- Number of index settings update tasks.
+- Maximum pending task count.
+- Maximum queue waiting time.
+- Indexing processing duration.
+- Number of confirmed failures.
+- Number of unresolved tasks.
+- Final document and chunk counts.
+
+Do not claim a performance improvement without measured evidence.
+
+## 17. Release Package Verification
+
+Build the actual release package.
+
+Initialize Lantern in a clean test directory.
+
+Run the production crawler against representative document fixtures.
+
+Verify that:
+
+- Indexing tasks complete correctly.
+- Newly indexed documents become searchable.
+- Repeated crawling does not create duplicate logical documents.
+- Slow indexing tasks are handled correctly.
+- The administration UI reports meaningful task status.
+- Existing user configuration remains compatible.
+
+Preserve the recently corrected MCP and Preview implementations.
+
+## 18. Acceptance Criteria
+
+The task is complete only when:
+
+- The actual cause of the indexing timeouts has been identified.
+- Meilisearch task submission and completion are handled correctly.
+- A polling timeout is not misclassified as a confirmed indexing failure.
+- Unknown task outcomes are reconciled.
+- Existing indexes remain intact.
+- Newly crawled documents become searchable.
+- Repeated crawling does not create duplicate logical documents.
+- Unnecessary index configuration updates are eliminated if identified.
+- Crawl job status accurately reflects indexing progress.
+- Confirmed Meilisearch failures include actionable error information.
+- Keyword Search and Hybrid Search remain functional.
+- Automated regression tests pass.
+- The actual release package passes production-pipeline verification.
+
+## 19. Required Verification Report
+
+Provide:
+
+1. Exact root cause.
+2. Relevant Git changes.
+3. Actual Meilisearch task states.
+4. Indexing queue and processing measurements.
+5. Explanation of the previous 60-second timeout behavior.
+6. Corrected task lifecycle design.
+7. Retry and idempotency behavior.
+8. Before-and-after performance measurements.
+9. Modified files.
+10. Regression test failure before correction.
+11. Regression test success after correction.
+12. Real Meilisearch integration test results.
+13. Release package verification results.
+14. Remaining limitations.
+
+Do not report completion solely because the timeout has been increased or the error message no longer appears.
+
+The primary acceptance criterion is correct, reliable, and duplicate-free indexing under the actual production workload.

@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Lantern.IntegrationTests;
 
-internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false,
+internal class OfflineLanternHost(string directory, bool usePlatformKeyProtection = false,
     bool requireHttps = false, string? trustedProxy = null) : WebApplicationFactory<Program>
 {
     public const string ApiKey = "test-meilisearch-key";
@@ -32,7 +32,8 @@ internal sealed class OfflineLanternHost(string directory, bool usePlatformKeyPr
             ["Meilisearch:Url"] = "http://meilisearch.test",
             ["Meilisearch:IndexName"] = "test-documents",
             ["LANTERN_ADMIN_USERNAME"] = "",
-            ["LANTERN_ADMIN_PASSWORD"] = ""
+            ["LANTERN_ADMIN_PASSWORD"] = "",
+            ["Mcp:AccessMode"] = "Disabled"
         }));
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.ConfigureServices(services =>

@@ -129,6 +129,15 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("IndexingJobId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IndexingStage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("IndexingTaskSubmittedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("LastError")
                         .HasColumnType("TEXT");
 
@@ -144,6 +153,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.Property<int?>("PendingMeilisearchTaskUid")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("SourceLocationVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SyncStatus")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -155,6 +167,10 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.HasIndex("CrawlerId", "LastSeenScanId");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("IndexingJobId");
 
                     b.HasIndex("SyncStatus");
 
@@ -201,6 +217,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("LastSeenScanId")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("SourceLocationVersion")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("SyncStatus")
                         .IsRequired()
@@ -379,6 +398,12 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                 {
                     b.Property<Guid>("CrawlerId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("AllowDocumentAccess")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AllowDesktopAccess")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("ExcludedDirectories")
                         .HasColumnType("TEXT");

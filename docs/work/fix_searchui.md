@@ -1,602 +1,843 @@
-# Search UX Enhancement — Query-Aware Snippets and Highlighting
+# Lantern UX-4 — Direct Document Access from Search Results
 
 ## 1. Objective
 
-Improve the search result presentation in Lantern by introducing Google-style query-aware snippets and keyword highlighting.
+Enhance Lantern by allowing users to open or download source documents directly from search results.
 
-Currently, search results display an arbitrary excerpt from the source document, which may not explain why the document was returned.
+Currently, filesystem search results only provide clipboard operations for copying file paths and directory paths. Users must manually paste these paths into their operating system to access the original documents.
 
-Replace this behavior with relevant excerpts that help users understand the relationship between their query and each search result.
+Introduce a secure Document Access API and integrate it into the existing search result interface.
 
-This task is a search UX enhancement, not a search engine redesign.
+The intended user experience is similar to conventional web search engines: clicking a search result title should provide direct access to the corresponding document.
 
-Preserve the existing search architecture, ranking behavior, document-level deduplication, and indexing pipeline wherever possible.
+## 2. Functional Requirements
 
-## 2. Design Principles
+Implement the following functionality:
 
-The implementation must follow these principles:
+- Clickable document titles for accessible filesystem documents.
+- Direct links to original URLs for web documents.
+- Browser-based viewing of supported document formats.
+- Downloading of unsupported inline-viewing formats.
+- Configurable document access restrictions.
+- Preservation of existing Copy Path, Copy Dir, and Copy URL operations.
+- Consistent integration with the existing Lantern visual identity.
 
-- Search results should communicate relevance at a glance.
-- Display passages that are related to the current search query.
-- Highlight matching search terms using bold text.
-- Preserve the original wording of indexed documents.
-- Do not generate artificial search explanations.
-- Do not require an LLM to generate snippets.
-- Keep search result presentation compact and readable.
-- Support English, Japanese, and mixed-language documents.
-- Preserve search performance.
-- Maintain safe rendering of untrusted indexed content.
+Do not require additional client-side software.
 
-## 3. Investigate Existing Implementation
+## 3. Inspect the Existing Implementation
 
-Inspect the following areas:
+Before implementing the feature, inspect:
 
-- SearchService and related search services.
-- Meilisearch search request construction.
-- Meilisearch response deserialization.
+- Document database and entity models.
+- Canonical document identifiers.
+- Document and chunk relationships.
+- Filesystem and web crawler implementations.
+- Crawler configuration models.
+- SearchService.
 - SearchPageItem and related result models.
-- Document and chunk indexing models.
-- Document-level result aggregation.
 - Search result Razor components.
-- Search result CSS.
-- Existing snippet generation.
-- Existing clipboard actions.
-- Existing localization resources.
+- Existing clipboard functionality.
+- Authentication and authorization.
+- Application configuration.
+- Existing theme and icon components.
+- Release packaging and smoke tests.
 
-Determine:
+Reuse existing models, services, and infrastructure wherever possible.
 
-1. How the current excerpt is generated.
-2. Whether excerpts are taken from the document beginning or a representative chunk.
-3. Whether Meilisearch formatted results are already requested.
-4. Whether the formatted results are discarded during mapping or aggregation.
-5. Whether the selected Meilisearch .NET client supports the required search parameters.
-6. Whether document location metadata is already available.
+Do not introduce a second document identity system.
 
-Reuse existing implementations where appropriate.
+## 4. Document Access Configuration
 
-## 4. Implement Meilisearch Highlighting and Cropping
-
-Prefer native Meilisearch highlighting and cropping functionality over custom keyword matching.
-
-Use the following search parameters where supported by the bundled Meilisearch version and .NET client:
-
-- `attributesToHighlight`
-- `attributesToCrop`
-- `cropLength`
-- `cropMarker`
-- `highlightPreTag`
-- `highlightPostTag`
-- `showMatchesPosition`, when required
-
-The following request illustrates the intended behavior:
+Introduce the following configuration structure, unless equivalent configuration already exists:
 
 ```json
 {
-  "q": "Light",
-  "attributesToHighlight": [
-    "title",
-    "content"
-  ],
-  "attributesToCrop": [
-    "content"
-  ],
-  "cropLength": 40,
-  "cropMarker": "…",
-  "highlightPreTag": "<strong>",
-  "highlightPostTag": "</strong>"
+  "DocumentAccess": {
+    "Enabled": false,
+    "AllowInlinePreview": true,
+    "AllowDownload": true
+  }
 }
 ```
 
-This request is illustrative.
+Configuration semantics:
 
-Use the actual indexed field names and existing search request architecture.
+| Property | Default | Description |
+|---|---|---|
+| Enabled | false | Enables HTTP-based document access |
+| AllowInlinePreview | true | Allows supported documents to be viewed inline |
+| AllowDownload | true | Allows documents to be delivered as attachments |
 
-Use collision-safe highlighting markers or validated match positions in the final implementation.
+Requirements:
 
-Preserve existing filters, pagination, ranking parameters, distinct configuration, and hybrid search parameters.
+- Document access must be disabled by default.
+- Existing installations must remain functional without configuration changes.
+- Development and Production must use consistent defaults.
+- Configuration must be included in distributed release packages.
+- Configuration changes must follow the existing options architecture.
+- Document access must not depend on ASPNETCORE_ENVIRONMENT.
 
-Do not change searchable attributes or ranking rules solely to implement highlighting.
+When document access is disabled, existing clipboard functionality must remain available.
 
-## 5. Preserve Formatted Search Responses
+## 5. Crawler-Level Access Policy
 
-Update the Meilisearch response handling to preserve the `_formatted` object.
+Introduce a crawler-level document delivery permission if an equivalent mechanism does not already exist.
 
-Ensure that formatted fields remain available throughout:
+For example:
 
-1. Meilisearch response deserialization.
-2. Search hit conversion.
-3. Document-level aggregation.
-4. Representative chunk selection.
-5. SearchPageItem construction.
-6. Search result rendering.
+```json
+{
+  "AllowDocumentAccess": false
+}
+```
 
-Do not discard the formatted content and replace it with an unrelated document excerpt.
+Add the corresponding setting to the existing crawler administration interface.
 
-Verify the actual JSON response from Meilisearch.
+Requirements:
 
-Do not assume that the existing .NET client automatically maps `_formatted` into application models.
+- Existing crawlers must default to document access disabled.
+- Administrators must explicitly approve sources for document delivery.
+- Global document access configuration must take precedence.
+- Source-level permissions must be enforced by the backend.
+- Changing a crawler's access policy must not require regenerating embeddings.
+- Changing a crawler's access policy should not require rebuilding the search index.
 
-If the client lacks the necessary support, extend the existing response handling using the smallest appropriate change.
+Do not assume that permission to search a document automatically grants permission to retrieve its original file.
 
-## 6. Introduce a Structured Snippet Model
+If Lantern does not currently implement per-user document authorization, explicitly document that approved crawler roots are shared according to the configured application access policy.
 
-Represent highlighted snippets as structured text segments rather than arbitrary HTML.
+Do not silently expose documents using the broader filesystem permissions of the Lantern service account.
+
+## 6. Document Access API
+
+Implement the following conceptual endpoints:
+
+```http
+GET /documents/{documentId}/open
+
+GET /documents/{documentId}/download
+```
+
+Use existing routing conventions where appropriate.
+
+### 6.1 Open Endpoint
+
+The endpoint must:
+
+1. Resolve the canonical document identifier.
+2. Check global document access configuration.
+3. Check applicable source and user permissions.
+4. Resolve the registered source file.
+5. Validate its filesystem location.
+6. Determine the appropriate response type.
+7. Stream the file to the browser.
+
+Return an inline response for supported formats.
+
+For unsupported inline formats, return an attachment only when downloading is permitted.
+
+### 6.2 Download Endpoint
+
+The endpoint must:
+
+- Perform the same authorization and filesystem validation.
+- Return the file as an attachment.
+- Preserve the original filename.
+- Support Unicode filenames.
+- Stream the original file without unnecessary conversion.
+
+Both endpoints must be read-only.
+
+## 7. Document Access Service
+
+Introduce a dedicated service responsible for document retrieval.
+
+A suggested name is:
+
+```csharp
+DocumentAccessService
+```
+
+The service should be responsible for:
+
+- Canonical document lookup.
+- Source resolution.
+- Access policy evaluation.
+- Filesystem validation.
+- Content type determination.
+- File stream creation.
+- Error classification.
+
+Keep document access logic separate from Razor components.
+
+Conceptual architecture:
+
+```text
+Search Result
+    |
+    v
+Document Access Endpoint
+    |
+    v
+Document Access Service
+    |
+    +-- Document Repository
+    +-- Authorization Policy
+    +-- Crawler Access Policy
+    +-- Filesystem Validation
+    |
+    v
+Read-Only File Stream
+```
+
+Adapt the implementation to the existing dependency injection and application service architecture.
+
+## 8. Canonical Document Identity
+
+Use the canonical source document identifier in all document access URLs.
+
+Do not use individual chunk identifiers as source document identifiers.
+
+Multiple matching chunks belonging to the same document must resolve to the same document access URL.
+
+Never accept arbitrary filesystem paths from HTTP clients.
+
+The following endpoint design is prohibited:
+
+```http
+GET /documents/open?path=D:\Documents\example.pdf
+```
+
+Document identifiers must not be treated as authorization tokens.
+
+The backend must independently validate access on every request.
+
+## 9. Filesystem Security
+
+Implement strict filesystem containment validation.
+
+Ensure that resolved files belong to explicitly authorized crawler roots.
+
+Handle:
+
+- Windows absolute paths.
+- Linux absolute paths.
+- UNC network paths.
+- Relative paths.
+- Parent directory traversal.
+- Mixed path separators.
+- Platform-specific case sensitivity.
+- Symbolic links.
+- Windows junctions.
+- Reparse points.
+- Windows device paths.
+- Alternate data streams.
+- Invalid filesystem objects.
+
+Do not use a naive string-prefix comparison to validate directory containment.
+
+For example, authorization for:
+
+```text
+D:\Documents
+```
+
+must not implicitly authorize:
+
+```text
+D:\DocumentsBackup
+```
+
+Validate the effective filesystem target, including relevant symbolic links and junctions.
+
+Minimize time-of-check/time-of-use risks between validation and opening the file.
+
+Reject ambiguous filesystem targets when safe validation cannot be guaranteed.
+
+Never expose Lantern configuration files, secret storage, administrator credentials, application databases, private keys, or operating system resources.
+
+Do not expose crawler directories through unrestricted static file middleware.
+
+## 10. Authentication and Authorization
+
+Apply document access authorization independently of search result visibility.
+
+The implementation must distinguish between:
+
+- Search permission.
+- Metadata visibility.
+- Original document retrieval permission.
+
+Preserve existing application authentication and authorization behavior.
+
+For network-share documents, do not assume that the Lantern service account represents the browser user's filesystem identity.
+
+If per-user ACL enforcement is unavailable, restrict delivery to explicitly approved shared sources and clearly document this limitation.
+
+Authorization must be enforced for:
+
+- Open requests.
+- Download requests.
+- HTTP range requests.
+- Conditional requests.
+
+Do not rely on hiding UI links as a security mechanism.
+
+Use fail-closed behavior whenever authorization cannot be established.
+
+## 11. Supported File Formats
+
+Use a conservative allowlist for inline viewing.
+
+### 11.1 Inline Viewing
+
+Support the following formats where safe:
+
+| Extension | Content Type |
+|---|---|
+| .pdf | application/pdf |
+| .png | image/png |
+| .jpg, .jpeg | image/jpeg |
+| .gif | image/gif |
+| .webp | image/webp |
+| .txt | text/plain |
+| .md | text/plain |
+| .c, .cpp, .h, .hpp | text/plain |
+| .cs | text/plain |
+| .hlsl, .glsl | text/plain |
+| .py | text/plain |
+| .rs | text/plain |
+| .go | text/plain |
+| .java | text/plain |
+| .js, .ts | text/plain |
+
+Only display text-based formats inline when their encoding and response handling are safe.
+
+Do not render source code or Markdown as executable HTML.
+
+### 11.2 Attachment Delivery
+
+Deliver the following formats as attachments when downloading is permitted:
+
+- DOC and DOCX.
+- XLS and XLSX.
+- PPT and PPTX.
+- ODT, ODS, and ODP.
+- ZIP and other archives.
+- HTML.
+- SVG.
+- Unsupported document formats.
+
+Unknown or potentially active formats must use a conservative response content type.
+
+Do not add server-side Office document conversion.
+
+### 11.3 Active Content Protection
+
+Prevent untrusted documents from executing active content within the Lantern application origin.
+
+In particular:
+
+- Do not serve arbitrary HTML as inline HTML.
+- Do not serve untrusted SVG as inline SVG.
+- Do not execute JavaScript documents.
+- Do not rely solely on filename extensions to establish safe content.
+
+Evaluate whether inline PDF delivery is appropriate for the deployment security model. Use attachment delivery or an isolated serving origin when safe inline handling cannot be established.
+
+## 12. HTTP Response Handling
+
+Use ASP.NET Core's existing file response infrastructure.
+
+Support appropriate response headers:
+
+```http
+Content-Type
+Content-Disposition
+Content-Length
+X-Content-Type-Options: nosniff
+Cache-Control
+```
+
+Use framework-provided Content-Disposition construction to prevent filename-based header injection.
+
+Requirements:
+
+- Preserve Japanese and other Unicode filenames.
+- Do not expose absolute server paths in HTTP headers.
+- Avoid public caching of internal documents.
+- Apply authorization before processing conditional requests.
+- Do not permit shared caches to retain protected documents by default.
+
+If downloading is disabled, the open endpoint must not silently return an attachment.
+
+Document that users may still save content already delivered through inline viewing.
+
+## 13. Streaming and Range Requests
+
+Stream files directly from their registered source locations.
+
+Do not load complete documents into memory.
+
+Support HTTP range requests where appropriate, particularly for PDF documents.
+
+Use framework-provided range handling rather than implementing a custom range parser.
+
+Ensure:
+
+- Efficient handling of large files.
+- Correct partial responses.
+- Correct handling of invalid ranges.
+- Cancellation when clients disconnect.
+- Proper stream disposal.
+- Bounded memory usage.
+- Correct concurrent access behavior.
+
+Do not create temporary copies of files unless strictly necessary.
+
+## 14. Search Result Model
+
+Extend the existing search result model with document access information.
 
 The following model is illustrative:
 
 ```csharp
-public sealed record SnippetSegment(
-    string Text,
-    bool IsHighlighted
+public sealed record DocumentAccessInfo(
+    bool CanOpen,
+    bool CanDownload,
+    string? OpenUrl,
+    string? DownloadUrl
 );
 ```
 
-Extend the existing search result model to provide structured snippet information.
+Preserve all existing search result properties.
 
-Consider representing:
+Generate application-relative URLs using the existing routing infrastructure.
 
-- Snippet segments.
-- Highlighted title segments.
-- Highlighted filename segments, if displayed.
-- Snippet source.
-- Snippet type.
-- Representative chunk identifier.
-- Source location, if available.
+Support reverse proxies and configured application path bases.
 
-Use existing naming conventions.
+Do not hardcode localhost, development ports, or server hostnames.
 
-Avoid unnecessary duplication of existing search result models.
+Avoid additional filesystem checks or database queries for every displayed search result.
 
-## 7. Keyword Search Behavior
+UI capability flags are presentation hints only and must not replace endpoint authorization.
 
-For Keyword Search:
+## 15. Search Result UI
 
-- Select a passage surrounding the matched query terms.
-- Highlight the matched terms.
-- Preserve surrounding context.
-- Indicate omitted text with an ellipsis.
-- Prefer the highest-ranked representative hit.
-- Preserve the original text.
+Integrate document access into the existing Lantern search result component.
 
-For example, the query:
+### 15.1 Document Titles
+
+When document access is available, render the document title as a hyperlink.
+
+Clicking the title should:
+
+- Open supported documents in a new browser tab.
+- Download attachment-only documents when permitted.
+- Preserve the current search results page.
+
+When document access is disabled or unauthorized, display the title as ordinary text.
+
+Do not display intentionally broken links.
+
+### 15.2 Source Paths
+
+Continue displaying the original source path below the title.
+
+For example:
 
 ```text
-Light
+D:\Documents\Rendering\LightProbe.pdf
 ```
 
-Should produce a snippet equivalent to:
+Do not replace the visible source path with an internal API URL.
 
-```text
-…背景以外のオブジェクトには Light Probe を用いる…
-```
+Long paths must wrap or truncate gracefully without breaking the page layout.
 
-The matching word `Light` must be displayed in bold.
+### 15.3 Document Actions
 
-Do not simply display the first N characters of the document.
+Use compact actions consistent with the existing Lantern design system.
 
-Use the actual matching information returned by the search engine.
+Available actions may include:
 
-Avoid implementing a separate substring-based matching algorithm that conflicts with Meilisearch tokenization, prefix matching, synonyms, or typo tolerance.
+- Download.
+- Copy Path.
+- Copy Dir.
 
-## 8. Hybrid Search Behavior
+Avoid a redundant Open File action when the title already provides the same operation.
 
-Hybrid Search may return documents without literal occurrences of the search terms.
+Avoid a redundant Download action when clicking an attachment-only document title already initiates the same download, unless there is a clear usability benefit.
 
-Support the following cases.
+### 15.4 Icons
 
-### 8.1 Lexical Matches
+Reuse the existing Lantern icon system.
 
-When the selected hit contains valid query highlights:
+Use appropriate icons to distinguish:
 
-- Display the query-aware cropped passage.
-- Highlight the matching terms.
-- Preserve surrounding context.
-
-### 8.2 Semantic Results Without Lexical Matches
-
-When no literal highlights are available:
-
-- Display an excerpt from the highest-ranked representative chunk.
-- Preserve its original wording.
-- Do not display an unrelated excerpt from the beginning of the document.
-- Do not fabricate highlighted terms.
-- Do not generate an artificial explanation using an LLM.
-
-Where reliable retrieval information is available, optionally display a subtle localized label indicating semantic relevance.
-
-Do not infer the actual retrieval mechanism solely from the presence or absence of highlighted words.
-
-Do not display fabricated relevance explanations or misleading confidence percentages.
-
-### 8.3 Title-Only or Metadata-Only Matches
-
-When the query matches the title, filename, or another displayed metadata field:
-
-- Highlight the matching field.
-- Display a relevant body snippet when available.
-- Otherwise, display a clearly distinguishable document preview.
-
-Do not imply that the body text matched when only metadata matched.
-
-## 9. Integrate With Document-Level Deduplication
-
-Preserve the existing document-level result aggregation.
-
-When multiple chunks belonging to the same document are returned:
-
-- Continue returning one search result per document.
-- Preserve the representative chunk selected by the existing ranking strategy.
-- Preserve its formatted content and matching information.
-- Generate the snippet from that representative chunk.
-- Preserve document metadata and source identity.
-
-Do not introduce duplicate document results to display additional matching passages.
-
-Do not change the document ranking merely to obtain a highlighted snippet.
-
-Do not perform additional unbounded search requests for every result.
-
-If native Meilisearch distinct functionality is used, verify that formatted content corresponds to the returned representative hit.
-
-## 10. Snippet Length and Readability
-
-Use a default Meilisearch crop length of approximately 40 words as an initial setting.
-
-Validate this value against actual English and Japanese documents.
-
-The rendered snippet should normally occupy approximately two to four lines.
-
-Ensure that:
-
-- Long documents do not produce excessively large search result cards.
-- Japanese text is not truncated at invalid Unicode boundaries.
-- Emoji and supplementary Unicode characters remain valid.
-- Highlighted segments are not corrupted by truncation.
-- Ellipses are not duplicated.
-- Whitespace and line breaks are normalized appropriately.
-- Search terms are not unnecessarily hidden by visual truncation.
-
-Meilisearch crop length is based on words rather than display characters.
-
-Apply an appropriate additional display-length policy when necessary.
-
-Preserve highlighted portions when applying any additional truncation.
-
-Do not introduce a complicated user-facing snippet configuration system in this phase.
-
-## 11. Safe Rendering
-
-Treat all indexed content as untrusted.
-
-Lantern crawls filesystem documents and external web pages that may contain arbitrary HTML or malicious strings.
-
-Do not directly render raw Meilisearch formatted content using `MarkupString`.
-
-Do not disable HTML encoding.
-
-Use a safe structured representation of highlighted text.
-
-Render ordinary text using normal Blazor encoding and render highlighted segments using application-owned elements such as `strong`.
-
-The following Razor code illustrates the intended approach:
-
-```razor
-@foreach (var segment in Result.SnippetSegments)
-{
-    if (segment.IsHighlighted)
-    {
-        <strong class="search-highlight">
-            @segment.Text
-        </strong>
-    }
-    else
-    {
-        @segment.Text
-    }
-}
-```
-
-If highlighting markers are used:
-
-- Ensure that marker collisions in source text are handled safely.
-- Validate marker boundaries.
-- Treat unexpected or malformed markup as plain text.
-- Never execute arbitrary HTML attributes or scripts.
-- Preserve original document text wherever possible.
-
-If match-position metadata is used, verify its offset representation.
-
-Correctly convert UTF-8 byte offsets to the string indexing representation used by .NET when required.
-
-Add explicit security regression tests.
-
-## 12. Refine the Search Result Component
-
-Improve the visual hierarchy of the existing search result component without redesigning the entire application.
-
-Use the following presentation order as a guideline:
-
-1. Source information or breadcrumb.
-2. Document title.
-3. Query-aware snippet.
-4. Document metadata.
-5. Existing result actions.
-
-The document title should remain the primary navigation element.
-
-The snippet should be easy to read and visually subordinate to the title.
-
-Matching terms should be rendered in bold.
-
-Use restrained typography and spacing.
-
-Avoid:
-
-- Large colored highlight backgrounds.
-- Excessive borders.
-- Excessive badges.
-- Prominent numerical relevance scores.
-- Large action buttons.
-- Unnecessary animations.
-- Overly dense metadata.
-
-Preserve existing light and dark themes.
-
-Preserve existing responsive layout behavior.
-
-Ensure that long paths and filenames do not cause horizontal overflow.
-
-Do not change the initial search page unnecessarily.
-
-## 13. Preserve Existing Result Actions
-
-Preserve all existing result actions, including applicable operations for:
-
-- Opening a source URL.
-- Opening or accessing a document.
-- Copying a URL.
-- Copying a file path.
-- Copying a directory path.
-
-Ensure that highlighted snippets do not interfere with:
-
-- Text selection.
+- Inline document viewing.
+- File download.
+- External web links.
 - Clipboard operations.
-- Navigation.
-- Keyboard accessibility.
-- Existing context menus.
 
-Clipboard operations must continue to use the original source values rather than formatted display strings.
+Provide accessible labels and tooltips for icon-only actions.
 
-## 14. Source Location Metadata
+### 15.5 Themes
 
-Inspect whether the current extraction and chunking pipeline preserves source location metadata.
+Preserve the existing Lantern themes:
 
-Examples include:
+- Light.
+- Dark.
+- System.
 
-- PDF page number.
-- PowerPoint slide number.
-- Document section heading.
-- Spreadsheet worksheet name.
-- Source code line range.
-- Web page section heading.
+Use existing CSS design tokens.
 
-If reliable source location metadata is already available, display it as compact secondary information.
+Do not reintroduce default Blazor branding.
 
-Do not infer page numbers from chunk indexes.
+## 16. Web Search Results
 
-Do not introduce fabricated location information.
+For web documents, use the original source URL as the result title hyperlink.
 
-If location metadata is not currently available, document the missing capability as a future enhancement.
+Requirements:
 
-Do not require a complete indexing schema redesign for this phase.
+- Preserve Copy URL.
+- Support HTTP and HTTPS URLs.
+- Reject unsafe URL schemes.
+- Use appropriate isolation attributes when opening new tabs.
+- Preserve the original destination URL.
 
-## 15. Fallback Behavior
+Do not proxy arbitrary external URLs through Lantern.
 
-Implement predictable fallback behavior for:
+Do not introduce a generic server-side URL-fetching endpoint.
 
-- Missing `_formatted` objects.
-- Empty document content.
-- Missing chunk content.
-- Empty search queries.
-- Metadata-only matches.
-- Semantic matches without keywords.
-- Malformed highlight markers.
-- Unsupported document formats.
+## 17. Preserve Clipboard Functionality
 
-Use the following general priority:
+Preserve all existing clipboard operations.
 
-1. Query-aware formatted snippet.
-2. Representative matching chunk excerpt.
-3. Clearly identified document preview.
-4. Available document metadata.
+Copy Path must return the original filesystem path:
 
-A missing formatted snippet must not cause the search request or result page to fail.
+```text
+D:\Documents\Rendering\LightProbe.pdf
+```
 
-Do not hide otherwise valid search results.
+It must not return:
 
-## 16. Performance Requirements
+```text
+/documents/123/open
+```
 
-The enhancement should not materially increase search latency.
+Copy Dir must return the original parent directory.
 
-Prefer obtaining highlighting and cropping information in the existing Meilisearch search request.
+Copy URL must return the original web document URL.
 
-Avoid:
+Preserve existing clipboard success and failure feedback.
 
-- One additional search request per displayed document.
-- Reopening source files during search result rendering.
-- Downloading source web pages during searches.
-- Regenerating embeddings for snippet creation.
-- Loading complete documents when a bounded passage is sufficient.
-- Excessive response payload sizes.
+Clipboard functionality must remain available when HTTP document access is disabled.
 
-Measure representative search latency before and after implementation.
+## 18. Browser Restrictions
 
-Preserve asynchronous execution and cancellation behavior.
+Do not use file:// URLs as the primary document access mechanism.
 
-## 17. Localization and Accessibility
+Standard browsers restrict local filesystem navigation from HTTP and HTTPS pages.
 
-Support the existing English and Japanese UI localization.
+Do not attempt to bypass these browser security restrictions.
 
-Localize any newly introduced labels, including:
+The following functionality is deferred:
 
-- Semantic relevance.
-- Document preview.
-- Page and slide location information, if applicable.
+- Custom lantern:// URI handlers.
+- Desktop helper applications.
+- Browser extensions.
+- Direct operating system application launching.
+- Opening Windows Explorer remotely.
+- Enterprise browser policy automation.
 
-Ensure that:
+The Document Access API must work without any additional client-side installation.
 
-- Highlighting remains visible in light and dark themes.
-- Normal text remains readable.
-- Color is not the only indication of matching text.
-- Keyboard navigation remains functional.
-- Screen reader behavior is not degraded.
-- Highlighted segments do not introduce unintended whitespace.
+## 19. Error Handling
 
-Use semantic HTML where appropriate.
-
-## 18. Automated Regression Tests
-
-Add unit, integration, and component-level tests using the existing test infrastructure.
-
-Cover at least the following scenarios:
+Implement predictable error responses.
 
 | Scenario | Expected behavior |
 |---|---|
-| Query appears near document beginning | Relevant highlighted snippet |
-| Query appears near document end | Snippet centered around the match |
-| Query appears multiple times | Valid occurrences highlighted within the selected snippet |
-| Multiple query terms | Matching terms highlighted |
-| Case-insensitive match | Original text casing preserved |
-| Prefix match | Engine-provided highlighting preserved |
-| Typo-tolerant match | Engine-provided highlighting preserved |
-| English and Japanese mixed text | Correct highlighting |
-| Japanese query | Readable relevant snippet |
-| Unicode supplementary characters | No corrupted text |
-| Title-only match | Title highlighted |
-| Filename-only match | Filename highlighted when displayed |
-| Hybrid lexical match | Highlighted relevant snippet |
-| Hybrid semantic-only result | Representative passage without fabricated highlights |
-| Multiple matching chunks | One document result |
-| Missing formatted content | Safe fallback |
-| Empty query | No invalid highlighting |
-| Empty document body | Metadata fallback |
-| Malformed highlighting markers | Safe rendering |
-| Source text contains highlight markers | No incorrect marker interpretation |
-| Source text contains HTML | Rendered as safe text |
-| Source text contains script elements | No script execution |
-| Long source path | No horizontal overflow |
-| Search mode switching | Snippets reflect the current query |
-| Pagination | Correct snippets on every page |
+| Document access disabled | Access rejected |
+| Unknown document ID | Not found |
+| Unauthorized document | Access rejected |
+| Crawler access disabled | Access rejected |
+| Source file deleted | Not found or unavailable |
+| Network share unavailable | Controlled unavailable response |
+| Invalid filesystem target | Access rejected |
+| Unsupported preview format | Attachment when permitted |
+| Invalid range request | Appropriate range error |
+| Unexpected I/O failure | Controlled server error |
 
-Include actual Meilisearch integration tests to validate the native highlighting and cropping behavior.
+Use appropriate HTTP status codes.
 
-Do not rely exclusively on mocked search responses.
+Avoid disclosing protected document existence when necessary.
 
-## 19. Production Release Verification
+Do not expose internal exceptions, filesystem details, or credentials to ordinary users.
 
-Verify the enhancement using the published release package running in Production.
+Preserve Production error handling.
 
-Prepare representative documents containing:
+## 20. Logging
 
-- English technical documentation.
-- Japanese technical documentation.
-- Mixed English and Japanese text.
-- Long PDF documents.
-- PowerPoint documents.
-- Multiple matching chunks.
-- HTML-like content.
-- Source code, where supported.
+Use the existing structured logging infrastructure.
 
-Execute representative Keyword and Hybrid queries.
+Record appropriate diagnostic information:
 
-Verify that:
+- Document identifier.
+- Requested operation.
+- Authorization outcome.
+- Filesystem validation outcome.
+- Response status.
+- Request duration.
 
-- Relevant passages are displayed.
-- Search terms are highlighted correctly.
-- Semantic results remain understandable without literal keyword matches.
-- No duplicate documents are introduced.
-- Search mode selection remains available.
-- Pagination and filters continue to work.
-- Existing clipboard actions remain functional.
-- Administrator and ordinary-user search behavior remains correct.
-- Untrusted content is rendered safely.
+Avoid logging:
 
-Do not force Development mode.
+- File contents.
+- Credentials.
+- Secret values.
+- Sensitive absolute paths by default.
 
-Preserve the existing release smoke test infrastructure.
+Avoid excessive logging for clients issuing multiple range requests.
 
-## 20. Documentation Updates
+## 21. Backward Compatibility
 
-Update relevant English and Japanese documentation.
+The enhancement must not require existing users to reconfigure Lantern.
 
-Explain:
+Preserve:
 
+- Existing crawler definitions.
+- Existing document identifiers.
+- Existing search indexes.
+- Existing embeddings.
+- Existing administrator credentials.
+- Existing search settings.
+- Existing clipboard operations.
+
+If a database migration is necessary, use the existing migration infrastructure.
+
+New document access permissions must default to disabled for existing crawler records.
+
+Do not automatically expose previously indexed documents.
+
+Do not automatically rebuild or delete existing indexes.
+
+## 22. Preserve Search Functionality
+
+Do not modify the existing search algorithms.
+
+Preserve:
+
+- Keyword Search.
+- Hybrid Search.
+- Configured relevance thresholds.
+- Search mode selection.
+- Search mode persistence.
 - Query-aware snippets.
 - Keyword highlighting.
-- Semantic-result passages.
-- The distinction between keyword matches and semantic relevance.
-- Available source location information.
+- Document-level deduplication.
+- Category filtering.
+- Pagination.
+- Existing result counts.
+- English and Japanese localization.
 
-Update search UI screenshots if the repository already maintains screenshots.
+Document access must be independent of embedding availability.
 
-Do not claim that semantic snippets provide a complete explanation of the embedding model's ranking decisions.
+Do not generate additional embeddings to create document links.
 
-## 21. Non-Goals
+## 23. Automated Tests
+
+Add tests using the existing test infrastructure.
+
+### Functional Tests
+
+- Document access disabled by default.
+- Authorized PDF inline delivery.
+- Authorized text file delivery.
+- Authorized Office document download.
+- Unicode filename preservation.
+- Filenames containing spaces.
+- Deleted source file.
+- Unknown document identifier.
+- Windows filesystem paths.
+- Linux filesystem paths.
+- Authorized UNC paths where test infrastructure supports them.
+- Multiple matching chunks resolving to one canonical document.
+- Web result title linking to the original URL.
+- Existing clipboard operations.
+
+### Security Tests
+
+- Unauthorized endpoint access.
+- Anonymous access without explicit permission.
+- Modified document identifiers.
+- Arbitrary path injection.
+- Directory traversal.
+- Encoded traversal.
+- Sibling directory containment.
+- Symbolic links escaping allowed roots.
+- Windows junctions escaping allowed roots.
+- Restricted application files.
+- Secret storage files.
+- Unsafe filesystem object types.
+- Malicious HTML and SVG.
+- MIME confusion.
+- Unsafe URL schemes.
+- Filename-based HTTP header injection.
+- Unauthorized range requests.
+
+Test the actual endpoints, not only UI visibility.
+
+### Streaming Tests
+
+- Large file streaming.
+- Valid HTTP ranges.
+- Invalid HTTP ranges.
+- Interrupted downloads.
+- Concurrent requests.
+- Proper stream disposal.
+- Bounded memory consumption.
+
+### UI Regression Tests
+
+- Clickable titles when access is permitted.
+- Plain text titles when access is disabled.
+- Correct document action visibility.
+- Existing clipboard functionality.
+- Search state preservation.
+- Keyword and Hybrid mode switching.
+- Highlighted snippets.
+- Light and dark theme compatibility.
+- Long path handling.
+
+## 24. Production Release Verification
+
+Verify the feature using the actual published release package.
+
+Test both Windows and Linux.
+
+Do not force:
+
+```text
+ASPNETCORE_ENVIRONMENT=Development
+```
+
+Verify:
+
+1. Existing search functionality works with document access disabled.
+2. Existing clipboard operations remain functional.
+3. Document access can be explicitly enabled.
+4. Approved crawler documents can be accessed.
+5. Unapproved crawler documents cannot be accessed.
+6. PDFs can be viewed when permitted.
+7. Office documents can be downloaded.
+8. Japanese filenames are preserved.
+9. Files outside approved roots cannot be retrieved.
+10. Search state is preserved when documents are opened.
+11. Existing indexes remain usable.
+12. No external presentation resources are required.
+
+Extend the existing release smoke test with deterministic document access coverage.
+
+Preserve all existing mandatory release validation steps.
+
+Do not weaken release tests to accommodate the new feature.
+
+## 25. Documentation
+
+Update English and Japanese documentation.
+
+Include:
+
+- Document access overview.
+- Configuration reference.
+- Crawler-level access settings.
+- Inline viewing behavior.
+- Download behavior.
+- Supported file formats.
+- Browser restrictions.
+- Network-share behavior.
+- Authorization limitations.
+- Service account security implications.
+- Troubleshooting.
+- Reverse proxy considerations.
+
+Clearly explain that downloading a document creates a local copy and does not open the original file for editing.
+
+Document whether configuration changes require an application restart.
+
+Update relevant search result screenshots.
+
+## 26. Non-Goals
 
 The following items are outside the scope of this phase:
 
-- LLM-generated search summaries.
-- Retrieval-Augmented Generation chat.
-- New embedding models.
-- Search ranking redesign.
-- Semantic ratio optimization.
-- Cross-encoder reranking.
+- Desktop helper application.
+- Custom URI protocol.
+- Browser extensions.
+- File uploads.
+- Document editing.
+- File deletion or modification.
+- Server-side Office conversion.
+- LibreOffice integration.
 - Full document preview panels.
-- Multiple passage expansion per result.
-- Complete search page redesign.
-- New user accounts or authorization changes.
-- Mandatory index rebuilding.
-- Automatic deletion of existing indexes.
+- PDF page-level navigation.
+- Source code line-level navigation.
+- Search ranking changes.
+- Embedding model changes.
+- Index schema redesign.
+- Authentication architecture replacement.
+- Frontend framework replacement.
 
-## 22. Acceptance Criteria
+Keep the implementation focused on secure document access.
 
-The implementation is complete when:
+## 27. Acceptance Criteria
 
-1. Keyword Search displays excerpts surrounding actual matching terms.
-2. Matching terms are rendered in bold.
-3. Matches far from the beginning of a document are presented correctly.
-4. Hybrid Search displays relevant representative passages.
-5. Semantic-only results do not contain fabricated highlights.
-6. Title and metadata matches are presented correctly.
-7. Document-level deduplication remains functional.
-8. Existing search ranking and pagination behavior is preserved.
-9. English and Japanese text is rendered correctly.
-10. Indexed HTML and malicious content cannot execute in the browser.
-11. Search result cards are compact and readable.
-12. Existing clipboard actions remain functional.
-13. Search latency remains acceptable.
-14. Regression tests pass.
-15. The published Production release package is verified.
+The task is complete when:
 
-## 23. Implementation Report
+1. Accessible filesystem document titles are clickable.
+2. Web document titles link to their original URLs.
+3. Supported documents can be viewed inline.
+4. Other permitted documents can be downloaded.
+5. Original filenames are preserved.
+6. Large documents are streamed efficiently.
+7. Document access uses canonical document identifiers.
+8. Arbitrary filesystem paths cannot be requested.
+9. Unauthorized files cannot be retrieved.
+10. Document access is disabled by default.
+11. Existing crawlers are not automatically exposed.
+12. Existing clipboard operations remain available.
+13. Existing search behavior remains unchanged.
+14. Existing Lantern branding is preserved.
+15. Light and dark themes remain functional.
+16. Existing installations remain compatible.
+17. Functional and security regression tests pass.
+18. Windows and Linux Production release packages are verified.
+19. English and Japanese documentation is updated.
+
+## 28. Implementation Report
 
 Provide a final implementation report containing:
 
-- Existing snippet generation behavior.
-- Selected snippet generation strategy.
-- Meilisearch search parameter changes.
-- Search result model changes.
-- Document-level aggregation changes, if any.
-- HTML rendering and security design.
-- UI improvements.
+- Implementation summary.
+- Selected endpoint architecture.
+- Configuration changes.
+- Crawler access policy.
+- Document identity resolution.
+- Authorization strategy.
+- Filesystem containment strategy.
+- Symbolic link and reparse point handling.
+- Content type and response policy.
+- Streaming implementation.
+- Search result UI changes.
 - Before-and-after screenshots.
 - Modified files.
-- Regression test results.
-- Search performance measurements.
-- Whether index migration is required.
-- Production release verification results.
+- Database migration requirements.
+- Index migration requirements.
+- Functional test results.
+- Security test results.
+- Performance measurements.
+- Windows and Linux release verification results.
 - Remaining limitations.
-- Recommended future search UX enhancements.
+- Recommended future enhancements.
 
-Keep this implementation focused on improving search result relevance presentation.
+Clearly distinguish verified implementation results from assumptions and untested scenarios.

@@ -12,6 +12,9 @@ public sealed class FileCrawlerProfile
     public IReadOnlyList<string> ExcludedDirectories { get; set; } = [];
     public int MaxFileSizeMB { get; set; } = 100;
     public int MaxConcurrentFiles { get; set; } = 2;
+    public bool AllowDocumentAccess { get; set; } = false;
+    /// <summary>UX-8: allows Desktop Helper launches (open original, reveal, editor) for this crawler. Independent of <see cref="AllowDocumentAccess"/>.</summary>
+    public bool AllowDesktopAccess { get; set; } = false;
 
     public FileCrawlerConfiguration ToConfiguration(string name) => new()
     {

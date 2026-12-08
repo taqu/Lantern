@@ -79,6 +79,8 @@ public sealed class SearchEngineHealthTests
         public MeilisearchClient GetSearchClient() => searchClient;
         public MeilisearchClient GetIndexingClient() => indexingClient;
         public MeilisearchClient GetAdminClient() => indexingClient;
+        public MeilisearchClient GetMcpClient() => searchClient;
+        public MeilisearchClient GetPreviewClient() => searchClient;
     }
 
     private sealed class HealthHandler : HttpMessageHandler

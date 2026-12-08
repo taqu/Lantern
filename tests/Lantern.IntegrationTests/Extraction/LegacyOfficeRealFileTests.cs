@@ -165,7 +165,27 @@ public sealed class LegacyOfficeRealFileTests
         Assert.Equal(DocFormat.Ppt, doc.Metadata.Format);
         Assert.Equal(2, doc.Metadata.SlideCount);
         Assert.All(doc.Blocks, b => Assert.Equal(BlockType.Paragraph, b.Type));
-        Assert.All(doc.Blocks, b => Assert.NotNull(b.SlideNumber));
+        // UX-6: master-slide placeholder text ("クリックして…を編集") is stored before the first slide
+        // and belongs to no slide, so it no longer claims to be on slide 1. All slide text has a slide.
+        Assert.All(doc.Blocks.Where(b => b.Text.StartsWith("クリックして") || b.Text.EndsWith("レベル アウトライン")),
+            b => Assert.Null(b.SlideNumber));
+        Assert.All(doc.Blocks.Where(b => !(b.Text.StartsWith("クリックして") || b.Text.EndsWith("レベル アウトライン"))),
+            b => Assert.NotNull(b.SlideNumber));
+    }
+
+    [Fact]
+    public async Task Ppt_RealFixture_SlideOrderResolvedFromPersistDirectory()
+    {
+        // The real fixture has a Current User stream and persist directory, so slide numbers come from
+        // the presentation's slide list rather than from record order.
+        string path = FixturePath("テスト.ppt");
+        using OpenMcdf.RootStorage storage = OpenMcdf.RootStorage.OpenRead(path);
+        using OpenMcdf.CfbStream stream = storage.OpenStream("PowerPoint Document");
+        byte[] data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        IReadOnlyDictionary<int, int>? order = PptSlideOrder.Read(storage, data);
+        Assert.NotNull(order);
+        Assert.Equal([1, 2], order.Values.Order());
     }
 
     [Fact]

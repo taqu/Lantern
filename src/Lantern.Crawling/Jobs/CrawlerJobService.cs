@@ -36,6 +36,10 @@ public sealed class CrawlerJobService(
         return await SubmitJobAsync(crawlerId, crawlerName, JobTrigger.Manual, snapshot, ct);
     }
 
+    /// <summary>True when the crawler has a pending or running job.</summary>
+    public Task<bool> HasActiveJobAsync(Guid crawlerId, CancellationToken ct = default) =>
+        jobs.HasActiveJobForCrawlerAsync(crawlerId, ct);
+
     private async Task<JobSubmissionResult> SubmitJobAsync(
         Guid crawlerId, string crawlerName, JobTrigger trigger, string snapshot, CancellationToken ct)
     {

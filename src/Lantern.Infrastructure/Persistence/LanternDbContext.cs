@@ -52,6 +52,7 @@ public sealed class LanternDbContext(DbContextOptions<LanternDbContext> options)
 
         Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CrawledFileState> fileState = modelBuilder.Entity<CrawledFileState>();
         fileState.ToTable("CrawledFileStates");
+        fileState.HasIndex(e => e.IndexingJobId);
         fileState.HasKey(x => x.Id);
         fileState.Property(x => x.DocumentId).IsRequired();
         fileState.Property(x => x.CanonicalPath).IsRequired();
@@ -59,6 +60,7 @@ public sealed class LanternDbContext(DbContextOptions<LanternDbContext> options)
         fileState.HasIndex(x => new { x.CrawlerId, x.CanonicalPath }).IsUnique();
         fileState.HasIndex(x => new { x.CrawlerId, x.LastSeenScanId });
         fileState.HasIndex(x => x.SyncStatus);
+        fileState.HasIndex(x => x.DocumentId);
 
         Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<FileCrawlerProfileRecord> profile = modelBuilder.Entity<FileCrawlerProfileRecord>();
         profile.ToTable("FileCrawlerProfiles", t =>

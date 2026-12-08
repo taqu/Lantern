@@ -91,24 +91,19 @@ public sealed class MultilingualSearchIntegrationTests : IAsyncLifetime
         await using (LanternDbContext db = await services.GetRequiredService<IDbContextFactory<LanternDbContext>>().CreateDbContextAsync())
         {
             await db.GetService<IMigrator>().MigrateAsync("20261127000000_AddPendingMeilisearchTask");
-            await fileStates.SaveAsync(new FileState
-            {
-                CrawlerId = crawler,
-                CanonicalPath = bodyPath,
-                DocumentId = existingId,
-                FileSize = existingFile.Length,
-                LastWriteTimeUtc = existingFile.LastWriteTimeUtc,
-                LastSeenScanId = scan,
-                SyncStatus = CrawlSyncStatus.Indexed,
-            });
-            await urlStates.SaveAsync(new UrlState
-            {
-                CrawlerId = crawler,
-                CanonicalUrl = url,
-                ETag = etag,
-                LastSeenScanId = scan,
-                SyncStatus = UrlSyncStatus.Indexed,
-            });
+            // Rows are written with SQL matching the schema at that migration: the current repositories
+            // also write columns added by later migrations (for example SourceLocationVersion).
+            string crawlerText = crawler.ToString().ToUpperInvariant();
+            string scanText = scan.ToString().ToUpperInvariant();
+            string lastWrite = new DateTimeOffset(existingFile.LastWriteTimeUtc, TimeSpan.Zero).ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", System.Globalization.CultureInfo.InvariantCulture);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO CrawledFileStates (CrawlerId, DocumentId, CanonicalPath, FileSize, LastWriteTimeUtc, LastSeenScanId, SyncStatus)
+                VALUES ({crawlerText}, {existingId}, {bodyPath}, {existingFile.Length}, {lastWrite}, {scanText}, 'Indexed')
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO CrawledUrlStates (CrawlerId, CanonicalUrl, ETag, LastSeenScanId, SyncStatus)
+                VALUES ({crawlerText}, {url}, {etag}, {scanText}, 'Indexed')
+                """);
             await documents.UpsertAsync(new SearchDocument
             {
                 Id = existingId,

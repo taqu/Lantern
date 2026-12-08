@@ -1,0 +1,176 @@
+@using Lantern.Core.Search
+
+@* Renders the autocomplete suggestion dropdown list.
+   The parent is responsible for positioning context (position:relative on the row). *@
+
+@if (IsOpen && (HistoryEntries.Count > 0 || Suggestions.Count > 0))
+{
+    <div class="suggestion-dropdown" role="listbox" id="@ListboxId" aria-label="Search suggestions">
+        @if (HistoryEntries.Count > 0)
+        {
+            <div class="suggestion-group-label" id="@($"{ListboxId}-history-label")">@RecentSearchesLabel</div>
+            @foreach (var (entry, idx) in HistoryEntries.Select((e, i) => (e, i)))
+            {
+                int globalIdx = idx;
+                bool isSelected = SelectedIndex == globalIdx;
+                <div class="suggestion-item @(isSelected ? "suggestion-item--selected" : "")"
+                     role="option"
+                     id="@SuggestionItemId(globalIdx)"
+                     aria-selected="@(isSelected ? "true" : "false")"
+                     @onmousedown:preventDefault
+                     @onclick="@(() => OnSelect.InvokeAsync(entry.Query))">
+                    <span class="suggestion-icon suggestion-icon--history" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                    </span>
+                    <span class="suggestion-text">@RenderHighlighted(entry.Query)</span>
+                    <button class="suggestion-remove"
+                            type="button"
+                            aria-label="@RemoveLabel @entry.Query"
+                            @onmousedown:preventDefault
+                            @onclick="@(() => OnRemoveHistory.InvokeAsync(entry.Query))"
+                            @onclick:stopPropagation="true">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+            }
+        }
+
+        @if (Suggestions.Count > 0)
+        {
+            int offset = HistoryEntries.Count;
+            <div class="suggestion-group-label" id="@($"{ListboxId}-suggestions-label")">@SuggestionsLabel</div>
+            @foreach (var (suggestion, idx) in Suggestions.Select((s, i) => (s, i)))
+            {
+                int globalIdx = offset + idx;
+                bool isSelected = SelectedIndex == globalIdx;
+                <div class="suggestion-item @(isSelected ? "suggestion-item--selected" : "")"
+                     role="option"
+                     id="@SuggestionItemId(globalIdx)"
+                     aria-selected="@(isSelected ? "true" : "false")"
+                     @onmousedown:preventDefault
+                     @onclick="@(() => OnSelect.InvokeAsync(suggestion.Text))">
+                    <span class="suggestion-icon suggestion-icon--@KindClass(suggestion.Kind)" aria-hidden="true">
+                        @SuggestionKindIcon(suggestion.Kind)
+                    </span>
+                    <span class="suggestion-text">@RenderHighlighted(suggestion.Text)</span>
+                </div>
+            }
+        }
+
+        @if (ShowHistoryControls && HistoryEntries.Count > 0)
+        {
+            <div class="suggestion-footer">
+                <button class="suggestion-clear-btn" type="button" @onmousedown:preventDefault @onclick="OnClearHistory">@ClearHistoryLabel</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public bool IsOpen { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<SearchHistoryEntry> HistoryEntries { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<SearchSuggestion> Suggestions { get; set; } = [];
+    [Parameter] public int SelectedIndex { get; set; } = -1;
+    [Parameter] public string Prefix { get; set; } = "";
+    [Parameter] public string ListboxId { get; set; } = "search-suggestion-listbox";
+    [Parameter] public bool ShowHistoryControls { get; set; } = true;
+
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback<string> OnRemoveHistory { get; set; }
+    [Parameter] public EventCallback OnClearHistory { get; set; }
+
+    // Localized labels — set by parent.
+    [Parameter] public string RecentSearchesLabel { get; set; } = "Recent searches";
+    [Parameter] public string SuggestionsLabel { get; set; } = "Search suggestions";
+    [Parameter] public string ClearHistoryLabel { get; set; } = "Clear history";
+    [Parameter] public string RemoveLabel { get; set; } = "Remove";
+
+    public int TotalItemCount => HistoryEntries.Count + Suggestions.Count;
+
+    public string? ActiveDescendant =>
+        SelectedIndex >= 0 && SelectedIndex < TotalItemCount
+            ? SuggestionItemId(SelectedIndex)
+            : null;
+
+    public string SuggestionItemId(int index) => $"{ListboxId}-item-{index}";
+
+    private static string KindClass(SearchSuggestionKind kind) => kind switch
+    {
+        SearchSuggestionKind.FileName => "file",
+        SearchSuggestionKind.SectionHeading => "heading",
+        _ => "term",
+    };
+
+    private RenderFragment RenderHighlighted(string text)
+    {
+        // Highlight the portion that matches the current prefix — safe text nodes only.
+        if (string.IsNullOrEmpty(Prefix) || string.IsNullOrEmpty(text))
+            return builder => builder.AddContent(0, text);
+
+        int idx = text.IndexOf(Prefix, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+            return builder => builder.AddContent(0, text);
+
+        return builder =>
+        {
+            int seq = 0;
+            if (idx > 0)
+                builder.AddContent(seq++, text[..idx]);
+            builder.OpenElement(seq++, "mark");
+            builder.AddAttribute(seq++, "class", "suggestion-match");
+            builder.AddContent(seq++, text.Substring(idx, Prefix.Length));
+            builder.CloseElement();
+            if (idx + Prefix.Length < text.Length)
+                builder.AddContent(seq, text[(idx + Prefix.Length)..]);
+        };
+    }
+
+    private static RenderFragment SuggestionKindIcon(SearchSuggestionKind kind) => kind switch
+    {
+        SearchSuggestionKind.FileName => builder =>
+        {
+            builder.OpenElement(0, "svg");
+            builder.AddAttribute(1, "viewBox", "0 0 24 24");
+            builder.AddAttribute(2, "width", "14");
+            builder.AddAttribute(3, "height", "14");
+            builder.AddAttribute(4, "fill", "none");
+            builder.AddAttribute(5, "stroke", "currentColor");
+            builder.AddAttribute(6, "stroke-width", "2");
+            builder.AddAttribute(7, "stroke-linecap", "round");
+            builder.AddAttribute(8, "stroke-linejoin", "round");
+            builder.AddAttribute(9, "focusable", "false");
+            builder.AddMarkupContent(10, "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><polyline points=\"14,2 14,8 20,8\"/>");
+            builder.CloseElement();
+        },
+        SearchSuggestionKind.SectionHeading => builder =>
+        {
+            builder.OpenElement(0, "svg");
+            builder.AddAttribute(1, "viewBox", "0 0 24 24");
+            builder.AddAttribute(2, "width", "14");
+            builder.AddAttribute(3, "height", "14");
+            builder.AddAttribute(4, "fill", "none");
+            builder.AddAttribute(5, "stroke", "currentColor");
+            builder.AddAttribute(6, "stroke-width", "2");
+            builder.AddAttribute(7, "stroke-linecap", "round");
+            builder.AddAttribute(8, "stroke-linejoin", "round");
+            builder.AddAttribute(9, "focusable", "false");
+            builder.AddMarkupContent(10, "<line x1=\"4\" y1=\"6\" x2=\"20\" y2=\"6\"/><line x1=\"4\" y1=\"12\" x2=\"14\" y2=\"12\"/><line x1=\"4\" y1=\"18\" x2=\"18\" y2=\"18\"/>");
+            builder.CloseElement();
+        },
+        _ => builder =>
+        {
+            builder.OpenElement(0, "svg");
+            builder.AddAttribute(1, "viewBox", "0 0 24 24");
+            builder.AddAttribute(2, "width", "14");
+            builder.AddAttribute(3, "height", "14");
+            builder.AddAttribute(4, "fill", "none");
+            builder.AddAttribute(5, "stroke", "currentColor");
+            builder.AddAttribute(6, "stroke-width", "2");
+            builder.AddAttribute(7, "stroke-linecap", "round");
+            builder.AddAttribute(8, "stroke-linejoin", "round");
+            builder.AddAttribute(9, "focusable", "false");
+            builder.AddMarkupContent(10, "<circle cx=\"11\" cy=\"11\" r=\"8\"/><line x1=\"21\" y1=\"21\" x2=\"16.65\" y2=\"16.65\"/>");
+            builder.CloseElement();
+        },
+    };
+}

@@ -13,7 +13,7 @@ import zipfile
 EXTENSIONS = {"win-x64": ".zip", "linux-x64": ".tar.gz"}
 COMMON_FILES = {
     "VERSION", "LICENSE", "manifest.json", "config/appsettings.example.json",
-    "docs/INSTALL.md", "app/appsettings.json", "app/Lantern.Web.dll",
+    "docs/INSTALL.md", "app/Lantern.Web.dll",
     "app/Lantern.Web.runtimeconfig.json", "app/Lantern.Web.deps.json",
     "app/wwwroot/app.css", "app/LlamaPure.dll", "bin/meilisearch/LICENSE",
 }
@@ -43,9 +43,9 @@ def collect_entries(members):
         if is_directory:
             continue
         basename = path.name.lower()
-        if (basename == "appsettings.development.json" or basename.startswith(".env")
-                or (basename.startswith("appsettings") and basename.endswith(".local.json"))
-                or relative.lower() == "config/appsettings.json"
+        if (basename.startswith(".env")
+                or (basename.startswith("appsettings") and basename.endswith(".json")
+                    and relative != "config/appsettings.example.json")
                 or "secrets" in {part.lower() for part in path.parts[:-1]}):
             raise ValueError(f"Local configuration or secrets in archive: {relative}")
         files[relative] = (size, mode, member)
@@ -63,6 +63,9 @@ def check_entries(files, read, version, runtime, commit):
                 raise ValueError(f"Missing executable permission: {name}")
     if read(files["VERSION"][2]).decode("utf-8-sig").strip() != version:
         raise ValueError(f"Packaged VERSION must equal {version}")
+    template = json.loads(read(files["config/appsettings.example.json"][2]).decode("utf-8-sig"))
+    if not isinstance(template, dict):
+        raise ValueError("Packaged configuration template must contain a JSON object")
     manifest = json.loads(read(files["manifest.json"][2]).decode("utf-8-sig"))
     if (manifest.get("product"), manifest.get("version"), manifest.get("runtime"),
             manifest.get("deployment")) != ("Lantern", version, runtime, "self-contained"):

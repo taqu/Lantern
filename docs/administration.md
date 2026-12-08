@@ -103,23 +103,27 @@ production workaround is unsupported.
 Development defaults, relative to `src/Lantern.Web`:
 
 ```text
-App_Data/database/lantern.db
-App_Data/keys/
+AppData/database/lantern.db
+AppData/keys/
 ```
 
-Production defaults on Windows:
+Production defaults for a portable installation (fresh install or `Lantern.Web setup`):
 
 ```text
-%ProgramData%/Lantern/database/lantern.db
-%ProgramData%/Lantern/keys/
+<install-root>/data/lantern/lantern.db    ← SQLite database
+<install-root>/secrets/data-protection/   ← ASP.NET Core Data Protection keys
 ```
 
-`App_Data` is ignored by Git. Override paths with `Storage:DatabasePath` and
-`Storage:DataProtectionKeysPath` (or `Storage__DatabasePath` and
-`Storage__DataProtectionKeysPath` environment variables). Relative paths resolve against
-the application content root. Necessary directories are created; locations beneath
-`wwwroot` are rejected. Provision directory ACLs so the service identity can read/write
-them and other untrusted users cannot. The application does not grant global access.
+The portable layout uses the installation directory as the storage root.
+Legacy installations (upgraded from an earlier version that used `%ProgramData%\Lantern`)
+continue to use their original paths until migrated.
+
+Override paths with `Storage:DatabasePath` and `Storage:DataProtectionKeysPath`
+(or `Storage__DatabasePath` and `Storage__DataProtectionKeysPath` environment variables).
+Relative paths resolve against the application content root. Necessary directories are
+created automatically; locations beneath `wwwroot` are rejected. Provision directory ACLs
+so the service identity can read/write them and other untrusted users cannot. The
+application does not grant global access.
 
 Authentication keys persist across restarts. Windows keys are encrypted with DPAPI for
 the current Windows account; changing the service identity requires planning for key
@@ -190,6 +194,16 @@ Crawlers is a read-only list of persisted definitions with a clear scope notice.
 is an informational page. Creation/editing, execution, scheduling, history and extraction
 remain later-phase features. No destructive index management controls were added.
 
+## Refreshing source locations
+
+Upgrading to a release with structured source locations runs a schema migration only; it does
+not recrawl or re-embed anything, and existing documents stay searchable with the locations they
+already had. Each crawler's details page has a **Source locations** section showing how many
+indexed sources were indexed before structured locations. **Refresh source locations…** (with
+confirmation) re-extracts only those sources of that crawler in a normal, cancellable crawl job;
+unchanged passages keep their embeddings. It is refused while the crawler has an active job and is
+safe to repeat. Details: [source-locations.md](source-locations.md#upgrading-existing-installations).
+
 ## Password Recovery
 
 Use `reset-admin.ps1` (at the root of the release package) to reset the administrator
@@ -210,7 +224,7 @@ The script:
 **Data preserved during reset:** crawler configurations, search categories, job history,
 schedules, Meilisearch indexes, and all other SQLite records are unaffected.
 
-If the data directory is not `C:\ProgramData\Lantern\`, specify it explicitly:
+If the installation uses a custom data root (not the default installation directory), specify it explicitly:
 
 ```powershell
 .\reset-admin.ps1 -DataRoot D:\YourDataPath

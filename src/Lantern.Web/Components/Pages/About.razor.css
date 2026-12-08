@@ -10,41 +10,48 @@
 
 .about-section h2 {
     margin-bottom: 0.75rem;
-    border-bottom: 1px solid #dee2e6;
+    border-bottom: 1px solid var(--border);
     padding-bottom: 0.25rem;
 }
 
 .license-text {
-    background: #f8f9fa;
-    border: 1px solid #dee2e6;
-    border-radius: 4px;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     padding: 1rem;
-    font-size: 0.85rem;
+    font-size: var(--font-control-size);
+    font-family: var(--font-mono);
     white-space: pre-wrap;
     word-break: break-word;
+    color: var(--text-secondary);
 }
 
 .thirdparty-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    font-size: var(--font-control-size);
 }
 
 .thirdparty-table th,
 .thirdparty-table td {
     padding: 0.5rem 0.75rem;
-    border: 1px solid #dee2e6;
+    border: 1px solid var(--border);
     text-align: left;
     vertical-align: top;
 }
 
 .thirdparty-table th {
-    background: #f8f9fa;
+    background: var(--hover);
     font-weight: 600;
+    color: var(--text-secondary);
+    font-size: var(--font-secondary-size);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
 }
 
 .thirdparty-table tbody tr:hover {
-    background: #f8f9fa;
+    background: var(--hover);
 }
 
 .thirdparty-table a {

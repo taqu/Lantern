@@ -18,14 +18,14 @@
 else if (_health != null)
 {
     <h2 class="h5 mt-4">Search Engine</h2>
-    <dl class="row">
-        <dt class="col-sm-3">Status</dt><dd class="col-sm-9">@_health.Message</dd>
-        <dt class="col-sm-3">Active index</dt><dd class="col-sm-9">@_health.IndexName</dd>
-        <dt class="col-sm-3">Indexed documents</dt><dd class="col-sm-9">@(_health.DocumentCount?.ToString("N0") ?? "Unavailable")</dd>
+    <dl class="detail-list">
+        <dt>Status</dt><dd class="@(_health.Available ? "status-success" : "status-warning")">@_health.Message</dd>
+        <dt>Active index</dt><dd><code>@_health.IndexName</code></dd>
+        <dt>Indexed documents</dt><dd class="numeric">@(_health.DocumentCount?.ToString("N0") ?? "Unavailable")</dd>
         @if (Services.GetService<MeilisearchProcessManager>() is { } managed)
         {
-            <dt class="col-sm-3">Managed process</dt>
-            <dd class="col-sm-9">@(managed.LastFailure ?? (managed.IsRunning ? "Running" : "Stopped"))</dd>
+            <dt>Managed process</dt>
+            <dd>@(managed.LastFailure ?? (managed.IsRunning ? "Running" : "Stopped"))</dd>
         }
     </dl>
     <form method="post" action="/admin/actions/test-connection" data-enhance="false">
@@ -35,27 +35,27 @@ else if (_health != null)
     @if (_embedding != null)
     {
         <h2 class="h5 mt-4">Embedding &amp; Hybrid Search</h2>
-        <dl class="row">
-            <dt class="col-sm-3">Embedding</dt><dd class="col-sm-9">@(_embedding.EmbeddingEnabled ? "Enabled" : "Disabled")</dd>
+        <dl class="detail-list">
+            <dt>Embedding</dt><dd>@(_embedding.EmbeddingEnabled ? "Enabled" : "Disabled")</dd>
             @if (_embedding.EmbeddingEnabled)
             {
-                <dt class="col-sm-3">Model status</dt><dd class="col-sm-9">@_embedding.ModelStatus</dd>
+                <dt>Model status</dt><dd>@_embedding.ModelStatus</dd>
             }
-            <dt class="col-sm-3">Hybrid search</dt><dd class="col-sm-9">@(_embedding.HybridEnabled ? "Enabled" : "Disabled")</dd>
+            <dt>Hybrid search</dt><dd>@(_embedding.HybridEnabled ? "Enabled" : "Disabled")</dd>
             @if (_embedding.HybridEnabled)
             {
-                <dt class="col-sm-3">Chunk index</dt><dd class="col-sm-9">@_embedding.ChunkIndexName</dd>
-                <dt class="col-sm-3">Indexed chunks</dt><dd class="col-sm-9">@(_embedding.ChunkDocumentCount?.ToString("N0") ?? "Unavailable")</dd>
+                <dt>Chunk index</dt><dd><code>@_embedding.ChunkIndexName</code></dd>
+                <dt>Indexed chunks</dt><dd class="numeric">@(_embedding.ChunkDocumentCount?.ToString("N0") ?? "Unavailable")</dd>
             }
         </dl>
     }
     <h2 class="h5 mt-4">Application</h2>
-    <dl class="row">
-        <dt class="col-sm-3">Version</dt><dd class="col-sm-9">@typeof(Program).Assembly.GetName().Version</dd>
-        <dt class="col-sm-3">Environment</dt><dd class="col-sm-9">@Environment.EnvironmentName</dd>
-        <dt class="col-sm-3">Uptime</dt><dd class="col-sm-9">@Uptime</dd>
-        <dt class="col-sm-3">Database</dt><dd class="col-sm-9">@(_database ? "Available" : "Unavailable")</dd>
-        <dt class="col-sm-3">Runtime</dt><dd class="col-sm-9">@RuntimeInformation.FrameworkDescription</dd>
+    <dl class="detail-list">
+        <dt>Version</dt><dd>@typeof(Program).Assembly.GetName().Version</dd>
+        <dt>Environment</dt><dd>@Environment.EnvironmentName</dd>
+        <dt>Uptime</dt><dd class="numeric">@Uptime</dd>
+        <dt>Database</dt><dd>@(_database ? "Available" : "Unavailable")</dd>
+        <dt>Runtime</dt><dd>@RuntimeInformation.FrameworkDescription</dd>
     </dl>
 }
 

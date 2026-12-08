@@ -19,4 +19,5 @@ public enum DocumentFormat
     Odt,
     Ods,
     Odp,
+    RasterImage,
 }

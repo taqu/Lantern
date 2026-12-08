@@ -138,6 +138,43 @@ jobs:
     needs: build
     uses: ./.github/workflows/meilisearch-integration.yml
 
+  ux3-browser-tests:
+    name: UX-3 Browser and Visual Regression Tests
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build browser tests
+        run: dotnet build tests/Lantern.IntegrationTests --configuration Release
+      - name: Install Playwright Chromium
+        shell: pwsh
+        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+      - name: Run UX-3 browser tests
+        run: >
+          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
+          --filter "Feature=UX3" --logger "trx;LogFileName=ux3.trx"
+      - name: Run MCP UI browser tests
+        run: >
+          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
+          --filter "FullyQualifiedName~McpConnectionPageBrowserTests" --logger "trx;LogFileName=mcp-ui.trx"
+      - name: Run MCP credential lifecycle browser tests
+        run: >
+          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
+          --filter "Feature=McpCredentialState" --logger "trx;LogFileName=mcp-credential-state.trx"
+      - name: Upload screenshots and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ux3-browser-results
+          path: |
+            tests/Lantern.IntegrationTests/TestResults/ux3.trx
+            tests/Lantern.IntegrationTests/TestResults/mcp-ui.trx
+            tests/Lantern.IntegrationTests/TestResults/mcp-credential-state.trx
+            tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
+
   # ──────────────────────────────────────────────────────────────────────────
   # 5. Dependency Vulnerability Audit
   # ──────────────────────────────────────────────────────────────────────────
@@ -481,4 +518,105 @@ jobs:
           path: |
             artifacts/publish/linux-x64/Lantern.Web
             artifacts/publish/linux-x64/wwwroot/
+          retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # 8. Desktop Helper package (independent of the server package)
+  # ──────────────────────────────────────────────────────────────────────────
+  desktop-helper-package:
+    name: Desktop Helper Package (${{ matrix.runtime }})
+    needs: unit-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-x64
+          - os: ubuntu-latest
+            runtime: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test package validator
+        run: python -B -m unittest discover -s scripts -p test_validate_desktop_helper.py
+
+      - name: Build Windows package
+        if: matrix.runtime == 'win-x64'
+        shell: pwsh
+        run: ./scripts/desktop-helper/Build-Package.ps1 -OutputDir artifacts/desktop-helper
+
+      - name: Build Linux package
+        if: matrix.runtime == 'linux-x64'
+        run: bash scripts/desktop-helper/build-package.sh "" . artifacts/desktop-helper
+
+      - name: Validate package contents and checksum
+        shell: bash
+        run: >-
+          python scripts/validate_desktop_helper.py --directory artifacts/desktop-helper
+          --version "$(tr -d '\r\n' < VERSION)" --runtime "${{ matrix.runtime }}" --commit "$(git rev-parse HEAD)"
+
+      # Headless install/uninstall round trip. No GUI activation runs here: confirmation dialogs and
+      # native launches need a desktop session and are verified manually (docs/desktop-helper.md).
+      - name: Install, verify registration and uninstall (Windows)
+        if: matrix.runtime == 'win-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $extract = Join-Path $env:RUNNER_TEMP 'helper-extract'
+          Expand-Archive "artifacts/desktop-helper/lantern-desktop-helper-$version-win-x64.zip" $extract
+          $env:LANTERN_DESKTOP_HELPER_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'helper-config'
+          $install = Join-Path $env:RUNNER_TEMP 'helper-install'
+          & "$extract/lantern-desktop-helper/install.ps1" -InstallDir $install -ServerId ci -ServerUrl https://lantern.example.com `
+            -RootId 00000000-0000-4000-8000-000000000001 -LocalRoot $env:RUNNER_TEMP
+          $command = (Get-ItemProperty 'HKCU:\Software\Classes\lantern\shell\open\command').'(default)'
+          if ($command -ne "`"$install\lantern-helper.exe`" activate `"%1`"") { throw "Unexpected registration: $command" }
+          & "$install/lantern-helper.exe" status | Out-Host; if ($LASTEXITCODE -ne 0) { throw 'status failed' }
+          # A second install upgrades in place and keeps the trusted server.
+          & "$extract/lantern-desktop-helper/install.ps1" -InstallDir $install
+          if (-not (Select-String -Path "$env:LANTERN_DESKTOP_HELPER_CONFIG_DIR/config.json" -Pattern '"id": "ci"' -Quiet)) { throw 'Configuration lost on upgrade' }
+          & "$install/uninstall.ps1" -InstallDir $install
+          if (Test-Path 'HKCU:\Software\Classes\lantern') { throw 'Registration was not removed' }
+          if (Test-Path "$install/lantern-helper.exe") { throw 'Helper was not removed' }
+          if (-not (Test-Path "$env:LANTERN_DESKTOP_HELPER_CONFIG_DIR/config.json")) { throw 'Configuration must be kept' }
+
+      - name: Install, verify registration and uninstall (Linux)
+        if: matrix.runtime == 'linux-x64'
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < VERSION)
+          export HOME="$RUNNER_TEMP/helper-home" XDG_CONFIG_HOME="$RUNNER_TEMP/helper-home/.config" XDG_DATA_HOME="$RUNNER_TEMP/helper-home/.local/share"
+          mkdir -p "$HOME" "$RUNNER_TEMP/helper-extract" "$RUNNER_TEMP/files"
+          tar -xzf "artifacts/desktop-helper/lantern-desktop-helper-$version-linux-x64.tar.gz" -C "$RUNNER_TEMP/helper-extract"
+          "$RUNNER_TEMP/helper-extract/lantern-desktop-helper/install.sh" --server-id ci --server-url https://lantern.example.com \
+            --root-id 00000000-0000-4000-8000-000000000001 --local-root "$RUNNER_TEMP/files"
+          helper="$HOME/.local/opt/lantern-desktop-helper/lantern-helper"
+          test -x "$helper"
+          grep -qx 'X-Lantern-Desktop-Helper=true' "$XDG_DATA_HOME/applications/lantern-desktop-helper.desktop"
+          "$helper" status
+          test "$(stat -c %a "$XDG_CONFIG_HOME/lantern-desktop-helper/config.json")" = 600
+          "$RUNNER_TEMP/helper-extract/lantern-desktop-helper/install.sh"
+          grep -q '"id": "ci"' "$XDG_CONFIG_HOME/lantern-desktop-helper/config.json"
+          "$HOME/.local/opt/lantern-desktop-helper/uninstall.sh"
+          test ! -e "$XDG_DATA_HOME/applications/lantern-desktop-helper.desktop"
+          test ! -e "$helper"
+          test -f "$XDG_CONFIG_HOME/lantern-desktop-helper/config.json"
+
+      - name: Upload Desktop Helper package
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-helper-${{ matrix.runtime }}
+          path: artifacts/desktop-helper/
           retention-days: 7

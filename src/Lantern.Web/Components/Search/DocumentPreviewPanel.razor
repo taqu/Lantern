@@ -1,0 +1,623 @@
+@using System.Globalization
+@using Lantern.Core.DocumentPreview
+@using Lantern.Core.Search
+@using Lantern.Web.DocumentPreview
+@implements IAsyncDisposable
+@inject IDocumentPreviewService PreviewService
+@inject IJSRuntime JS
+
+<aside id="document-preview" class="preview-panel" aria-labelledby="document-preview-title"
+       @ref="_panel" @onkeydown="HandlePanelKeyDown">
+    <header class="preview-header">
+        <div class="preview-heading">
+            <p class="preview-eyebrow">Document preview</p>
+            <h2 id="document-preview-title" class="preview-title" tabindex="-1" @ref="_heading">@DisplayTitle</h2>
+            @if (Subtitle is { } subtitle)
+            {
+                <p class="preview-subtitle">@subtitle</p>
+            }
+        </div>
+        <button type="button" class="preview-close" aria-label="Close preview" title="Close preview (Esc)" @onclick="CloseAsync">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+        </button>
+    </header>
+
+    @if (_preview != null && _tabs.Count > 1)
+    {
+        <div class="preview-tabs" role="tablist" aria-label="Preview views">
+            @foreach (PreviewTab tab in _tabs)
+            {
+                bool selected = tab == _activeTab;
+                <button type="button" role="tab" id="@TabId(tab)" class="preview-tab @(selected ? "active" : "")"
+                        aria-selected="@(selected ? "true" : "false")" aria-controls="document-preview-tabpanel"
+                        tabindex="@(selected ? 0 : -1)"
+                        @onclick="() => SelectTab(tab)" @onkeydown="HandleTabKeyDown">@TabLabel(tab)</button>
+            }
+        </div>
+    }
+
+    <div class="preview-body" id="document-preview-tabpanel"
+         role="@(_preview != null && _tabs.Count > 1 ? "tabpanel" : null)"
+         aria-labelledby="@(_preview != null && _tabs.Count > 1 ? TabId(_activeTab) : null)"
+         aria-busy="@(_loading ? "true" : "false")">
+        @if (_loading)
+        {
+            <div class="preview-status" role="status">
+                <span class="preview-spinner" aria-hidden="true"></span>
+                Loading preview&hellip;
+            </div>
+        }
+        else if (_error is { } error)
+        {
+            <div class="preview-message" role="alert">
+                <p class="preview-message-title">@ErrorTitle(error)</p>
+                <p class="preview-message-text">@ErrorText(error)</p>
+                @if (error is DocumentPreviewError.Unavailable or DocumentPreviewError.Timeout)
+                {
+                    <button type="button" class="preview-action" @onclick="RetryAsync">Retry</button>
+                }
+            </div>
+            <SnippetFallback Item="Item" />
+        }
+        else if (_preview is { } preview)
+        {
+            @switch (_activeTab)
+            {
+                case PreviewTab.Original:
+                    @if (preview.Kind == DocumentPreviewKind.Pdf && preview.NativePreviewUrl != null)
+                    {
+                        @if (_supportsInlinePdf == true)
+                        {
+                            <p class="preview-note">
+                                Shown by your browser's PDF viewer@(preview.SourceLocation?.PageNumber is int page ? $", opened at page {page} where supported" : "").
+                                If nothing appears, use <em>Open in new tab</em>@(preview.Capabilities.CanViewExtractedText ? " or select Extracted text" : "").
+                            </p>
+                            <iframe class="preview-frame" src="@preview.NativePreviewUrl" title="PDF preview: @preview.Title"
+                                    referrerpolicy="same-origin"></iframe>
+                        }
+                        else if (_supportsInlinePdf == false)
+                        {
+                            <p class="preview-note" role="status">
+                                Your browser does not provide an inline PDF viewer.
+                                @(preview.Capabilities.CanViewExtractedText ? "Select Extracted text to read the indexed content." : "Use the available document actions below.")
+                            </p>
+                        }
+                        else
+                        {
+                            <p class="preview-status" role="status">Checking browser PDF support&hellip;</p>
+                        }
+                    }
+                    else if (preview.Kind == DocumentPreviewKind.Image && preview.NativePreviewUrl != null)
+                    {
+                        @if (_imageFailed)
+                        {
+                            <div class="preview-message" role="alert">
+                                <p class="preview-message-title">Image could not be displayed</p>
+                                <p class="preview-message-text">The source file may have been moved, deleted or is not a valid image.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="preview-image-frame">
+                                <img class="preview-image" src="@preview.NativePreviewUrl" alt="Image preview: @preview.Title"
+                                     @onerror="() => _imageFailed = true" />
+                            </div>
+                        }
+                    }
+                    break;
+
+                case PreviewTab.Text:
+                    @RenderText(preview)
+                    break;
+
+                case PreviewTab.Info:
+                    @RenderInfo(preview)
+                    break;
+            }
+        }
+    </div>
+
+    <footer class="preview-actions" aria-label="Document actions">
+        @if (Item.DocumentAccess?.CanOpen == true && Item.DocumentAccess.OpenUrl != null)
+        {
+            <a class="preview-action" href="@Item.DocumentAccess.OpenUrl" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        }
+        else if (UrlValidator.IsSafeDisplayUrl(Item.Url))
+        {
+            <a class="preview-action" href="@Item.Url" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        }
+        @if (Item.DocumentAccess?.CanDownload == true && Item.DocumentAccess.DownloadUrl != null)
+        {
+            <a class="preview-action" href="@Item.DocumentAccess.DownloadUrl" target="_blank" rel="noopener noreferrer" download>Download</a>
+        }
+        @if (!SourcePathHelper.IsWebResult(Item) && SourcePathHelper.GetCopyPath(Item) is { } filePath)
+        {
+            <button type="button" class="preview-action" @onclick="@(() => OnCopy.InvokeAsync(new PreviewCopyRequest(filePath, "File path copied.")))">Copy Path</button>
+        }
+        @if (!SourcePathHelper.IsWebResult(Item) && SourcePathHelper.GetCopyDirectory(Item) is { } dirPath)
+        {
+            <button type="button" class="preview-action" @onclick="@(() => OnCopy.InvokeAsync(new PreviewCopyRequest(dirPath, "Directory path copied.")))">Copy Dir</button>
+        }
+        @if (SourcePathHelper.IsWebResult(Item) && SourcePathHelper.GetCopyPath(Item) is { } webUrl)
+        {
+            <button type="button" class="preview-action" @onclick="@(() => OnCopy.InvokeAsync(new PreviewCopyRequest(webUrl, "URL copied.")))">Copy URL</button>
+        }
+        @* Uses the passage currently shown in the preview, never a different representative chunk. *@
+        <DesktopDocumentActions DocumentId="@Item.Id" Title="@Item.Title" ChunkId="@Item.RepresentativeChunkId" Operations="@Desktop.For(Item)" />
+    </footer>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public SearchPageItem Item { get; set; } = null!;
+    [Parameter] public string? Query { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<PreviewCopyRequest> OnCopy { get; set; }
+    /// <summary>Optional tab to show first ("original", "text" or "info") when the preview offers it.</summary>
+    [Parameter] public string? PreferredTab { get; set; }
+    /// <summary>Desktop Helper actions available on this page (UX-8).</summary>
+    [Parameter] public Lantern.Web.Desktop.DesktopActionContext Desktop { get; set; } = Lantern.Web.Desktop.DesktopActionContext.None;
+
+    private enum PreviewTab { Original, Text, Info }
+
+    private readonly PreviewRequestGate _loadGate = new();
+    private readonly PreviewRequestGate _moreGate = new();
+    private ElementReference _panel;
+    private ElementReference _heading;
+    private IJSObjectReference? _module;
+    private bool _attached;
+    private bool? _supportsInlinePdf;
+
+    private string? _loadedKey;
+    private bool _loading;
+    private DocumentPreviewError? _error;
+    private DocumentPreviewInfo? _preview;
+    private List<PreviewSection> _sections = [];
+    private bool _hasPrevious;
+    private bool _hasNext;
+    private bool _loadingMore;
+    private string? _moreError;
+    private bool _imageFailed;
+    private List<PreviewTab> _tabs = [];
+    private PreviewTab _activeTab = PreviewTab.Text;
+    private bool _scrollToMatch;
+
+    private string ItemKey => $"{Item.Id}\n{Item.RepresentativeChunkId}";
+
+    private string DisplayTitle => _preview?.Title ?? (Item.Title.Length > 0 ? Item.Title : "(Untitled)");
+
+    private string? Subtitle
+    {
+        get
+        {
+            string? type = Item.DocumentType;
+            string? location = (_preview?.SourceLocation ?? Item.SourceLocation)?.ToLabel() ?? Item.LocationLabel;
+            return (type, location) switch
+            {
+                ({ Length: > 0 }, { Length: > 0 }) => $"{type} · {location}",
+                ({ Length: > 0 }, _) => type,
+                (_, { Length: > 0 }) => location,
+                _ => null
+            };
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedKey == ItemKey) return;
+        _loadedKey = ItemKey;
+        await LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (!_attached)
+            {
+                _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/preview.js");
+                await _module.InvokeVoidAsync("attach", _panel, _heading);
+                _attached = true;
+            }
+            if (_preview?.Kind == DocumentPreviewKind.Pdf && _supportsInlinePdf is null && _module != null)
+            {
+                _supportsInlinePdf = await _module.InvokeAsync<bool>("supportsInlinePdf");
+                StateHasChanged();
+            }
+            if (_scrollToMatch && _activeTab == PreviewTab.Text && _module != null)
+            {
+                _scrollToMatch = false;
+                if (_sections.FirstOrDefault(s => s.IsRepresentativePassage) is { } match)
+                    await _module.InvokeVoidAsync("scrollToSection", SectionDomId(match));
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { } // prerendering
+    }
+
+    private async Task LoadAsync()
+    {
+        _moreGate.Invalidate();
+        _loading = true;
+        _error = null;
+        _preview = null;
+        _sections = [];
+        _hasPrevious = _hasNext = false;
+        _loadingMore = false;
+        _moreError = null;
+        _imageFailed = false;
+
+        DocumentPreviewRequest request = new(Item.Id, Item.RepresentativeChunkId, HighlightQuery: Query);
+        DocumentPreviewResult? result = await _loadGate.RunAsync(ct => PreviewService.GetPreviewAsync(request, ct));
+        if (result == null) return; // superseded by a newer selection
+
+        _loading = false;
+        if (!result.IsSuccess)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        DocumentPreviewInfo preview = result.Preview!;
+        _preview = preview;
+        _sections = [.. preview.Sections];
+        _hasPrevious = preview.HasPreviousSection;
+        _hasNext = preview.HasNextSection;
+        _tabs = BuildTabs(preview);
+        _activeTab = Enum.TryParse(PreferredTab, ignoreCase: true, out PreviewTab preferred) && _tabs.Contains(preferred) ? preferred : _tabs[0];
+        _scrollToMatch = _sections.Any(s => s.IsRepresentativePassage);
+    }
+
+    private Task RetryAsync() => LoadAsync();
+
+    private static List<PreviewTab> BuildTabs(DocumentPreviewInfo preview)
+    {
+        List<PreviewTab> tabs = [];
+        bool native = preview.Kind is DocumentPreviewKind.Pdf or DocumentPreviewKind.Image && preview.NativePreviewUrl != null;
+        if (native) tabs.Add(PreviewTab.Original);
+        // Without a native view the extracted text tab is the content tab, even when it only
+        // explains why text is unavailable. With a native view, only show it when text exists.
+        if (!native || preview.ExtractedText == ExtractedTextState.Available) tabs.Add(PreviewTab.Text);
+        tabs.Add(PreviewTab.Info);
+        return tabs;
+    }
+
+    private async Task LoadMoreAsync(bool previous)
+    {
+        if (_preview == null || _sections.Count == 0 || _loadingMore) return;
+        string documentId = _preview.DocumentId;
+        DocumentPreviewRequest request = previous
+            ? new DocumentPreviewRequest(documentId, Before: _sections[0].Ordinal, HighlightQuery: Query)
+            : new DocumentPreviewRequest(documentId, After: _sections[^1].Ordinal, HighlightQuery: Query);
+
+        _loadingMore = true;
+        _moreError = null;
+        DocumentPreviewResult? result = await _moreGate.RunAsync(ct => PreviewService.GetPreviewAsync(request, ct));
+        if (result == null) return; // superseded (document switched)
+        _loadingMore = false;
+
+        if (!result.IsSuccess || result.Preview!.DocumentId != _preview.DocumentId)
+        {
+            _moreError = result.Error == DocumentPreviewError.Unavailable
+                ? "More content could not be loaded. Try again later."
+                : "More content is not available for this document.";
+            return;
+        }
+
+        IReadOnlyList<PreviewSection> added = result.Preview.Sections;
+        HashSet<int> known = _sections.Select(s => s.Ordinal).ToHashSet();
+        List<PreviewSection> fresh = added.Where(s => !known.Contains(s.Ordinal)).ToList();
+        if (previous)
+        {
+            _sections.InsertRange(0, fresh);
+            _hasPrevious = result.Preview.HasPreviousSection && fresh.Count > 0;
+        }
+        else
+        {
+            _sections.AddRange(fresh);
+            _hasNext = result.Preview.HasNextSection && fresh.Count > 0;
+        }
+    }
+
+    private void SelectTab(PreviewTab tab)
+    {
+        _activeTab = tab;
+        if (tab == PreviewTab.Text) _scrollToMatch = _sections.Any(s => s.IsRepresentativePassage);
+    }
+
+    private async Task HandleTabKeyDown(KeyboardEventArgs e)
+    {
+        int index = _tabs.IndexOf(_activeTab);
+        int next = e.Key switch
+        {
+            "ArrowRight" => (index + 1) % _tabs.Count,
+            "ArrowLeft" => (index - 1 + _tabs.Count) % _tabs.Count,
+            "Home" => 0,
+            "End" => _tabs.Count - 1,
+            _ => -1
+        };
+        if (next < 0 || next == index) return;
+        SelectTab(_tabs[next]);
+        if (_module == null) return;
+        try { await _module.InvokeVoidAsync("focusById", TabId(_tabs[next])); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task HandlePanelKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await CloseAsync();
+    }
+
+    private async Task CloseAsync()
+    {
+        _loadGate.Invalidate();
+        _moreGate.Invalidate();
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task ReturnToMatchAsync()
+    {
+        if (_module == null) return;
+        if (_sections.FirstOrDefault(s => s.IsRepresentativePassage) is { } match)
+        {
+            try { await _module.InvokeVoidAsync("scrollToSection", SectionDomId(match)); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private static string SectionDomId(PreviewSection section) => $"preview-section-{section.Ordinal}";
+
+    private static string TabId(PreviewTab tab) => tab switch
+    {
+        PreviewTab.Original => "document-preview-tab-original",
+        PreviewTab.Text => "document-preview-tab-text",
+        _ => "document-preview-tab-info"
+    };
+
+    private string TabLabel(PreviewTab tab) => tab switch
+    {
+        PreviewTab.Original => "Preview",
+        PreviewTab.Text => "Extracted text",
+        _ => "Info"
+    };
+
+    private static string ErrorTitle(DocumentPreviewError error) => error switch
+    {
+        DocumentPreviewError.Disabled => "Preview unavailable",
+        DocumentPreviewError.NotFound => "Source document unavailable",
+        DocumentPreviewError.Forbidden => "Preview not permitted",
+        DocumentPreviewError.InvalidRequest => "Preview unavailable",
+        DocumentPreviewError.Timeout => "Preview timed out",
+        _ => "Preview temporarily unavailable"
+    };
+
+    private static string ErrorText(DocumentPreviewError error) => error switch
+    {
+        DocumentPreviewError.Disabled => "Document preview is disabled on this server.",
+        DocumentPreviewError.NotFound => "The document may have been moved or deleted since it was indexed.",
+        DocumentPreviewError.Forbidden => "The administrator has not approved preview access for this source.",
+        DocumentPreviewError.InvalidRequest => "This search result can no longer be previewed. Run the search again.",
+        DocumentPreviewError.Timeout => "The preview service took too long to respond. Try again.",
+        _ => "The preview service could not be reached."
+    };
+
+    private RenderFragment RenderText(DocumentPreviewInfo preview) => __builder =>
+    {
+        bool mono = PreviewFormats.UsesMonospace(preview.Metadata.Extension);
+        if (preview.ExtractedText != ExtractedTextState.Available || _sections.Count == 0)
+        {
+            <div class="preview-message">
+                <p class="preview-message-title">@(preview.ExtractedText == ExtractedTextState.NotPermitted ? "Extracted text not permitted" : "Extracted content unavailable")</p>
+                <p class="preview-message-text">
+                    @(preview.ExtractedText == ExtractedTextState.NotPermitted
+                        ? "Only the search snippet may be shown for this source."
+                        : "No indexed text is available for this document. This format may not support text extraction, or it may still be indexing.")
+                </p>
+            </div>
+            <SnippetFallback Item="Item" />
+            return;
+        }
+
+        <p class="preview-note">
+            <strong>Extracted text</strong> from the search index. The original layout, formatting and images are not reproduced.
+            Highlights mark literal occurrences of your search terms.
+        </p>
+        @if (preview.ContentMayBeStale)
+        {
+            <p class="preview-note preview-note--warning">The source file has changed since it was indexed. This text may be out of date.</p>
+        }
+        @if (preview.Metadata.SourceType == "web")
+        {
+            <p class="preview-note">
+                Indexed copy@(preview.Metadata.IndexedAt is DateTimeOffset at ? $" captured {FormatDate(at)}" : "").
+                The live page may have changed since then.
+            </p>
+        }
+        @if (_hasPrevious)
+        {
+            <button type="button" class="preview-more" disabled="@_loadingMore" @onclick="() => LoadMoreAsync(previous: true)">Previous section</button>
+        }
+        @foreach (PreviewSection section in _sections)
+        {
+            string? location = section.SourceLocation?.ToLabel();
+            <section class="preview-section @(section.IsRepresentativePassage ? "preview-section--match" : "")" id="@SectionDomId(section)"
+                     aria-label="@(section.IsRepresentativePassage ? "Related passage" : location ?? section.Heading ?? "Passage")">
+                @if (section.IsRepresentativePassage || location != null || section.Heading != null)
+                {
+                    <div class="preview-section-meta">
+                        @if (section.IsRepresentativePassage)
+                        {
+                            <span class="preview-match-badge">Related passage</span>
+                        }
+                        @if (location != null)
+                        {
+                            <span class="preview-location">@location</span>
+                        }
+                        @if (section.Heading != null)
+                        {
+                            <span class="preview-section-heading">@section.Heading</span>
+                        }
+                    </div>
+                }
+                @if (section.LineNumbers is { Count: > 0 } numbers)
+                {
+                    // Verified original line/row numbers: one gutter cell per original line break in the
+                    // indexed text (visual wrapping never adds numbers).
+                    string unit = section.SourceLocation?.Kind == SourceLocationKind.SpreadsheetRange ? "Row" : "Line";
+                    IReadOnlyList<IReadOnlyList<SnippetSegment>> lines = PreviewLines.Split(section.Content);
+                    <div class="preview-lines @(mono ? "preview-lines--mono" : "")" role="table" aria-label="@($"{(unit == "Row" ? "Rows" : "Lines")} with original {unit.ToLowerInvariant()} numbers")">
+                        @for (int i = 0; i < lines.Count; i++)
+                        {
+                            int? number = i < numbers.Count ? numbers[i] : null;
+                            <div class="preview-line" role="row">
+                                <span class="preview-line-number" role="rowheader">@if (number is int n)
+                                    {
+                                        <span class="visually-hidden">@unit </span>@n
+                                    }</span>
+                                <span class="preview-line-text" role="cell">@foreach (SnippetSegment seg in lines[i])
+                                    {
+                                        if (seg.IsHighlighted)
+                                        {
+                                            <strong class="search-highlight">@seg.Text</strong>
+                                        }
+                                        else
+                                        {
+                                            @seg.Text
+                                        }
+                                    }</span>
+                            </div>
+                        }
+                        @if (section.IsTruncated) {<span class="preview-truncated"> &hellip; (truncated)</span>}
+                    </div>
+                }
+                else
+                {
+                <div class="preview-text @(mono ? "preview-text--mono" : "")">@foreach (SnippetSegment seg in section.Content)
+                    {
+                        if (seg.IsHighlighted)
+                        {
+                            <strong class="search-highlight">@seg.Text</strong>
+                        }
+                        else
+                        {
+                            @seg.Text
+                        }
+                    }@if (section.IsTruncated) {<span class="preview-truncated"> &hellip; (truncated)</span>}</div>
+                }
+            </section>
+        }
+        @if (_hasNext)
+        {
+            <button type="button" class="preview-more" disabled="@_loadingMore" @onclick="() => LoadMoreAsync(previous: false)">Next section</button>
+        }
+        @if (_loadingMore)
+        {
+            <p class="preview-status" role="status">Loading&hellip;</p>
+        }
+        @if (_moreError != null)
+        {
+            <p class="preview-note preview-note--warning" role="alert">@_moreError</p>
+        }
+        @if (_sections.Count > 1 && _sections.Any(s => s.IsRepresentativePassage))
+        {
+            <button type="button" class="preview-more preview-more--link" @onclick="ReturnToMatchAsync">Return to matching passage</button>
+        }
+    };
+
+    private RenderFragment RenderInfo(DocumentPreviewInfo preview) => __builder =>
+    {
+        DocumentPreviewMetadata m = preview.Metadata;
+        <dl class="preview-info">
+            <dt>Title</dt>
+            <dd>@preview.Title</dd>
+            @if (!string.IsNullOrEmpty(m.FileName))
+            {
+                <dt>File name</dt>
+                <dd>@m.FileName</dd>
+            }
+            @if (!string.IsNullOrEmpty(m.Extension))
+            {
+                <dt>Format</dt>
+                <dd>@m.Extension.TrimStart('.').ToUpperInvariant()</dd>
+            }
+            <dt>Source</dt>
+            <dd>@(m.SourceType == "web" ? "Web crawler" : "File crawler")</dd>
+            @if (preview.SourceLocation?.Validate() is { } loc && loc.ToLabel() is { } location)
+            {
+                <dt>Matching location</dt>
+                <dd>@location <span class="preview-info-note">(@SourceLocationFormatter.Text("IndexedLocation").ToLowerInvariant())</span></dd>
+                @if (loc.HeadingPath is { Count: > 0 } && loc.Kind is not (SourceLocationKind.DocumentSection or SourceLocationKind.WebSection))
+                {
+                    <dt>Section</dt>
+                    <dd>@string.Join(" / ", loc.HeadingPath)</dd>
+                }
+                @if (SourceLocationLinks.WebFragmentUrl(m.SourceUrl, loc) is { } sectionUrl)
+                {
+                    <dt>Original section</dt>
+                    <dd class="preview-info-path"><a href="@sectionUrl" target="_blank" rel="noopener noreferrer">@SourceLocationFormatter.Text("OpenSectionOnSite")</a></dd>
+                }
+            }
+            else
+            {
+                <dt>Matching location</dt>
+                <dd>@SourceLocationFormatter.Text("LocationUnavailable")</dd>
+            }
+            @if (!string.IsNullOrEmpty(m.SourcePath))
+            {
+                <dt>Path</dt>
+                <dd class="preview-info-path">@m.SourcePath</dd>
+            }
+            @if (UrlValidator.IsSafeDisplayUrl(m.SourceUrl))
+            {
+                <dt>URL</dt>
+                <dd class="preview-info-path"><a href="@m.SourceUrl" target="_blank" rel="noopener noreferrer">@m.SourceUrl</a></dd>
+            }
+            @if (m.Size is long size)
+            {
+                <dt>Size</dt>
+                <dd>@FormatSize(size)</dd>
+            }
+            @if (m.ModifiedAt is DateTimeOffset modified)
+            {
+                <dt>Modified</dt>
+                <dd>@FormatDate(modified)</dd>
+            }
+            @if (m.IndexedAt is DateTimeOffset indexed)
+            {
+                <dt>Indexed</dt>
+                <dd>@FormatDate(indexed)</dd>
+            }
+        </dl>
+        @if (preview.ContentMayBeStale)
+        {
+            <p class="preview-note preview-note--warning">The source file has changed since it was indexed.</p>
+        }
+    };
+
+    private static string FormatDate(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GB"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _loadGate.Dispose();
+        _moreGate.Dispose();
+        if (_module != null)
+        {
+            try
+            {
+                await _module.InvokeVoidAsync("detach");
+                await _module.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

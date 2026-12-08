@@ -39,48 +39,115 @@ while (( $# > 0 )); do
     esac
 done
 
-# ── First-run detection ───────────────────────────────────────────────────────
-# Setup is required if the master key file has not been created yet.
-MASTER_KEY_FILE="/etc/lantern/secrets/meili-master-key.txt"
+# ── Deployment mode detection ─────────────────────────────────────────────────
+# Portable (default): config and data are beneath this script's directory.
+# Legacy:             config is at /etc/lantern (existing installation).
+PORTABLE_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
+LEGACY_CONFIG_FILE="/etc/lantern/appsettings.json"
+CONFIG_FILE="$PORTABLE_CONFIG_FILE"
+START_ARGS=(--portable)
+if [[ ! -e "$PORTABLE_CONFIG_FILE" && -f "$LEGACY_CONFIG_FILE" ]]; then
+    CONFIG_FILE="$LEGACY_CONFIG_FILE"
+    START_ARGS=()
+    echo "    WARN Legacy installation detected at /etc/lantern." >&2
+    echo "    WARN Run migrate-lantern.sh to move data into this installation directory." >&2
+elif [[ -n "$DATA_ROOT" ]]; then
+    LANTERN_STORAGE_ROOT=$(realpath -m -- "$DATA_ROOT")
+    export LANTERN_STORAGE_ROOT
+fi
 
-if [[ ! -f "$MASTER_KEY_FILE" ]]; then
+# ── Initialize and validate the configuration ────────────────────────────────
+if ! command -v python3 >/dev/null; then
+    echo "ERROR: Install Python 3 to validate Lantern's configuration." >&2
+    exit 1
+fi
+
+SETUP_PENDING="$(dirname -- "$CONFIG_FILE")/.setup-pending"
+CONFIG_STATUS=$(python3 - "$CONFIG_FILE" "$SETUP_PENDING" <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+
+def fail(message):
+    sys.exit(f"ERROR: {message}")
+
+
+def reject_constant(value):
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def parse(data):
+    # Match the application's support for comments and trailing commas.
+    text = data.decode("utf-8-sig")
+    string = r'"(?:[^"\\]|\\.)*"'
+    text = re.sub(string + r"|//[^\r\n]*|/\*[\s\S]*?\*/",
+                  lambda match: " " if match[0].startswith("/") else match[0], text)
+    text = re.sub(string + r"|,(?=\s*[}\]])",
+                  lambda match: "" if match[0] == "," else match[0], text)
+    config = json.loads(text, parse_constant=reject_constant)
+    if not isinstance(config, dict):
+        raise ValueError("Expected a UTF-8 JSON object.")
+    return config
+
+
+config_file, setup_pending = map(Path, sys.argv[1:])
+if not os.path.lexists(config_file):
+    template = config_file.with_name("appsettings.example.json")
+    try:
+        contents = template.read_bytes()
+        parse(contents)
+    except (OSError, ValueError):
+        fail(f"Cannot use configuration template '{template}'. Restore a readable, valid UTF-8 JSON template from the release archive.")
+    try:
+        with tempfile.NamedTemporaryFile(dir=config_file.parent) as staged:
+            staged.write(contents)
+            staged.flush()
+            setup_pending.open("ab").close()
+            os.link(staged.name, config_file)
+        print(f"    OK   Created initial configuration: {config_file}", file=sys.stderr)
+    except OSError:
+        fail(f"Cannot create '{config_file}'. Check that the configuration directory is writable and the destination is available.")
+
+try:
+    config = parse(config_file.read_bytes())
+except (OSError, ValueError):
+    fail(f"Cannot read configuration '{config_file}'. Check permissions and correct the UTF-8 JSON before retrying.")
+
+
+def setting(values, name):
+    if isinstance(values, dict):
+        return next((value for key, value in values.items() if key.lower() == name.lower()), None)
+    return None
+
+
+urls = setting(config, "Urls")
+url = urls.split(";")[0].strip().rstrip("/") if isinstance(urls, str) else ""
+https = setting(setting(config, "Security"), "RequireHttps")
+print("true" if str(https).lower() == "true" else "false")
+print(url or "http://127.0.0.1:5000")
+PY
+)
+REQUIRE_HTTPS=${CONFIG_STATUS%%$'\n'*}
+LANTERN_URL=${CONFIG_STATUS#*$'\n'}
+
+if [[ "$CONFIG_FILE" == "$PORTABLE_CONFIG_FILE" && -f "$SETUP_PENDING" ]]; then
     echo "==> First-run setup..."
-    SETUP_ARGS=(setup)
-    if [[ -n "$DATA_ROOT" ]]; then
-        SETUP_ARGS+=(--data-dir "$DATA_ROOT")
+    if ! (cd "$SCRIPT_DIR/app" && "$APP_EXE" setup --portable); then
+        echo "ERROR: Lantern setup failed. Resolve the setup error and rerun this script." >&2
+        exit 1
     fi
-    (cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${SETUP_ARGS[@]}")
+    rm -- "$SETUP_PENDING"
     echo
 fi
 
-# ── Read application URL from config ─────────────────────────────────────────
-CONFIG_FILE="/etc/lantern/appsettings.json"
-LANTERN_URL="http://127.0.0.1:5000"
-LOCAL_CONFIG_FILE="$SCRIPT_DIR/config/appsettings.json"
-if [[ ! -f "$LOCAL_CONFIG_FILE" ]]; then
-    LOCAL_CONFIG_FILE="$PWD/config/appsettings.json"
-fi
-REQUIRE_HTTPS=false
-for url_config_file in "$CONFIG_FILE" "$LOCAL_CONFIG_FILE"; do
-    [[ -f "$url_config_file" ]] || continue
-    URL_VALUE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("Urls","").split(";")[0].strip().rstrip("/"))' "$url_config_file" 2>/dev/null || true)
-    if [[ -n "$URL_VALUE" ]]; then
-        LANTERN_URL="$URL_VALUE"
-    fi
-    HTTPS_VALUE=$(python3 -c 'import json,sys; value=json.load(open(sys.argv[1])).get("Security",{}).get("RequireHttps",""); print(str(value).lower())' "$url_config_file" 2>/dev/null || true)
-    if [[ "$HTTPS_VALUE" =~ ^(true|false)$ ]]; then
-        REQUIRE_HTTPS="$HTTPS_VALUE"
-    fi
-done
-
 # ── Launch Lantern ────────────────────────────────────────────────────────────
 echo "==> Starting Lantern..."
-START_ARGS=()
-if [[ -n "$DATA_ROOT" ]]; then
-    START_ARGS+=(--data-dir "$DATA_ROOT")
-fi
 
-(cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${START_ARGS[@]+"${START_ARGS[@]}"}") &
+(cd "$SCRIPT_DIR/app" && exec "$APP_EXE" "${START_ARGS[@]}") &
 LANTERN_PID=$!
 
 # ── Graceful shutdown on SIGTERM/SIGINT ──────────────────────────────────────

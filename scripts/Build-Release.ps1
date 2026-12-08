@@ -147,7 +147,7 @@ Write-Step "Assembling release layout..."
 $appDir = Join-Path $stagingDir 'app'
 Copy-Item -Path $publishDir -Destination $appDir -Recurse
 Get-ChildItem -LiteralPath $appDir -File -Recurse -Force |
-    Where-Object { $_.Name -like 'appsettings*.Local.json' -or $_.Name -eq 'appsettings.Development.json' -or $_.Name -like '.env*' } |
+    Where-Object { $_.Name -like 'appsettings*.json' -or $_.Name -like '.env*' } |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 Write-OK "app/ assembled"
 

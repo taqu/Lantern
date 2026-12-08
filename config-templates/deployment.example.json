@@ -1,0 +1,19 @@
+{
+  "SchemaVersion": 1,
+  "Deployment": {
+    "Mode": "Portable",
+    "StorageRoot": ".",
+    "Paths": {
+      "Configuration": "config",
+      "Secrets": "secrets",
+      "DataProtection": "secrets/data-protection",
+      "LanternDatabase": "data/lantern",
+      "Meilisearch": "data/meilisearch",
+      "Models": "models",
+      "Logs": "logs",
+      "Temp": "temp",
+      "Runtime": "runtime",
+      "Backups": "backups"
+    }
+  }
+}

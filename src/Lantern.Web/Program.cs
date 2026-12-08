@@ -1,10 +1,14 @@
+using Lantern.Core.Mcp;
 using Lantern.Core.Search;
 using Lantern.Crawling;
 using Lantern.Embedding;
 using Lantern.Infrastructure;
+using Lantern.Infrastructure.Mcp;
 using Lantern.Web;
 using Lantern.Web.Administration;
 using Lantern.Web.Components;
+using Lantern.Web.DocumentAccess;
+using Lantern.Web.Mcp;
 using Lantern.Web.Setup;
 
 // ── Subcommand detection ──────────────────────────────────────────────────────
@@ -87,6 +91,7 @@ bool isCommandMode = isDevReset || isAdminReset || subcommand != null;
 
 // Keep integration test hosts isolated from installation settings.
 bool isTesting = builder.Environment.IsEnvironment("Testing");
+bool usePackageConfig = portableConfig != null;
 if (portableConfig != null)
 {
     builder.Configuration.AddJsonFile(portableConfig, optional: false, reloadOnChange: false);
@@ -114,9 +119,24 @@ if (!isTesting && portableConfig == null)
     {
         string installConfig = Path.Combine(Path.GetDirectoryName(appDirectory)!, "config", "appsettings.json");
         if (File.Exists(installConfig))
+        {
             localConfig = installConfig;
+            usePackageConfig = true;
+        }
     }
     builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
+}
+
+if (usePackageConfig)
+{
+    var paths = PlatformDirectories.Resolved;
+    string meilisearch = OperatingSystem.IsWindows() ? "meilisearch.exe" : "meilisearch";
+    builder.Configuration["MeilisearchProcess:ExecutablePath"] ??=
+        Path.Combine(paths.InstallationRoot, "bin", "meilisearch", meilisearch);
+    builder.Configuration["MeilisearchProcess:DataDirectory"] ??= paths.MeilisearchDataDirectory;
+    builder.Configuration["MeilisearchProcess:MasterKeyFile"] ??=
+        Path.Combine(paths.SecretsDirectory, "meili-master-key.txt");
+    builder.Configuration["SecretStore:Directory"] ??= paths.SecretsDirectory;
 }
 
 bool requireHttps = builder.Configuration.GetValue<bool>("Security:RequireHttps");
@@ -145,6 +165,7 @@ if (!isCommandMode)
 builder.Services.AddLanternInfrastructure(builder.Configuration);
 builder.Services.AddLanternCrawling(builder.Configuration);
 builder.AddLanternAdministration(requireHttps);
+Lantern.Web.Desktop.DesktopEndpoints.AddLanternDesktopIntegration(builder);
 
 if (!isCommandMode)
 {
@@ -173,7 +194,11 @@ if (!isCommandMode)
         {
             builder.Services.AddLanternEmbedding(builder.Configuration);
             if (hybridEnabled)
+            {
                 builder.Services.AddHostedService<EmbedderSetupService>();
+                // UX-7: one query embedding per search context for matching passage expansion.
+                builder.Services.AddSingleton<Lantern.Infrastructure.Search.IQueryEmbeddingProvider, Lantern.Web.Search.QueryEmbeddingClient>();
+            }
         }
         else
         {
@@ -242,9 +267,7 @@ if (subcommand == "setup")
     Console.WriteLine($"  Config : {portableConfig ?? PlatformDirectories.ProductionConfigFile}");
     Console.WriteLine($"  Data   : {setupDataRoot ?? PlatformDirectories.DefaultDataRoot}");
     Console.WriteLine();
-    Console.WriteLine(portable
-        ? "Start Lantern with: Lantern.Web --portable"
-        : "Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
+    Console.WriteLine("Start Lantern with:  ./start-lantern.sh  (Linux) or  .\\start-lantern.ps1  (Windows)");
     return 0;
 }
 
@@ -280,6 +303,17 @@ if (subcommand == "meilisearch")
 
 // ── Normal web application startup ───────────────────────────────────────────
 await app.InitializeAdministrationAsync();
+
+// Initialize MCP feature when access mode is not Disabled.
+{
+    McpOptions mcpOpts = app.Configuration.GetSection(McpOptions.SectionName).Get<McpOptions>() ?? new();
+    if (mcpOpts.AccessMode != McpAccessMode.Disabled)
+    {
+        McpFeatureService mcpFeature = app.Services.GetRequiredService<McpFeatureService>();
+        try { await mcpFeature.EnsureEnabledAsync(CancellationToken.None); }
+        catch (Exception ex) { app.Logger.LogWarning(ex, "MCP feature initialization failed at startup."); }
+    }
+}
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
@@ -318,6 +352,11 @@ app.UseRateLimiter();
 app.UseAntiforgery();
 app.MapHealthEndpoints();
 app.MapAdministrationEndpoints();
+app.MapSearchDiagnosticsEndpoints();
+app.MapDocumentAccessEndpoints();
+app.MapDocumentPreviewEndpoints();
+Lantern.Web.Desktop.DesktopEndpoints.MapDesktopEndpoints(app);
+app.MapMcpEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
@@ -369,9 +408,9 @@ static void PrintHelp()
           LANTERN_ADMIN_USERNAME                   Initial administrator username
           LANTERN_ADMIN_PASSWORD                   Initial administrator password
 
-        Default data directories:
-          Windows  : %ProgramData%\Lantern
-          Linux    : /var/lib/lantern  (data)  /etc/lantern  (config/secrets)
+        Default data directory:
+          Portable : installation directory (config/, secrets/, data/, logs/, …)
+          Legacy   : %ProgramData%\Lantern  (Windows)  /var/lib/lantern  (Linux)
         """);
 }
 

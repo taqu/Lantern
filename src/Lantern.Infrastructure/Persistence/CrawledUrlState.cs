@@ -15,4 +15,6 @@ public sealed class CrawledUrlState
     public int? LastHttpStatus { get; set; }
     public string SyncStatus { get; set; } = "Pending";
     public string? LastError { get; set; }
+    // Source location schema version of the indexed passages (0 = written before UX-6).
+    public int SourceLocationVersion { get; set; }
 }

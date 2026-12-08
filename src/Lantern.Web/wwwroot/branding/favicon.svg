@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#151D27"/>
+  <!-- Handle -->
+  <path d="M13 5.5 Q16 3 19 5.5" stroke="#B37C25" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <!-- Top cap -->
+  <path d="M10 7L22 7L20.5 10.5L11.5 10.5Z" fill="#B37C25"/>
+  <!-- Left bar -->
+  <rect x="10" y="10.5" width="2" height="13" rx="1" fill="#966316"/>
+  <!-- Right bar -->
+  <rect x="20" y="10.5" width="2" height="13" rx="1" fill="#966316"/>
+  <!-- Glass -->
+  <rect x="12" y="10.5" width="8" height="13" fill="#E9B65C" opacity="0.2"/>
+  <!-- Flame -->
+  <path d="M16 23 C13 19.5 13.5 15.5 16 13 C18.5 15.5 19 19.5 16 23Z" fill="#E9B65C"/>
+  <!-- Bottom base -->
+  <rect x="10" y="23.5" width="12" height="2" rx="1" fill="#B37C25"/>
+</svg>

@@ -1,33 +1,77 @@
 @inject Lantern.Core.Administration.IApplicationSettingsService ApplicationSettings
-<div class="top-row ps-3 navbar navbar-dark">
+@inject Microsoft.Extensions.Options.IOptions<Lantern.Core.Mcp.McpOptions> McpOptions
+
+<div class="top-row ps-3 navbar">
     <div class="container-fluid">
-        <a class="navbar-brand" href="/search">@_displayName</a>
+        <a class="navbar-brand" href="/search">
+            <img src="/branding/lantern-symbol.svg" class="brand-symbol" alt="" aria-hidden="true" width="20" height="20" />
+            <span class="brand-name">@_displayName</span>
+        </a>
     </div>
 </div>
 
 <input type="checkbox" title="Navigation menu" class="navbar-toggler" />
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column">
+<div class="nav-scrollable">
+    <nav class="nav flex-column"
+         onclick="if (event.target.closest('a[href]')) this.parentElement.previousElementSibling.checked = false">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="/search">
-                <span aria-hidden="true">&#128269;</span> Search
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/>
+                    <path d="m21 21-4.35-4.35"/>
+                </svg>
+                Search
             </NavLink>
         </div>
         <div class="nav-item px-3">
-            <NavLink class="nav-link" href="/admin">Administration</NavLink>
+            <NavLink class="nav-link" href="/admin">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                Administration
+            </NavLink>
         </div>
+        @if (_mcpPublic)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/integrations/mcp">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                    MCP Integration
+                </NavLink>
+            </div>
+        }
         <div class="nav-item px-3">
-            <NavLink class="nav-link" href="/about">About</NavLink>
+            <NavLink class="nav-link" href="/about">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M12 16v-4"/>
+                    <path d="M12 8h.01"/>
+                </svg>
+                About
+            </NavLink>
         </div>
     </nav>
+    <div class="nav-footer">
+        <ThemeToggle />
+    </div>
 </div>
 
 @code {
     private string _displayName = "Lantern";
+    private bool _mcpPublic;
+
     protected override async Task OnInitializedAsync()
     {
         try { _displayName = (await ApplicationSettings.GetAsync()).DisplayName; }
         catch (Microsoft.Data.Sqlite.SqliteException) { }
+
+        var mcp = McpOptions.Value;
+        _mcpPublic = mcp.AccessMode == Lantern.Core.Mcp.McpAccessMode.Public
+            && mcp.ExposeConnectionInfo
+            && mcp.AllowedIndexes.Count > 0;
     }
 }

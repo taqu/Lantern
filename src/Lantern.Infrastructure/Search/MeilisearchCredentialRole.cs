@@ -27,4 +27,19 @@ public enum MeilisearchCredentialRole
     /// <c>keys.*</c>, which remains with the master key alone.
     /// </summary>
     Admin = 3,
+
+    /// <summary>
+    /// Read-only upstream credential forwarded to Meilisearch native MCP.
+    /// Actions: <c>search</c>, <c>indexes.get</c>, <c>documents.get</c>.
+    /// Never exposed to external clients.
+    /// </summary>
+    Mcp = 4,
+
+    /// <summary>
+    /// Read-only exact-ID document retrieval for the search result preview panel.
+    /// Actions: <c>documents.get</c> only (no search, no enumeration rights are used).
+    /// Lantern authorizes every preview request before using it and derives
+    /// chunk identifiers only from the authorized document. Never exposed to browsers.
+    /// </summary>
+    Preview = 5,
 }

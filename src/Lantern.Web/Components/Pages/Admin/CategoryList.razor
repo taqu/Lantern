@@ -3,7 +3,7 @@
 @using Lantern.Core.Administration
 
 <PageTitle>Search Categories · Lantern Administration</PageTitle>
-<div class="d-flex align-items-center justify-content-between mb-3">
+<div class="page-actions mb-3">
     <h1>Search Categories</h1>
     <a class="btn btn-primary btn-sm" href="/admin/categories/create">New Category</a>
 </div>
@@ -18,45 +18,47 @@ else if (_categories.Count == 0)
 }
 else
 {
-    <table class="table table-sm">
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>Key</th>
-                <th>Description</th>
-                <th>Sort</th>
-                <th>Crawlers</th>
-                <th>Status</th>
-                <th></th>
-            </tr>
-        </thead>
-        <tbody>
-            @foreach (var cat in _categories)
-            {
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Search categories table">
+        <table class="table table-sm">
+            <thead>
                 <tr>
-                    <td>@cat.Name</td>
-                    <td><code>@cat.Key</code></td>
-                    <td class="text-muted small">@cat.Description</td>
-                    <td>@cat.SortOrder</td>
-                    <td>@(_crawlerCounts.GetValueOrDefault(cat.Id, 0))</td>
-                    <td>
-                        @if (cat.Enabled)
-                        {
-                            <span class="badge bg-success">Enabled</span>
-                        }
-                        else
-                        {
-                            <span class="badge bg-secondary">Disabled</span>
-                        }
-                    </td>
-                    <td>
-                        <a href="/admin/categories/@cat.Id/edit" class="btn btn-sm btn-outline-secondary me-1">Edit</a>
-                        <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(cat.Id, cat.Name)">Delete</button>
-                    </td>
+                    <th>Name</th>
+                    <th>Key</th>
+                    <th>Description</th>
+                    <th>Sort</th>
+                    <th>Crawlers</th>
+                    <th>Status</th>
+                    <th></th>
                 </tr>
-            }
-        </tbody>
-    </table>
+            </thead>
+            <tbody>
+                @foreach (var cat in _categories)
+                {
+                    <tr>
+                        <td>@cat.Name</td>
+                        <td><code>@cat.Key</code></td>
+                        <td class="text-muted small">@cat.Description</td>
+                        <td>@cat.SortOrder</td>
+                        <td>@(_crawlerCounts.GetValueOrDefault(cat.Id, 0))</td>
+                        <td>
+                            @if (cat.Enabled)
+                            {
+                                <span class="badge bg-success">Enabled</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-secondary">Disabled</span>
+                            }
+                        </td>
+                        <td>
+                            <a href="/admin/categories/@cat.Id/edit" class="btn btn-sm btn-outline-secondary me-1">Edit</a>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(cat.Id, cat.Name)">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
 }
 
 @if (_deleteError != null)

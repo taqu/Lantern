@@ -11,5 +11,7 @@ public enum CrawlSyncStatus
     // Extraction and parent-document indexing completed; chunk indexing deferred because
     // the REST embedder has not yet been verified. Recovery is automatic: the next crawl
     // scan re-processes this file once HybridSearchReadiness becomes Ready.
-    WaitingForEmbeddingReadiness
+    WaitingForEmbeddingReadiness,
+    ParentIndexed,
+    IndexingCanceled
 }

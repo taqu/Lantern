@@ -368,4 +368,252 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         Assert.Empty(unreachable.Items);
         Assert.False(unreachable.HasNextPage);
     }
+
+    // ── Snippet highlighting ─────────────────────────────────────────────────
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_KeywordMatch_ReturnsSnippetSegmentsWithHighlight()
+    {
+        string docId = "id-snippet-highlight";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Lighting Guide",
+                "背景以外のオブジェクトには Light Probe を用いる")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.NotNull(item.SnippetSegments);
+        Assert.Contains(item.SnippetSegments!, seg => seg.IsHighlighted && seg.Text.Contains("Light"));
+        Assert.DoesNotContain(item.SnippetSegments!, seg => seg.IsHighlighted && seg.Text.Contains("<"));
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_TitleMatch_ReturnsTitleSegmentsWithHighlight()
+    {
+        string docId = "id-title-highlight";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Light Probe Configuration", "Unrelated body text without the query term.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.NotNull(item.TitleSegments);
+        Assert.Contains(item.TitleSegments!, seg => seg.IsHighlighted && seg.Text.Contains("Light"));
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_XssInContent_IsReturnedAsLiteralText()
+    {
+        string docId = "id-xss-snippet";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "<script>alert(1)</script>",
+                "content with <img src=x onerror=alert(1)> and Light token xsstest")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        // All segment text must be plain strings, not executed markup.
+        if (item.TitleSegments != null)
+            Assert.All(item.TitleSegments, seg => Assert.False(seg.IsHighlighted && seg.Text.StartsWith("<")));
+        if (item.SnippetSegments != null)
+            Assert.Contains(item.SnippetSegments, seg => seg.IsHighlighted && seg.Text == "Light");
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForPageNumber()
+    {
+        string docId = "id-location-page";
+        var chunk = MakeChunk(docId, 0, "PDF Guide", "content with pagetoken") with { PageNumber = 7 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("pagetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Page 7", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForSlideNumber()
+    {
+        string docId = "id-location-slide";
+        var chunk = MakeChunk(docId, 0, "Presentation", "content with slidetoken") with { SlideNumber = 24 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("slidetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Slide 24", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_LocationLabel_PopulatedForLineRange()
+    {
+        string docId = "id-location-lines";
+        var chunk = MakeChunk(docId, 0, "Source File", "content with linetoken") with { StartLine = 128, EndLine = 146 };
+        await EnsureChunkIndexWithDocumentsAsync(new[] { chunk });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("linetoken", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Equal("Lines 128\u2013146", item.LocationLabel);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task SearchChunksPageAsync_NoLocationMetadata_LocationLabelIsNull()
+    {
+        string docId = "id-no-location";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Plain Text", "content with nolocation token")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("nolocation", 1, SearchMode.Keyword);
+
+        SearchPageItem item = Assert.Single(response.Items);
+        Assert.Null(item.LocationLabel);
+    }
+
+    // ── Multilingual keyword regression (fix_search §11–12) ──────────────────
+    //
+    // Fixtures from spec §11:
+    //   A  Title "Light Probe",           body: "Light Light Probe 背景以外のオブジェクトには Light Probe を用いる"
+    //   B  Title "Rendering Architecture", body: "Indirect illumination is calculated using light probes."
+    //   C  Title "Global Illumination",    body: "間接照明の計算には環境光の情報を使用する。"
+    //   D  Title "Physics Simulation",     body: "Collision detection and rigid body simulation."
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_Light_DocumentWithJapaneseText_IsReturned()
+    {
+        // Document A: title contains "Light", body has mixed EN/JA with multiple "Light" occurrences.
+        string docA = "reg-ja-a";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docA, 0, "Light Probe",
+                "Light Light Probe 背景以外のオブジェクトには Light Probe を用いる"),
+            MakeChunk("reg-ja-d", 0, "Physics Simulation",
+                "Collision detection and rigid body simulation.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        Assert.Contains(response.Items, i => i.Id == docA);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_Light_BodyOnlyMatch_IsReturned()
+    {
+        // Document B: title has no "Light", body has "light probes".
+        string docB = "reg-body-b";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docB, 0, "Rendering Architecture",
+                "Indirect illumination is calculated using light probes."),
+            MakeChunk("reg-body-d", 0, "Physics Simulation",
+                "Collision detection and rigid body simulation.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        Assert.Contains(response.Items, i => i.Id == docB);
+        Assert.DoesNotContain(response.Items, i => i.Id == "reg-body-d");
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_LightCaseInsensitive_IsReturned()
+    {
+        string docId = "reg-case-ci";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Light Probe", "Light Probe document content")
+        });
+
+        // Query uses lowercase; Meilisearch full-text search is case-insensitive by default.
+        SearchPageResponse response = await _service.SearchChunksPageAsync("light", 1, SearchMode.Keyword);
+
+        Assert.Contains(response.Items, i => i.Id == docId);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_MultipleOccurrencesAndChunks_ReturnsOneDocumentResult()
+    {
+        // Document A spread across two chunks, each containing "Light".
+        string docId = "reg-multi-dedup";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docId, 0, "Light Probe",
+                "Light Light Probe 背景以外のオブジェクトには Light Probe を用いる"),
+            MakeChunk(docId, 1, "Light Probe",
+                "More Light Probe content, another Light reference.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        // Deduplication must yield exactly one result per document.
+        Assert.Single(response.Items.Where(i => i.Id == docId));
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_AllFourFixtures_AllMatchingDocumentsDiscoverable()
+    {
+        // spec §11 canonical four fixtures.
+        string docA = "reg-all4-a";
+        string docB = "reg-all4-b";
+        string docC = "reg-all4-c";
+        string docD = "reg-all4-d";
+
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docA, 0, "Light Probe",
+                "Light Light Probe 背景以外のオブジェクトには Light Probe を用いる"),
+            MakeChunk(docB, 0, "Rendering Architecture",
+                "Indirect illumination is calculated using light probes."),
+            MakeChunk(docC, 0, "Global Illumination",
+                "間接照明の計算には環境光の情報を使用する。"),
+            MakeChunk(docD, 0, "Physics Simulation",
+                "Collision detection and rigid body simulation."),
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        // A and B both contain "Light" / "light" — both must appear.
+        Assert.Contains(response.Items, i => i.Id == docA);
+        Assert.Contains(response.Items, i => i.Id == docB);
+        // D has no "Light" anywhere — must not appear.
+        Assert.DoesNotContain(response.Items, i => i.Id == docD);
+    }
+
+    [Fact]
+    [Trait("Category", "MeilisearchIntegration")]
+    public async Task KeywordSearch_UnrelatedDocument_ReturnsNoMatch()
+    {
+        // Document D only — no "Light" anywhere.
+        string docD = "reg-unrelated-d";
+        await EnsureChunkIndexWithDocumentsAsync(new[]
+        {
+            MakeChunk(docD, 0, "Physics Simulation",
+                "Collision detection and rigid body simulation.")
+        });
+
+        SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
+
+        Assert.DoesNotContain(response.Items, i => i.Id == docD);
+    }
 }

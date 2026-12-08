@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "trustedServers": [
+    {
+      "id": "lantern",
+      "displayName": "Example Lantern",
+      "baseUrl": "https://lantern.example.com",
+      "allowLoopbackHttp": false,
+      "sourceRoots": [
+        {
+          "rootId": "00000000-0000-4000-8000-000000000000",
+          "localRoot": "D:\\Shared\\Projects",
+          "allowNetworkPath": false
+        }
+      ]
+    }
+  ],
+  "editor": null,
+  "diagnosticLogging": false
+}

@@ -256,6 +256,22 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         await EnsureIndexAsync(cancellationToken);
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         List<SearchChunk> batch = chunks.ToList();
+
+        int minLen = _hybridOptions.MinChunkContentCharacters;
+        if (minLen > 0)
+        {
+            int before = batch.Count;
+            batch = batch.Where(c => CountNonWhitespace(c.Content) >= minLen).ToList();
+            int skipped = before - batch.Count;
+            if (skipped > 0)
+                _logger.LogWarning(
+                    "Skipped {SkippedCount} chunk(s) with fewer than {MinLen} non-whitespace characters " +
+                    "(HybridSearch:MinChunkContentCharacters={MinLen}). " +
+                    "These chunks may produce unreliable embedding scores. " +
+                    "Use the search diagnostics endpoint to verify before adjusting this threshold.",
+                    skipped, minLen, minLen);
+        }
+
         if (batch.Count == 0) return null;
 
         try
@@ -283,7 +299,11 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         _logger.LogDebug("Submitted chunk delete task {TaskUid} for document {DocumentId}", task.TaskUid, documentId);
     }
 
-    public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks, CancellationToken cancellationToken = default)
+    public Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks, CancellationToken cancellationToken = default) =>
+        ReplaceDocumentChunksAsync(documentId, newChunks, uid => WaitAsync(uid, cancellationToken), cancellationToken);
+
+    public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
+        Func<int, Task> observeRemoval, CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
         if (_readiness?.IsReady == false)
@@ -291,12 +311,60 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         await EnsureIndexAsync(cancellationToken);
         List<SearchChunk> chunkList = newChunks.ToList();
 
-        // Submit delete then upsert without waiting between them. Meilisearch guarantees FIFO
-        // task ordering within an index, so the delete always runs before the upsert.
-        await DeleteChunksByDocumentAsync(documentId, cancellationToken);
-        if (chunkList.Count > 0)
-            return await SubmitChunkUpsertAsync(chunkList, cancellationToken);
-        return null;
+        // UX-6: upsert in place, then delete only the chunks the document no longer produces.
+        // Meilisearch re-renders the embedder document template on upsert and only calls the
+        // embedder when the rendered text changed (verified against Meilisearch 1.57.0), so
+        // passages whose title, section title and content are unchanged keep their vectors —
+        // including metadata-only changes such as source locations. Deleting first, as earlier
+        // releases did, discarded every vector of the document and re-embedded all of it.
+        // Confirm stale removals independently. The subsequent upsert can succeed even if a
+        // removal failed, and a replacement with no passages has no upsert to wait for.
+        IReadOnlyList<string> existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
+        HashSet<string> keep = chunkList.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        List<string> stale = existingIds.Where(id => !keep.Contains(id)).ToList();
+        Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
+        foreach (string[] batch in stale.Chunk(1000))
+        {
+            TaskInfo task = await index.DeleteDocumentsAsync(batch, cancellationToken);
+            _logger.LogDebug("Submitted stale chunk delete task {TaskUid} ({Count} chunks) for document {DocumentId}", task.TaskUid, batch.Length, documentId);
+            await observeRemoval(task.TaskUid);
+        }
+        return chunkList.Count > 0 ? await SubmitChunkUpsertAsync(chunkList, cancellationToken) : null;
+    }
+
+    // Lists the IDs of the chunks currently indexed for a document (paged, IDs only).
+    private async Task<IReadOnlyList<string>> GetChunkIdsAsync(string documentId, CancellationToken cancellationToken)
+    {
+        Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
+        List<string> ids = [];
+        const int pageSize = 1000;
+        for (int offset = 0; ; offset += pageSize)
+        {
+            Meilisearch.QueryParameters.DocumentsQuery query = new()
+            {
+                Filter = $"documentId = \"{documentId}\"",
+                Fields = ["id"],
+                Limit = pageSize,
+                Offset = offset,
+            };
+            ResourceResults<IEnumerable<ChunkIdOnly>> page;
+            try
+            {
+                page = await index.GetDocumentsAsync<ChunkIdOnly>(query, cancellationToken);
+            }
+            catch (MeilisearchApiError ex) when (ex.Code == "index_not_found")
+            {
+                return ids;
+            }
+            List<ChunkIdOnly> results = page.Results?.ToList() ?? [];
+            ids.AddRange(results.Select(r => r.Id).Where(id => !string.IsNullOrEmpty(id))!);
+            if (results.Count < pageSize) return ids;
+        }
+    }
+
+    private sealed class ChunkIdOnly
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("id")] public string? Id { get; set; }
     }
 
     public async Task DeleteChunkAsync(string chunkId, CancellationToken cancellationToken = default)
@@ -306,6 +374,15 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         TaskInfo task = await index.DeleteOneDocumentAsync(chunkId);
         _logger.LogDebug("Submitted chunk delete task {TaskUid} for chunk {ChunkId}", task.TaskUid, chunkId);
+    }
+
+    private static int CountNonWhitespace(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        int count = 0;
+        foreach (char c in text)
+            if (!char.IsWhiteSpace(c)) count++;
+        return count;
     }
 
     private async Task WaitAsync(int taskUid, CancellationToken cancellationToken)

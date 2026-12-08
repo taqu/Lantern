@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Lantern.Core.Administration;
+using Lantern.Core.Mcp;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -50,6 +51,76 @@ public static class AdministrationEndpoints
             if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
             await service.GetHealthAsync(true, context.RequestAborted);
             return Results.LocalRedirect("/admin/index");
+        });
+
+        // MCP credential management actions
+        RouteGroupBuilder mcp = app.MapGroup("/admin/mcp/actions")
+            .RequireAuthorization(AdministratorAuthentication.Policy);
+
+        mcp.MapPost("/generate-restricted", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.GenerateRestrictedTokenAsync(context.RequestAborted, replaceExisting: false);
+                return Results.LocalRedirect("/admin/mcp?success=generated_restricted");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
+        });
+
+        mcp.MapPost("/regenerate-restricted", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.GenerateRestrictedTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=generated_restricted");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
+        });
+
+        mcp.MapPost("/revoke-restricted", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.RevokeRestrictedTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=revoked_restricted");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=revoke_failed"); }
+        });
+
+        mcp.MapPost("/generate-public", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.GeneratePublicTokenAsync(context.RequestAborted, replaceExisting: false);
+                return Results.LocalRedirect("/admin/mcp?success=generated_public");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
+        });
+
+        mcp.MapPost("/regenerate-public", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.GeneratePublicTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=generated_public");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=generate_failed"); }
+        });
+
+        mcp.MapPost("/revoke-public", async (HttpContext context, IAntiforgery antiforgery, IMcpTokenService tokens) =>
+        {
+            if (!await ValidFormAsync(context, antiforgery)) return Results.BadRequest();
+            try
+            {
+                await tokens.RevokePublicTokenAsync(context.RequestAborted);
+                return Results.LocalRedirect("/admin/mcp?success=revoked_public");
+            }
+            catch { return Results.LocalRedirect("/admin/mcp?err=revoke_failed"); }
         });
     }
 

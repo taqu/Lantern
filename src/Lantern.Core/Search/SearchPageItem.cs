@@ -1,3 +1,5 @@
+using Lantern.Core.DocumentAccess;
+
 namespace Lantern.Core.Search;
 
 /// <summary>
@@ -18,4 +20,9 @@ public sealed record SearchPageItem(
     DateTimeOffset? ModifiedAt = null,
     DateTimeOffset? IndexedAt = null,
     string[]? CategoryIds = null,
-    IReadOnlyList<SnippetSegment>? SnippetSegments = null);
+    IReadOnlyList<SnippetSegment>? TitleSegments = null,
+    IReadOnlyList<SnippetSegment>? SnippetSegments = null,
+    string? LocationLabel = null,
+    DocumentAccessInfo? DocumentAccess = null,
+    string? RepresentativeChunkId = null,
+    DocumentSourceLocation? SourceLocation = null);

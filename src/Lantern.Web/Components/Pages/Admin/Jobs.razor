@@ -6,7 +6,7 @@
 @inject ILogger<JobDetails> Logger
 
 <PageTitle>Jobs · Lantern Administration</PageTitle>
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="page-actions mb-3">
     <h1>Jobs</h1>
 </div>
 
@@ -39,7 +39,7 @@ else if (_items.Count == 0)
 }
 else
 {
-    <div class="table-responsive">
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Jobs table">
         <table class="table table-hover align-middle">
             <thead>
                 <tr>

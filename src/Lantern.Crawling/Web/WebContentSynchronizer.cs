@@ -138,6 +138,7 @@ public sealed class WebContentSynchronizer(
         state.LastSeenScanId = scanId;
         state.LastFetchedAt = DateTimeOffset.UtcNow;
         state.LastIndexedAt = DateTimeOffset.UtcNow;
+        state.SourceLocationVersion = SourceLocationSchema.CurrentVersion;
         state.LastHttpStatus = 200;
         state.SyncStatus = UrlSyncStatus.Indexed;
         state.LastError = null;

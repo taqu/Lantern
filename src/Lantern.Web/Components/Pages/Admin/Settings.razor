@@ -28,10 +28,10 @@ else
 }
 <h2 class="h5">Deployment configuration (read-only)</h2>
 <p>Change these values in server configuration and restart Lantern.</p>
-<dl class="row">
-    <dt class="col-sm-3">Search endpoint</dt><dd class="col-sm-9">@Endpoint</dd>
-    <dt class="col-sm-3">Active index</dt><dd class="col-sm-9">@SearchOptions.Value.IndexName</dd>
-    <dt class="col-sm-3">Meilisearch API keys</dt><dd class="col-sm-9">@KeyStatus</dd>
+<dl class="detail-list">
+    <dt>Search endpoint</dt><dd>@Endpoint</dd>
+    <dt>Active index</dt><dd>@SearchOptions.Value.IndexName</dd>
+    <dt>Meilisearch API keys</dt><dd>@KeyStatus</dd>
 </dl>
 <form method="post" action="/admin/actions/test-connection" data-enhance="false">
     <AntiforgeryToken />
@@ -40,11 +40,11 @@ else
 
 <h2 class="h5 mt-4">Hybrid search configuration (read-only)</h2>
 <p>Change these values in server configuration and restart Lantern.</p>
-<dl class="row">
-    <dt class="col-sm-3">Hybrid search</dt><dd class="col-sm-9">@(HybridSearchOptions.Value.Enabled ? "Enabled" : "Disabled")</dd>
-    <dt class="col-sm-3">Embedder name</dt><dd class="col-sm-9">@HybridSearchOptions.Value.EmbedderName</dd>
-    <dt class="col-sm-3">Chunk index</dt><dd class="col-sm-9">@HybridSearchOptions.Value.ChunkIndexName</dd>
-    <dt class="col-sm-3">Semantic ratio</dt><dd class="col-sm-9">@HybridSearchOptions.Value.SemanticRatio.ToString("P0")</dd>
+<dl class="detail-list">
+    <dt>Hybrid search</dt><dd>@(HybridSearchOptions.Value.Enabled ? "Enabled" : "Disabled")</dd>
+    <dt>Embedder name</dt><dd>@HybridSearchOptions.Value.EmbedderName</dd>
+    <dt>Chunk index</dt><dd>@HybridSearchOptions.Value.ChunkIndexName</dd>
+    <dt>Semantic ratio</dt><dd>@HybridSearchOptions.Value.SemanticRatio.ToString("P0")</dd>
 </dl>
 
 @code {

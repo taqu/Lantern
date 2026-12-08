@@ -34,4 +34,7 @@
     <ProjectReference Include="..\Lantern.Core\Lantern.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Lantern.IntegrationTests" />
+  </ItemGroup>
 </Project>

@@ -153,7 +153,7 @@ public sealed class SearchUiTests
         }
     }
 
-    private sealed class RecordingSearch : ISearchService
+    internal sealed class RecordingSearch(string? resultTitle = null) : ISearchService
     {
         public List<(string Query, int Page, SearchMode Mode, string? Category)> Requests { get; } = [];
         public bool FailHybrid { get; set; }
@@ -174,7 +174,7 @@ public sealed class SearchUiTests
                 throw new SearchException("Simulated embedding failure.");
             var hits = query == "missing"
                 ? Array.Empty<SearchPageItem>()
-                : new SearchPageItem[] { new("result", $"{mode} result", null, null, null, null) };
+                : new SearchPageItem[] { new("result", resultTitle ?? $"{mode} result", null, null, null, null) };
             if (mode == SearchMode.Hybrid)
                 return Task.FromResult(new SearchPageResponse(hits, null, page, 20, query,
                     HasNextPage: hits.Length > 0 && page == 1));

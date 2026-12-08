@@ -103,6 +103,22 @@
         </div>
     </div>
 
+    <div class="mb-3">
+        <div class="form-check">
+            <InputCheckbox id="allowDocumentAccess" class="form-check-input" @bind-Value="_model.AllowDocumentAccess" />
+            <label class="form-check-label" for="allowDocumentAccess">Allow Document Access</label>
+        </div>
+        <div class="form-text">Allow previews and authorized file actions for this crawler when DocumentAccess:Enabled is true in the deployment configuration.</div>
+    </div>
+
+    <div class="mb-3">
+        <div class="form-check">
+            <InputCheckbox id="allowDesktopAccess" class="form-check-input" @bind-Value="_model.AllowDesktopAccess" />
+            <label class="form-check-label" for="allowDesktopAccess">Allow Desktop Helper Access</label>
+        </div>
+        <div class="form-text">Allow the Lantern Desktop Helper to open these files from their original location on the user's computer (Open Original, Reveal in Folder, Open in Editor). Separate from document access; only applies when desktop integration is enabled in configuration. Each user must also approve a local folder for this crawler in the Helper.</div>
+    </div>
+
     @if (_allCategories.Count > 0)
     {
         <div class="mb-3">

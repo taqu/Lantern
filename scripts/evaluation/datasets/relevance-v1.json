@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "description": "Lantern hybrid search relevance evaluation dataset v1. Relevance judgments are illustrative placeholders — populate documentId and passageId with actual IDs from your Lantern instance before evaluating. See scripts/evaluation/README.md.",
+  "relevance_scale": {
+    "0": "Irrelevant — no meaningful connection to the query",
+    "1": "Weakly or indirectly related",
+    "2": "Relevant",
+    "3": "Highly relevant — exact or very strong match"
+  },
+  "queries": [
+    {
+      "id": "lighting-001",
+      "query": "Light",
+      "language": "en",
+      "category": "short-technical-query",
+      "judgments": []
+    },
+    {
+      "id": "lighting-002",
+      "query": "Light Probe",
+      "language": "en",
+      "category": "multi-word-technical",
+      "judgments": []
+    },
+    {
+      "id": "lighting-003",
+      "query": "Global Illumination",
+      "language": "en",
+      "category": "multi-word-technical",
+      "judgments": []
+    },
+    {
+      "id": "lighting-004",
+      "query": "Shadow Map",
+      "language": "en",
+      "category": "multi-word-technical",
+      "judgments": []
+    },
+    {
+      "id": "shader-001",
+      "query": "Shader",
+      "language": "en",
+      "category": "short-technical-query",
+      "judgments": []
+    },
+    {
+      "id": "shader-002",
+      "query": "Shader Compilation",
+      "language": "en",
+      "category": "multi-word-technical",
+      "judgments": []
+    },
+    {
+      "id": "gpu-001",
+      "query": "GPU",
+      "language": "en",
+      "category": "short-technical-query",
+      "judgments": []
+    },
+    {
+      "id": "identifier-001",
+      "query": "SV_Position",
+      "language": "en",
+      "category": "exact-identifier",
+      "judgments": []
+    },
+    {
+      "id": "identifier-002",
+      "query": "Texture2D",
+      "language": "en",
+      "category": "exact-identifier",
+      "judgments": []
+    },
+    {
+      "id": "identifier-003",
+      "query": "LIT_NUM_ADDITIVE_LIGHTS_3",
+      "language": "en",
+      "category": "exact-identifier",
+      "judgments": []
+    },
+    {
+      "id": "identifier-004",
+      "query": "BRDF",
+      "language": "en",
+      "category": "exact-identifier",
+      "judgments": []
+    },
+    {
+      "id": "ja-001",
+      "query": "光源",
+      "language": "ja",
+      "category": "japanese-query",
+      "judgments": []
+    },
+    {
+      "id": "ja-002",
+      "query": "間接照明",
+      "language": "ja",
+      "category": "japanese-query",
+      "judgments": []
+    },
+    {
+      "id": "ja-003",
+      "query": "影の描画",
+      "language": "ja",
+      "category": "japanese-query",
+      "judgments": []
+    },
+    {
+      "id": "ja-004",
+      "query": "動的オブジェクト",
+      "language": "ja",
+      "category": "japanese-query",
+      "judgments": []
+    },
+    {
+      "id": "nl-001",
+      "query": "How to calculate indirect illumination for dynamic objects",
+      "language": "en",
+      "category": "natural-language",
+      "judgments": []
+    },
+    {
+      "id": "nl-002",
+      "query": "How to reduce artifacts in low-resolution lighting buffers",
+      "language": "en",
+      "category": "natural-language",
+      "judgments": []
+    },
+    {
+      "id": "nl-003",
+      "query": "動的オブジェクトの間接照明を計算する方法",
+      "language": "ja",
+      "category": "natural-language",
+      "judgments": []
+    }
+  ]
+}

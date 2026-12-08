@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Lantern.Core\Lantern.Core.csproj" />
     <ProjectReference Include="..\Lantern.Crawling\Lantern.Crawling.csproj" />
+    <ProjectReference Include="..\Lantern.DesktopProtocol\Lantern.DesktopProtocol.csproj" />
     <ProjectReference Include="..\Lantern.Embedding\Lantern.Embedding.csproj" />
     <ProjectReference Include="..\Lantern.Infrastructure\Lantern.Infrastructure.csproj" />
   </ItemGroup>
@@ -14,6 +15,7 @@
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
     <PlatformTarget>x64</PlatformTarget>
     <UserSecretsId>lantern-web-dev</UserSecretsId>
+    <ApplicationIcon>wwwroot\branding\lantern.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

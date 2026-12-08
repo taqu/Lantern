@@ -3,8 +3,8 @@
 ## クイックスタート
 
 1. Windows x64 の ZIP または Linux x64 の tar.gz を展開します。
-2. Windows では `.start-lantern.ps1`、Linux では `./start-lantern.sh` を実行します。
-3. 初回起動時に管理者を作成します。Linux のセットアップでは、実行ユーザーが `/etc/lantern` とデータディレクトリにアクセスできるようにします。
+2. 展開先に書き込めるユーザーで、Windows では `.\start-lantern.ps1`、Linux では `./start-lantern.sh` を実行します。Linux の起動スクリプトには Bash、Python 3、curl が必要です。
+3. 初回起動時に、配布テンプレートの `config/appsettings.example.json` から `config/appsettings.json` が自動生成されます。案内に従って管理者を作成します。
 4. ブラウザーで `http://127.0.0.1:5000/account/login` を開き、作成した管理者でログインします。設定画面は `/admin/settings` にあります。
 
 リリースの標準実行環境は `Production` です。本番環境で障害を回避するために `Development` へ変更する運用はサポートされません。既定のループバック HTTP はローカル利用向けです。HTTP を使う場合はローカルまたは隔離された信頼できる環境に限定し、ネットワークからアクセスできる場合は HTTPS を強く推奨します。 [インストールの詳細（英語）](INSTALL.md)
@@ -13,7 +13,7 @@
 
 Linux でハイブリッド検索を使うには、別途配布される Granite GGUF モデルとシステムの OpenMP ランタイム（Debian・Ubuntu では `libgomp1`）を用意します。
 
-Windows の永続設定は `%ProgramData%\Lantern\config\appsettings.json`、Linux では `/etc/lantern/appsettings.json` です。インストール先の `app` と同じ階層にある `config/appsettings.json` で上書きできます。設定変更後はサービスを再起動します。
+設定を変更するには、インストールディレクトリ内の `config/appsettings.json` を編集してサービスを再起動します。2 回目以降の起動では既存の設定が保持され、配布テンプレートが更新されても自動で上書きされません。旧バージョンの設定（Windows では `%ProgramData%\Lantern\config\appsettings.json`、Linux では `/etc/lantern/appsettings.json`）は自動的に検出され、移行するまでそのまま使われます。
 
 | 設定 | 既定値 | 動作 |
 | --- | --- | --- |

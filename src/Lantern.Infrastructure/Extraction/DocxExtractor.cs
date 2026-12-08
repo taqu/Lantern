@@ -38,6 +38,7 @@ public sealed class DocxExtractor : IDocumentExtractor
 
             List<ExtractedBlock> blocks = new List<ExtractedBlock>();
             string? currentSection = null;
+            HeadingTracker headings = new();
 
             // Get package properties safely
             string? author = null;
@@ -70,18 +71,19 @@ public sealed class DocxExtractor : IDocumentExtractor
                     {
                         int level = ExtractHeadingLevel(styleId);
                         if (level <= 2) currentSection = text;
-                        blocks.Add(new ExtractedBlock(BlockType.Heading, text, SectionTitle: currentSection, HeadingLevel: level));
+                        headings.Enter(level, text);
+                        blocks.Add(new ExtractedBlock(BlockType.Heading, text, SectionTitle: currentSection, HeadingLevel: level, HeadingPath: headings.Path));
                     }
                     else
                     {
-                        blocks.Add(new ExtractedBlock(BlockType.Paragraph, text, SectionTitle: currentSection));
+                        blocks.Add(new ExtractedBlock(BlockType.Paragraph, text, SectionTitle: currentSection, HeadingPath: headings.Path));
                     }
                 }
                 else if (element is Table table)
                 {
                     string tableText = ExtractTableText(table);
                     if (!string.IsNullOrEmpty(tableText))
-                        blocks.Add(new ExtractedBlock(BlockType.Table, tableText, SectionTitle: currentSection));
+                        blocks.Add(new ExtractedBlock(BlockType.Table, tableText, SectionTitle: currentSection, HeadingPath: headings.Path));
                 }
             }
 

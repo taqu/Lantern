@@ -9,4 +9,5 @@ public sealed record SearchPageResponse(
     int Page,
     int PageSize,
     string Query,
-    bool? HasNextPage = null);
+    bool? HasNextPage = null,
+    SearchContext? Context = null);

@@ -1,47 +1,45 @@
+using Lantern.Core.Deployment;
+using Lantern.Infrastructure.Deployment;
+
 namespace Lantern.Web;
 
 /// <summary>
-/// Platform-appropriate default paths for Lantern configuration, secrets, and persistent data.
-/// All properties are computed once at startup from OS-specific conventions.
+/// Effective deployment paths for Lantern, resolved once at startup.
 ///
-/// Windows  : %ProgramData%\Lantern
-/// Linux    : /etc/lantern  (config/secrets)  and  /var/lib/lantern  (data)
+/// Portable (default): paths are beneath the installation root.
+/// Legacy: paths use the previous platform-specific convention
+///         (%ProgramData%\Lantern on Windows, /var/lib/lantern on Linux).
+/// Custom: storage root or individual paths are explicitly configured
+///         via config/deployment.json.
 /// </summary>
 public static class PlatformDirectories
 {
-    /// <summary>
-    /// Production configuration file.
-    ///   Windows  : %ProgramData%\Lantern\config\appsettings.json
-    ///   Linux    : /etc/lantern/appsettings.json
-    /// </summary>
-    public static string ProductionConfigFile { get; } = LocateProductionConfig();
+    private static readonly ResolvedDeploymentPaths _paths = DeploymentPathResolver.Current;
+
+    /// <summary>Fully resolved deployment paths for the current installation.</summary>
+    public static ResolvedDeploymentPaths Resolved => _paths;
 
     /// <summary>
-    /// Default persistent data root for databases, indexes, and backups.
-    ///   Windows  : %ProgramData%\Lantern
-    ///   Linux    : /var/lib/lantern
+    /// Production configuration file (appsettings.json).
+    ///   Portable  : &lt;install-root&gt;/config/appsettings.json
+    ///   Legacy    : %ProgramData%\Lantern\config\appsettings.json  (Windows)
+    ///               /etc/lantern/appsettings.json  (Linux)
     /// </summary>
-    public static string DefaultDataRoot { get; } = LocateDataRoot();
+    public static string ProductionConfigFile => _paths.ConfigurationFile;
 
     /// <summary>
-    /// Default secrets directory for master keys and scoped API keys.
-    ///   Windows  : %ProgramData%\Lantern\secrets
-    ///   Linux    : /etc/lantern/secrets
+    /// Default persistent storage root.
+    ///   Portable  : &lt;install-root&gt;
+    ///   Legacy    : %ProgramData%\Lantern  (Windows)
+    ///               /var/lib/lantern  (Linux)
     /// </summary>
-    public static string DefaultSecretsDir { get; } = LocateSecretsDir();
+    public static string DefaultDataRoot => _paths.StorageRoot;
 
-    private static string LocateDataRoot() =>
-        OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lantern")
-            : "/var/lib/lantern";
-
-    private static string LocateProductionConfig() =>
-        OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lantern", "config", "appsettings.json")
-            : "/etc/lantern/appsettings.json";
-
-    private static string LocateSecretsDir() =>
-        OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Lantern", "secrets")
-            : "/etc/lantern/secrets";
+    /// <summary>
+    /// Default secrets directory for protected credentials.
+    ///   Portable  : &lt;install-root&gt;/secrets
+    ///   Legacy    : %ProgramData%\Lantern\secrets  (Windows)
+    ///               /etc/lantern/secrets  (Linux)
+    /// </summary>
+    public static string DefaultSecretsDir => _paths.SecretsDirectory;
 }

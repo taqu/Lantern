@@ -1,4 +1,16 @@
 @page "/account/denied"
-<PageTitle>Access denied · Lantern</PageTitle>
-<h1>Access denied</h1>
-<p>Administrator authorization is required.</p>
+
+<PageTitle>Access Denied — Lantern</PageTitle>
+
+<div class="error-page">
+    <div class="error-card">
+        <div class="error-logo" aria-hidden="true">
+            <img src="/branding/lantern-symbol.svg" alt="" width="40" height="40" />
+        </div>
+        <h1 class="error-title">Access denied</h1>
+        <p class="error-body">Administrator authorization is required to view this page.</p>
+        <div class="error-actions">
+            <a href="/account/login" class="error-action-link">Sign in</a>
+        </div>
+    </div>
+</div>

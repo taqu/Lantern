@@ -126,12 +126,18 @@ public sealed class GeneralTextExtractor : IDocumentExtractor
             content = content.TrimEnd('\n', '\r');
             if (string.IsNullOrWhiteSpace(content)) return;
 
+            // The block starts at its first non-blank line and keeps every following line verbatim,
+            // so its exact line range follows from the number of lines it contains. (The endLine
+            // passed by callers can include trailing blank lines and is not used.)
+            int startLine = blockStartLine + 1;  // 1-based
+            int lineCount = BlockLineMap.CountLines(content);
             blocks.Add(new ExtractedBlock(
                 BlockType.PlainText,
                 content,
                 SectionTitle: currentSection,
-                StartLine: blockStartLine + 1,  // 1-based
-                EndLine: endLine));
+                StartLine: startLine,
+                EndLine: startLine + lineCount - 1,
+                LineMap: BlockLineMap.Contiguous(startLine, lineCount)));
             buffer.Clear();
         }
 

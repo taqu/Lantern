@@ -93,6 +93,27 @@ public sealed class DocumentProcessingService : IDocumentProcessingService
                 return Failure(ExtractionFailureCategory.ExtractionFailed, $"Extraction failed: {ex.Message}");
             }
 
+            if (extracted.Metadata.Format == DocFormat.RasterImage)
+            {
+                // Hybrid Search indexes the title from this chunk. The image has no extracted text.
+                return new DocumentProcessingResult
+                {
+                    Success = true,
+                    Document = extracted,
+                    Chunks = [new SearchChunk
+                    {
+                        Id = ChunkIdentity.Generate(documentId, 0),
+                        DocumentId = documentId,
+                        SourceId = sourceId ?? "",
+                        SourceType = sourceType ?? "",
+                        Title = title,
+                        Uri = uri,
+                        Extension = input.Extension,
+                        Content = ""
+                    }]
+                };
+            }
+
             // Check extracted character limit
             int totalChars = extracted.Blocks.Sum(b => b.Text.Length);
             if (totalChars > _options.MaxExtractedCharacters)

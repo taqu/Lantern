@@ -25,6 +25,7 @@ public sealed class JobDispatcherService : BackgroundService
     private readonly SemaphoreSlim _wakeUp = new(0, int.MaxValue);
     private SemaphoreSlim _concurrency = null!;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _activeCts = new();
+    private readonly List<Task> _executions = [];
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
 
     public JobDispatcherService(
@@ -77,6 +78,7 @@ public sealed class JobDispatcherService : BackgroundService
         }
 
         _logger.LogInformation("Job dispatcher stopping; waiting for active jobs to finish");
+        await Task.WhenAll(_executions);
     }
 
     private async Task RecoverAsync(CancellationToken ct)
@@ -95,6 +97,7 @@ public sealed class JobDispatcherService : BackgroundService
 
     private async Task DispatchPendingAsync(CancellationToken stoppingToken)
     {
+        _executions.RemoveAll(task => task.IsCompletedSuccessfully);
         while (!stoppingToken.IsCancellationRequested)
         {
             if (!await _concurrency.WaitAsync(0)) break;
@@ -106,8 +109,7 @@ public sealed class JobDispatcherService : BackgroundService
                 break;
             }
 
-            // Fire-and-forget; semaphore released in ExecuteJobAsync finally block
-            _ = ExecuteJobAsync(claimed, stoppingToken);
+            _executions.Add(ExecuteJobAsync(claimed, stoppingToken));
         }
     }
 
@@ -161,6 +163,8 @@ public sealed class JobDispatcherService : BackgroundService
                     await FailJobAsync(job.Id, "Invalid or missing configuration snapshot", linkedCts.Token);
                     return;
                 }
+                config.ConfirmIndexing = true;
+                config.IndexingJobId = job.Id;
                 result = await _fileCrawler.CrawlAsync(config, linkedCts.Token);
             }
 
@@ -210,8 +214,8 @@ public sealed class JobDispatcherService : BackgroundService
         }
         catch (OperationCanceledException)
         {
-            // App shutdown; mark as failed so it's recoverable on restart
-            await FailJobAsync(job.Id, "Application shutting down", CancellationToken.None, JobStatus.Failed, JobEventType.JobInterrupted);
+            // Startup recovery can resume a job with durable indexing checkpoints.
+            _logger.LogInformation("Job {JobId} interrupted by shutdown", job.Id);
         }
         catch (Exception ex)
         {

@@ -1,0 +1,215 @@
+@page "/integrations/mcp"
+@using Lantern.Core.Mcp
+@using Microsoft.Extensions.Options
+@layout MainLayout
+@inject IOptions<McpOptions> McpOptionsSnapshot
+@inject IMcpTokenService TokenService
+@inject NavigationManager Navigation
+
+<PageTitle>MCP Integration — Lantern</PageTitle>
+
+@if (_mode == PageMode.Unavailable)
+{
+    <div class="container py-4" style="max-width: 48rem">
+        <h1>MCP Integration</h1>
+        <p>MCP access is not currently available on this Lantern installation.</p>
+        <p><a href="/search">Go to search</a></p>
+    </div>
+}
+else if (_mode == PageMode.Restricted)
+{
+    <div class="container py-4" style="max-width: 56rem">
+        <h1>MCP Integration</h1>
+        <p class="lead">
+            Connect AI agents and coding assistants to Lantern's search index using the
+            Model Context Protocol.
+        </p>
+
+        <div class="alert alert-secondary" role="note">
+            MCP access on this installation requires authorized credentials.
+            Contact your administrator to obtain an MCP bearer token.
+        </div>
+
+        <h2 class="h5 mt-4">Connection Details</h2>
+        <dl class="row">
+            <dt class="col-sm-3">Status</dt><dd class="col-sm-9">Restricted — credentials required</dd>
+            <dt class="col-sm-3">Transport</dt><dd class="col-sm-9">HTTP (Streamable HTTP)</dd>
+            <dt class="col-sm-3">Endpoint</dt>
+            <dd class="col-sm-9">
+                <span class="mcp-endpoint-row">
+                    <code id="mcp-endpoint">@GatewayUrl</code>
+                    <button class="btn btn-sm btn-outline-secondary ms-2"
+                            onclick="navigator.clipboard.writeText(document.getElementById('mcp-endpoint').textContent)"
+                            title="Copy endpoint URL">Copy</button>
+                </span>
+            </dd>
+            <dt class="col-sm-3">Authentication</dt><dd class="col-sm-9">Bearer Token</dd>
+        </dl>
+
+        <p class="text-secondary" style="font-size:.875rem">
+            Administrators can manage MCP credentials at
+            <a href="/admin/mcp">Administration → MCP Integration</a>.
+        </p>
+    </div>
+}
+else
+{
+    <div class="container py-4" style="max-width: 56rem">
+        <h1>MCP Integration</h1>
+        <p class="lead">
+            Connect AI agents and coding assistants to Lantern's search index using the
+            Model Context Protocol.
+        </p>
+
+        <h2 class="h5 mt-4">Connection Details</h2>
+        <dl class="row">
+            <dt class="col-sm-3">Transport</dt><dd class="col-sm-9">HTTP (Streamable HTTP)</dd>
+            <dt class="col-sm-3">Endpoint</dt>
+            <dd class="col-sm-9">
+                <span class="mcp-endpoint-row">
+                    <code id="mcp-endpoint">@GatewayUrl</code>
+                    <button class="btn btn-sm btn-outline-secondary ms-2"
+                            onclick="navigator.clipboard.writeText(document.getElementById('mcp-endpoint').textContent)"
+                            title="Copy endpoint URL">Copy</button>
+                </span>
+            </dd>
+            <dt class="col-sm-3">Authentication</dt><dd class="col-sm-9">Bearer Token</dd>
+            <dt class="col-sm-3">MCP version</dt><dd class="col-sm-9">2025-03-26</dd>
+        </dl>
+
+        <h2 class="h5 mt-4">Connection Token</h2>
+
+        @if (_publicCredentialState == McpCredentialState.Active)
+        {
+            <div class="alert alert-secondary" role="note" style="font-size:.875rem">
+                This token grants read access to the approved search indexes.
+                Treat it like a password — do not share it beyond your intended audience.
+            </div>
+            <div class="mcp-token-row mb-3" id="mcp-token-container">
+                <code id="mcp-token-display" class="mcp-token-masked" aria-label="MCP token (masked)">●●●●●●●●●●●●●●●●</code>
+                <div class="mcp-token-actions">
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="mcp-token-reveal"
+                            title="Reveal token">Reveal</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="mcp-token-copy"
+                            title="Copy token">Copy</button>
+                </div>
+            </div>
+        }
+        else if (_options.AllowAnonymousKeyDisclosure)
+        {
+            <p class="alert alert-secondary" role="note">@(_publicCredentialState switch
+            {
+                McpCredentialState.NotGenerated => "A Public token has not been generated. Contact your administrator.",
+                McpCredentialState.Revoked => "The Public token has been revoked. Contact your administrator.",
+                _ => "The Public token is temporarily unavailable. Contact your administrator."
+            })</p>
+        }
+        else
+        {
+            <div class="alert alert-secondary" role="note" style="font-size:.875rem">
+                Token retrieval via this page is disabled. Contact your administrator
+                to obtain a bearer token for MCP access.
+            </div>
+        }
+
+        <h2 class="h5 mt-4">Available Tools</h2>
+        <dl class="row">
+            <dt class="col-sm-3"><code>listIndexes</code></dt>
+            <dd class="col-sm-9">List approved search indexes.</dd>
+            <dt class="col-sm-3"><code>searchInIndexes</code></dt>
+            <dd class="col-sm-9">Search documents by keyword or semantic query.</dd>
+            <dt class="col-sm-3"><code>facetSearch</code></dt>
+            <dd class="col-sm-9">Search for facet values within an index.</dd>
+            @if (_options.AllowDocumentRead)
+            {
+                <dt class="col-sm-3"><code>describeIndex</code></dt>
+                <dd class="col-sm-9">Retrieve index structure and sample documents.</dd>
+            }
+        </dl>
+
+        <h2 class="h5 mt-4">Claude Code Setup</h2>
+        <p>Add Lantern as an MCP server in Claude Code:</p>
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-cc-snippet"><code>claude mcp add --transport http lantern @(GatewayUrl) --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-cc-snippet').querySelector('code').textContent)"
+                    title="Copy Claude Code configuration">Copy</button>
+        </div>
+        <p class="text-secondary" style="font-size:.875rem">
+            Replace <code>YOUR_TOKEN</code> with your Lantern MCP token.
+            Tokens passed on the command line may be retained in shell history.
+            Consider using an environment variable instead.
+        </p>
+        <p>Verify the server is connected:</p>
+        <pre class="bg-light p-3 rounded border"><code>claude mcp list</code></pre>
+
+        <h2 class="h5 mt-4">Codex Setup</h2>
+        <p>Add the following to your Codex configuration (<code>codex.toml</code>):</p>
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-codex-snippet"><code>[mcp_servers.lantern]
+url = "@(GatewayUrl)"
+http_headers = &#123; Authorization = "Bearer YOUR_TOKEN" &#125;</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-codex-snippet').querySelector('code').textContent)"
+                    title="Copy Codex configuration">Copy</button>
+        </div>
+        <p class="text-secondary" style="font-size:.875rem">
+            Merge this into an existing <code>[mcp_servers]</code> table if one already exists.
+            Restart Codex after adding the server.
+        </p>
+
+        <h2 class="h5 mt-4">Generic MCP Client</h2>
+        <div class="mcp-snippet-row">
+            <pre class="bg-light p-3 rounded border mb-1" id="mcp-generic-snippet"><code>Transport : HTTP
+Endpoint  : @(GatewayUrl)
+Auth      : Bearer Token
+Header    : Authorization: Bearer YOUR_TOKEN</code></pre>
+            <button class="btn btn-sm btn-outline-secondary mb-2"
+                    onclick="navigator.clipboard.writeText(document.getElementById('mcp-generic-snippet').querySelector('code').textContent)"
+                    title="Copy generic client configuration">Copy</button>
+        </div>
+        <p class="text-secondary" style="font-size:.875rem">
+            This integration requires an HTTP-capable MCP client.
+            stdio-only clients are not supported.
+            Remote services require network connectivity to this Lantern installation.
+        </p>
+
+        <h2 class="h5 mt-4">Privacy and Security</h2>
+        <ul>
+            <li>This MCP server provides read-only access to indexed search content.</li>
+            <li>Search queries and retrieved passages may be sent to external AI model providers by your client.</li>
+            <li>Revoking a token does not delete information previously retrieved by a connected client.</li>
+            <li>Lantern indexes text extracted from documents; original files are not accessible through MCP.</li>
+        </ul>
+    </div>
+}
+
+@code {
+    private enum PageMode { Unavailable, Restricted, Public }
+
+    private McpOptions _options = new();
+    private PageMode _mode;
+    private McpCredentialState? _publicCredentialState;
+
+    private string GatewayUrl =>
+        (!string.IsNullOrEmpty(_options.ExternalBaseUrl)
+            ? _options.ExternalBaseUrl.TrimEnd('/')
+            : Navigation.BaseUri.TrimEnd('/')) + "/mcp";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = McpOptionsSnapshot.Value;
+
+        bool hasIndexes = _options.AllowedIndexes.Count > 0;
+
+        _mode = _options.AccessMode switch
+        {
+            McpAccessMode.Public when _options.ExposeConnectionInfo && hasIndexes => PageMode.Public,
+            McpAccessMode.Restricted when hasIndexes => PageMode.Restricted,
+            _ => PageMode.Unavailable
+        };
+
+        if (_mode == PageMode.Public && _options.AllowAnonymousKeyDisclosure)
+            _publicCredentialState = (await TokenService.GetCredentialStatusAsync(McpTokenType.Public, default)).State;
+    }
+}

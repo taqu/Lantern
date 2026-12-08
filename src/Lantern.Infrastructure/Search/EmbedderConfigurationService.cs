@@ -42,7 +42,7 @@ public sealed class EmbedderConfigurationService
         {
             Dictionary<string, Embedder>? current = await index.GetEmbeddersAsync(cancellationToken);
             if (current == null || !current.TryGetValue(embedderName, out Embedder? existing)) return false;
-            return existing.Source == EmbedderSource.Rest
+            if (!(existing.Source == EmbedderSource.Rest
                 && existing.Url == embedUrl
                 && existing.Dimensions == EmbedderDimensions
                 && existing.DocumentTemplate == EmbedderDocumentTemplate
@@ -50,7 +50,17 @@ public sealed class EmbedderConfigurationService
                 && JsonNode.DeepEquals(System.Text.Json.JsonSerializer.SerializeToNode(existing.Request),
                     new JsonObject { ["text"] = "{{text}}" })
                 && JsonNode.DeepEquals(System.Text.Json.JsonSerializer.SerializeToNode(existing.Response),
-                    new JsonObject { ["embedding"] = "{{embedding}}" });
+                    new JsonObject { ["embedding"] = "{{embedding}}" })))
+                return false;
+
+            // Also verify distribution config matches
+            var desiredDist = _options.Distribution;
+            if (desiredDist == null)
+                return existing.Distribution == null
+                    || (existing.Distribution.Mean == 0.0 && existing.Distribution.Sigma == 0.0);
+            return existing.Distribution != null
+                && existing.Distribution.Mean == desiredDist.Mean
+                && existing.Distribution.Sigma == desiredDist.Sigma;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -77,19 +87,23 @@ public sealed class EmbedderConfigurationService
             return;
         }
 
-        Dictionary<string, Embedder> embedders = new Dictionary<string, Embedder>
+        Embedder embedder = new Embedder
         {
-            [embedderName] = new Embedder
-            {
-                Source = EmbedderSource.Rest,
-                Url = embedUrl,
-                Dimensions = EmbedderDimensions,
-                Request = new Dictionary<string, object> { ["text"] = "{{text}}" },
-                Response = new Dictionary<string, object> { ["embedding"] = "{{embedding}}" },
-                DocumentTemplate = EmbedderDocumentTemplate,
-                DocumentTemplateMaxBytes = 8192
-            }
+            Source = EmbedderSource.Rest,
+            Url = embedUrl,
+            Dimensions = EmbedderDimensions,
+            Request = new Dictionary<string, object> { ["text"] = "{{text}}" },
+            Response = new Dictionary<string, object> { ["embedding"] = "{{embedding}}" },
+            DocumentTemplate = EmbedderDocumentTemplate,
+            DocumentTemplateMaxBytes = 8192
         };
+        if (_options.Distribution is { } dist)
+        {
+            embedder.Distribution = new EmbedderDistribution(dist.Mean, dist.Sigma);
+            _logger.LogInformation(
+                "Applying score distribution calibration: mean={Mean}, sigma={Sigma}", dist.Mean, dist.Sigma);
+        }
+        Dictionary<string, Embedder> embedders = new Dictionary<string, Embedder> { [embedderName] = embedder };
 
         try
         {

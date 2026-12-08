@@ -18,19 +18,57 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
     {
         await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
         List<CrawledFileState> entities = await db.CrawledFileStates
-            .Where(e => e.CrawlerId == crawlerId && e.LastSeenScanId != scanId && e.SyncStatus == nameof(CrawlSyncStatus.Indexed))
+            .Where(e => e.CrawlerId == crawlerId && e.LastSeenScanId != scanId &&
+                (e.SyncStatus == nameof(CrawlSyncStatus.Indexed) || e.SyncStatus == nameof(CrawlSyncStatus.ParentIndexed)))
             .ToListAsync(cancellationToken);
         return entities.ConvertAll(ToDto);
     }
 
-    public async Task<IReadOnlyList<FileState>> FindPendingIndexingAsync(int maxCount = 100, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<FileState>> FindPendingIndexingAsync(int maxCount = 100, CancellationToken cancellationToken = default, long afterId = 0)
     {
         await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
         List<CrawledFileState> entities = await db.CrawledFileStates
-            .Where(e => e.SyncStatus == nameof(CrawlSyncStatus.IndexingPending) && e.PendingMeilisearchTaskUid != null)
+            .Where(e => e.Id > afterId && e.SyncStatus == nameof(CrawlSyncStatus.IndexingPending) && e.PendingMeilisearchTaskUid != null)
+            .Where(e => e.IndexingJobId == null || !db.CrawlerJobs.Any(job => job.Id == e.IndexingJobId &&
+                (job.Status == "Running" || job.Status == "Pending")))
+            .OrderBy(e => e.Id)
             .Take(maxCount)
             .ToListAsync(cancellationToken);
         return entities.ConvertAll(ToDto);
+    }
+
+    public async Task RecordPendingIndexingObservationAsync(long id, int taskUid, string observation, CancellationToken cancellationToken = default)
+    {
+        await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
+        await db.CrawledFileStates.Where(e => e.Id == id && e.PendingMeilisearchTaskUid == taskUid &&
+            e.SyncStatus == nameof(CrawlSyncStatus.IndexingPending) && e.LastError != observation)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.LastError, observation), cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<FileState>> GetJobIndexingStatesAsync(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = await db.CrawledFileStates.AsNoTracking().Where(e => e.IndexingJobId == jobId &&
+            (e.SyncStatus == nameof(CrawlSyncStatus.IndexingPending) || e.SyncStatus == nameof(CrawlSyncStatus.ParentIndexed) ||
+                e.SyncStatus == nameof(CrawlSyncStatus.Failed) || e.SyncStatus == nameof(CrawlSyncStatus.IndexingCanceled)))
+            .OrderBy(e => e.Id)
+            .ToListAsync(cancellationToken);
+        return rows.ConvertAll(ToDto);
+    }
+
+    public async Task<bool> TryResolvePendingIndexingAsync(long id, int taskUid, string? error, CancellationToken cancellationToken = default, CrawlSyncStatus? resolvedStatus = null)
+    {
+        await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
+        string terminalStatus = (resolvedStatus ?? (error is null ? CrawlSyncStatus.Indexed : CrawlSyncStatus.Failed)).ToString();
+        DateTimeOffset? confirmedAt = terminalStatus == nameof(CrawlSyncStatus.Indexed) ? DateTimeOffset.UtcNow : null;
+        int updated = await db.CrawledFileStates
+            .Where(e => e.Id == id && e.SyncStatus == nameof(CrawlSyncStatus.IndexingPending) && e.PendingMeilisearchTaskUid == taskUid)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(e => e.SyncStatus, terminalStatus)
+                .SetProperty(e => e.PendingMeilisearchTaskUid, (int?)null)
+                .SetProperty(e => e.LastIndexedAt, e => confirmedAt ?? e.LastIndexedAt)
+                .SetProperty(e => e.LastError, error), cancellationToken);
+        return updated == 1;
     }
 
     public async Task SaveAsync(FileState state, CancellationToken cancellationToken = default)
@@ -78,7 +116,11 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         LastIndexedAt = e.LastIndexedAt,
         SyncStatus = Enum.Parse<CrawlSyncStatus>(e.SyncStatus),
         LastError = e.LastError,
-        PendingMeilisearchTaskUid = e.PendingMeilisearchTaskUid
+        SourceLocationVersion = e.SourceLocationVersion,
+        PendingMeilisearchTaskUid = e.PendingMeilisearchTaskUid,
+        IndexingJobId = e.IndexingJobId,
+        IndexingStage = e.IndexingStage,
+        IndexingTaskSubmittedAt = e.IndexingTaskSubmittedAt
     };
 
     private static CrawledFileState ToEntity(FileState s) => new()
@@ -92,7 +134,11 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         LastIndexedAt = s.LastIndexedAt,
         SyncStatus = s.SyncStatus.ToString(),
         LastError = s.LastError,
-        PendingMeilisearchTaskUid = s.PendingMeilisearchTaskUid
+        SourceLocationVersion = s.SourceLocationVersion,
+        PendingMeilisearchTaskUid = s.PendingMeilisearchTaskUid,
+        IndexingJobId = s.IndexingJobId,
+        IndexingStage = s.IndexingStage,
+        IndexingTaskSubmittedAt = s.IndexingTaskSubmittedAt
     };
 
     private static void ApplyToEntity(FileState s, CrawledFileState e)
@@ -104,6 +150,10 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         e.LastIndexedAt = s.LastIndexedAt;
         e.SyncStatus = s.SyncStatus.ToString();
         e.LastError = s.LastError;
+        e.SourceLocationVersion = s.SourceLocationVersion;
         e.PendingMeilisearchTaskUid = s.PendingMeilisearchTaskUid;
+        e.IndexingJobId = s.IndexingJobId;
+        e.IndexingStage = s.IndexingStage;
+        e.IndexingTaskSubmittedAt = s.IndexingTaskSubmittedAt;
     }
 }
