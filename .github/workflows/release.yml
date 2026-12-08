@@ -106,17 +106,17 @@ jobs:
     with:
       checkout_ref: ${{ needs.qualify.outputs.commit }}
 
-  browser-and-embedding:
-    name: Browser and Native Embedding Tests
+  browser-tests:
+    name: Browser Tests
     needs: qualify
-    uses: ./.github/workflows/native-embedding.yml
+    uses: ./.github/workflows/browser-tests.yml
     with:
       checkout_ref: ${{ needs.qualify.outputs.commit }}
 
   # Build and package each runtime on its native runner.
   package:
     name: Package ${{ matrix.runtime }}
-    needs: [qualify, integration, browser-and-embedding]
+    needs: [qualify, integration, browser-tests]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

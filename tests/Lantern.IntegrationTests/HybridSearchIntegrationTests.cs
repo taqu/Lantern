@@ -225,6 +225,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Japanese query (requires live embedder) ───────────────────────────────
 
     [Fact]
+    [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_JapaneseQuery_ReturnsResults()
     {
@@ -247,6 +248,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     // ── Hybrid search with working embedder (requires live embedder) ──────────
 
     [Fact]
+    [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_WithEmbedder_ReturnsPopulatedHits()
     {
@@ -268,6 +270,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
     public async Task SearchChunksPageAsync_HybridMode_EmptyResults_HitsIsEmptyNotNull()
     {
@@ -283,6 +286,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
     public async Task HybridPagesContainRankedDocumentsAndStopAtTheEngineLimit()
     {

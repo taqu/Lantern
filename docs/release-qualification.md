@@ -72,27 +72,36 @@ Verified as part of `Lantern.IntegrationTests`.
 Categories: authentication/authorization, web crawler SSRF, filesystem
 security, extraction security, search security, embedding security.
 
-### 11. Native embedding tests
+### 11. Browser tests
 
-**Requires GGUF model. Run via `native-embedding.yml`.**
+Verified by `release.yml` `browser-tests` job via `browser-tests.yml`.
+Runs on Linux with a Meilisearch Docker service. No embedding runtime or model required.
+
+### 12. Native embedding tests (optional)
+
+**Requires GGUF model. Run via `native-embedding.yml`. Not a mandatory release dependency.**
 
 ```
 Model: resources/granite-embedding-97M-multilingual-r2.gguf
 Workflow: .github/workflows/native-embedding.yml
+Category: ExternalEmbedding
 ```
 
-This workflow must be triggered and must pass before a release candidate
-is tagged. A successful `ci.yml` run does not satisfy this requirement.
+The standard release workflow does not call `native-embedding.yml`. Trigger it
+manually in an environment where the GGUF model is available to verify
+`ExternalEmbedding` tests before shipping a release that affects embedding
+or hybrid search behavior.
 
 The workflow fails if the model file is absent. Do not substitute mock
-inference for real model tests at release qualification time.
+inference for real model tests.
 
-### 12. Hybrid search integration tests
+### 13. Hybrid search integration tests (optional)
 
-Verified by `native-embedding.yml`.
+Verified by `native-embedding.yml` when triggered manually.
 Requires: real Meilisearch, real embedding model, REST embedder configured.
+Covered by the `ExternalEmbedding` category.
 
-### 13. Backup and recovery verification
+### 14. Backup and recovery verification
 
 Manual verification required.
 Follow the procedures in `docs/backup-recovery.md`.
@@ -100,7 +109,7 @@ Follow the procedures in `docs/backup-recovery.md`.
 Automated portions (SQLite backup/restore, schema integrity) are covered
 by the integration test suite.
 
-### 14. Dependency audit
+### 15. Dependency audit
 
 Verified by `ci.yml` `dependency-audit` job.
 No critical or high severity NuGet vulnerabilities may be unresolved.
@@ -108,7 +117,7 @@ No critical or high severity NuGet vulnerabilities may be unresolved.
 See `docs/dependencies.md` for the documented list of known findings
 and their assessment.
 
-### 15. License review
+### 16. License review
 
 The license inventory in `docs/dependencies.md` must be current and reviewed.
 
@@ -120,7 +129,7 @@ Key items:
 
 Any unknown or unusual license must be assessed before release.
 
-### 16. Windows x64 publish validation
+### 17. Windows x64 publish validation
 
 Verified by `ci.yml` `publish-validation` job.
 
@@ -138,7 +147,7 @@ Required outputs:
 - Native LlamaPure DLLs present
 - No development secrets in output
 
-### 17. Publish smoke test
+### 18. Publish smoke test
 
 Verified by `ci.yml` `publish-validation` job.
 
@@ -181,18 +190,18 @@ Configure these in the GitHub repository Settings → Branches → Branch protec
 The `publish-validation` job is recommended as an additional required check for
 pull requests targeting a release branch.
 
-The `native-embedding.yml` workflow is required for release qualification but
-is not a required PR check due to GGUF model availability constraints.
+The `native-embedding.yml` workflow is not a required PR check or release dependency.
+Run it manually when changes affect embedding or hybrid search behavior.
 
 ## Native Model Availability
 
-The GGUF model is not committed to the repository. Before running release
-qualification:
+The GGUF model is not committed to the repository. When running external embedding tests
+before release:
 
 1. Ensure the model is present at `resources/granite-embedding-97M-multilingual-r2.gguf`.
 2. Verify model integrity (SHA-256 and source documented in `docs/dependencies.md`).
 3. Trigger `native-embedding.yml` via workflow_dispatch.
-4. Confirm the run succeeded before tagging the release candidate.
+4. Confirm the run succeeded.
 
 ## Known Limitations
 

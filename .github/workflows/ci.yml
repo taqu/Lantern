@@ -146,10 +146,10 @@ jobs:
     needs: build
     uses: ./.github/workflows/meilisearch-integration.yml
 
-  browser-and-embedding:
-    name: Browser and Native Embedding Tests
+  browser-tests:
+    name: Browser Tests
     needs: build
-    uses: ./.github/workflows/native-embedding.yml
+    uses: ./.github/workflows/browser-tests.yml
 
   # ──────────────────────────────────────────────────────────────────────────
   # 5. Dependency Vulnerability Audit

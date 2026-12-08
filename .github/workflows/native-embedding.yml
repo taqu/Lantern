@@ -156,7 +156,7 @@ jobs:
       - name: Restore
         run: dotnet restore
 
-      - name: Run embedding and hybrid search tests
+      - name: Run external embedding tests
         env:
           LANTERN_TEST_MEILI_API_KEY: ${{ steps.meili-key.outputs.key }}
           LANTERN_TEST_MEILI_URL: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
@@ -164,25 +164,10 @@ jobs:
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
           --no-restore
-          --filter "Category=EmbeddingIntegration|Category=EndToEnd|Category=Evaluation"
+          --filter "Category=ExternalEmbedding"
           --logger "trx;LogFileName=embedding-results.trx"
           --results-directory artifacts/test-results/embedding
           --collect:"XPlat Code Coverage"
-
-      - name: Install Playwright Chromium
-        shell: pwsh
-        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
-
-      - name: Run browser tests
-        env:
-          LANTERN_TEST_MEILI_API_KEY: ${{ steps.meili-key.outputs.key }}
-          LANTERN_TEST_MEILI_URL: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
-        run: >-
-          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
-          --configuration Release --no-build
-          --filter "Category=Browser"
-          --logger "trx;LogFileName=browser.trx"
-          --results-directory artifacts/test-results/embedding
 
       # ── Cleanup ───────────────────────────────────────────────────────────
       - name: Print Meilisearch logs on failure

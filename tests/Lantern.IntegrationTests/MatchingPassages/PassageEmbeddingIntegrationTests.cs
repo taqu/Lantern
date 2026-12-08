@@ -13,6 +13,7 @@ namespace Lantern.IntegrationTests.MatchingPassages;
 /// Hybrid passage retrieval with the real Granite model through Meilisearch's REST embedder
 /// (requires MODEL_PATH and the Meilisearch test settings).
 /// </summary>
+[Trait("Category", "ExternalEmbedding")]
 [Trait("Category", "EmbeddingIntegration")]
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class PassageEmbeddingIntegrationTests : IAsyncLifetime

@@ -1,0 +1,113 @@
+name: Browser Tests
+
+# Run Playwright browser tests against an isolated Meilisearch Docker service.
+# Browser tests use OfflineLanternHost or PreviewTestSite and do not require the
+# external embedding runtime or the Granite GGUF model.
+
+on:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  browser-tests:
+    name: Browser Tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LANTERN_TEST_MEILI_URL: http://127.0.0.1:17700
+      LANTERN_TEST_MEILI_API_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
+      LANTERN_TEST_MEILI_INDEX_PREFIX: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      LANTERN_TEST_MEILI_TIMEOUT_SECONDS: 60
+    services:
+      meilisearch:
+        image: getmeili/meilisearch:v1.57.0
+        env:
+          MEILI_ENV: production
+          MEILI_NO_ANALYTICS: 'true'
+          MEILI_MASTER_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
+        ports:
+          - '17700:7700'
+    steps:
+      - name: Wait for authenticated Meilisearch readiness
+        shell: bash
+        run: |
+          deadline=$((SECONDS + 60))
+          while (( SECONDS < deadline )); do
+            if version=$(curl --fail-with-body --silent --show-error --connect-timeout 2 --max-time 3 \
+              --header "Authorization: Bearer $LANTERN_TEST_MEILI_API_KEY" "$LANTERN_TEST_MEILI_URL/version"); then
+              if jq -e '.pkgVersion == "1.57.0"' <<< "$version" > /dev/null; then
+                echo "Meilisearch 1.57.0 is ready at $LANTERN_TEST_MEILI_URL"
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          echo "::error::Meilisearch 1.57.0 did not become ready with test credentials at $LANTERN_TEST_MEILI_URL within 60 seconds."
+          printf 'Last version response: %s\n' "${version:-<no response>}"
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+
+      - name: Fetch test fixtures
+        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
+          restore-keys: ${{ runner.os }}-nuget-
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build browser tests
+        run: dotnet build tests/Lantern.IntegrationTests --configuration Release --no-restore
+
+      - name: Install Playwright Chromium
+        shell: pwsh
+        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: Run browser tests
+        run: >-
+          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
+          --configuration Release
+          --no-build
+          --filter "Category=Browser"
+          --logger "trx;LogFileName=browser-results.trx"
+          --results-directory artifacts/test-results/browser
+          --collect:"XPlat Code Coverage"
+
+      - name: Print Meilisearch logs on failure
+        if: failure()
+        env:
+          CONTAINER_ID: ${{ job.services.meilisearch.id }}
+        run: docker logs "$CONTAINER_ID"
+
+      - name: Upload browser test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: artifacts/test-results/browser/
+          retention-days: 30

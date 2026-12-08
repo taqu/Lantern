@@ -25,10 +25,11 @@ that selection.
 | `Unit` | Deterministic inputs and test doubles |
 | `Component` | In-process HTTP, temporary files, isolated SQLite databases, or fake external clients |
 | `MeilisearchIntegration` | An isolated Meilisearch instance |
-| `EmbeddingIntegration` | Isolated Meilisearch and a real Granite REST embedder |
-| `EndToEnd` | Isolated Meilisearch, LlamaPure, and the Granite GGUF for the crawler-to-public-search scenario |
-| `Browser` | Playwright Chromium. Crawler and Preview cases also require Meilisearch and the Granite GGUF. |
-| `Evaluation` | Isolated Meilisearch, LlamaPure, the Granite GGUF, and the versioned passage relevance fixtures. |
+| `Browser` | Playwright Chromium. Preview cases also require Meilisearch. No embedding runtime or model needed. |
+| `ExternalEmbedding` | LlamaPure runtime, the Granite GGUF model, and an isolated Meilisearch instance. Not run in standard CI or release; use `native-embedding.yml` in a provisioned environment. |
+| `EmbeddingIntegration` | Subset of `ExternalEmbedding`. Isolated Meilisearch and a real Granite REST embedder. |
+| `EndToEnd` | Subset of `ExternalEmbedding`. Isolated Meilisearch, LlamaPure, and the Granite GGUF for the crawler-to-public-search scenario. |
+| `Evaluation` | Subset of `ExternalEmbedding`. Isolated Meilisearch, LlamaPure, the Granite GGUF, and versioned passage relevance fixtures. |
 
 Default tests use no Lantern credentials, administrator setup, model, or network
 service. Tests for native path syntax, Unix permissions, and filesystem link
@@ -106,13 +107,46 @@ readiness, a controlled outage, indexing task reconciliation, and public search.
 `MEILI_API_KEY` is covered by isolated configuration tests which supply and
 restore their own values.
 
+## Standard CI and release test commands
+
+The standard CI and release workflows run every test except `ExternalEmbedding`:
+
+```shell
+# Mandatory suite — no external embedding components required
+dotnet test Lantern.slnx --configuration Release --filter "Category!=ExternalEmbedding"
+```
+
+The individual jobs use more targeted filters:
+
+```shell
+dotnet test Lantern.slnx --configuration Release --filter "Category=Unit|Category=Component"
+dotnet test tests/Lantern.IntegrationTests -c Release --filter "Category=MeilisearchIntegration"
+dotnet test tests/Lantern.IntegrationTests -c Release --filter "Category=Browser"
+```
+
+## External embedding tests
+
+Tests in the `ExternalEmbedding` category require LlamaPure, the Granite GGUF model,
+and an isolated Meilisearch instance. They are not run in standard CI or release workflows.
+
+Trigger `native-embedding.yml` via `workflow_dispatch` on a runner where the GGUF model
+is available (see `docs/release-qualification.md`).
+
+```shell
+# Requires MODEL_PATH, LANTERN_TEST_MEILI_URL, LANTERN_TEST_MEILI_API_KEY
+$env:MODEL_PATH = (Resolve-Path 'resources/granite-embedding-97M-multilingual-r2.gguf').Path
+dotnet test tests/Lantern.IntegrationTests -c Release --filter 'Category=ExternalEmbedding'
+```
+
 ## GitHub Actions
 
-- `ci.yml` runs the default and Python suites on Windows and Linux and calls
-  the isolated Meilisearch and browser/native embedding workflows.
-- `native-embedding.yml` runs Browser, EmbeddingIntegration, EndToEnd and
-  Evaluation on Windows with Chromium and the real Granite model.
-- `release.yml` also requires the reusable test jobs. It smoke-tests the extracted
-  Windows and Linux packages and validates their checksums before uploading.
+- `ci.yml` runs Unit, Component, Meilisearch, and Browser test suites. The standard
+  suite succeeds without an external embedding runtime or model.
+- `browser-tests.yml` runs Playwright Browser tests on Linux with a Meilisearch Docker
+  service. Called from `ci.yml` and `release.yml`.
+- `native-embedding.yml` runs `ExternalEmbedding` tests on Windows with the real
+  Granite model. Triggered manually; not a dependency of the standard release.
+- `release.yml` requires Unit, Component, Meilisearch, and Browser jobs before packaging.
+  It smoke-tests the extracted packages and validates checksums before uploading.
 
 Each test job uploads TRX results. Tests excluded by the filter are unexecuted.

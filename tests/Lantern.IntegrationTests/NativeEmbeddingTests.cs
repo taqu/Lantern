@@ -34,6 +34,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
     public Task DisposeAsync() => _session.DisposeAsync().AsTask();
 
     [Fact]
+    [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EndToEnd")]
     public async Task GraniteProducesStoredVectorsAndSemanticHits()
     {
