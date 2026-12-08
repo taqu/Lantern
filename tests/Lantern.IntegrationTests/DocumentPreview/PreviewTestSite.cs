@@ -5,13 +5,13 @@ using Lantern.Core.DocumentPreview;
 using Lantern.Core.Search;
 using Lantern.Infrastructure.Persistence;
 using Lantern.Infrastructure.Search;
+using Meilisearch;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Configuration;
-using Meilisearch;
 
 namespace Lantern.IntegrationTests.DocumentPreview;
 

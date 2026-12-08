@@ -566,7 +566,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
         SearchPageResponse response = await _service.SearchChunksPageAsync("Light", 1, SearchMode.Keyword);
 
         // Deduplication must yield exactly one result per document.
-        Assert.Single(response.Items.Where(i => i.Id == docId));
+        Assert.Single(response.Items, i => i.Id == docId);
     }
 
     [Fact]

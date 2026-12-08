@@ -53,7 +53,8 @@ public sealed class EmbedderConfigurationHttpTests
             if (request.RequestUri!.AbsolutePath.Contains("/settings/embedders"))
                 return Json(HttpStatusCode.OK, "{}");
             return Json(HttpStatusCode.OK, "{}");
-        })) { BaseAddress = new Uri("https://search.test") };
+        }))
+        { BaseAddress = new Uri("https://search.test") };
 
         await CreateService(http, distribution: new EmbedderDistributionOptions { Mean = 0.7, Sigma = 0.2 })
             .ConfigureEmbedderAsync(EmbedUrl);
@@ -82,7 +83,8 @@ public sealed class EmbedderConfigurationHttpTests
             if (request.RequestUri!.AbsolutePath.Contains("/settings/embedders"))
                 return Json(HttpStatusCode.OK, "{}");
             return Json(HttpStatusCode.OK, "{}");
-        })) { BaseAddress = new Uri("https://search.test") };
+        }))
+        { BaseAddress = new Uri("https://search.test") };
 
         await CreateService(http, distribution: null).ConfigureEmbedderAsync(EmbedUrl);
 

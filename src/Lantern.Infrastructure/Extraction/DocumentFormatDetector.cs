@@ -1,6 +1,5 @@
-using Lantern.Core.Extraction;
-
 using Lantern.Core.DocumentPreview;
+using Lantern.Core.Extraction;
 
 namespace Lantern.Infrastructure.Extraction;
 

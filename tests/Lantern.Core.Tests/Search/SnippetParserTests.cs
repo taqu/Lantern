@@ -55,8 +55,8 @@ public sealed class SnippetParserTests
         var result = SnippetParser.Parse(text, Start, End)!;
         Assert.Equal(3, result.Count);
         Assert.Equal("before ", result[0].Text); Assert.False(result[0].IsHighlighted);
-        Assert.Equal("match", result[1].Text);   Assert.True(result[1].IsHighlighted);
-        Assert.Equal(" after", result[2].Text);  Assert.False(result[2].IsHighlighted);
+        Assert.Equal("match", result[1].Text); Assert.True(result[1].IsHighlighted);
+        Assert.Equal(" after", result[2].Text); Assert.False(result[2].IsHighlighted);
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class SnippetParserTests
         var result = SnippetParser.Parse(text, Start, End)!;
         Assert.Equal(2, result.Count);
         Assert.Equal("before ", result[0].Text); Assert.False(result[0].IsHighlighted);
-        Assert.Equal("match", result[1].Text);   Assert.True(result[1].IsHighlighted);
+        Assert.Equal("match", result[1].Text); Assert.True(result[1].IsHighlighted);
     }
 
     [Fact]
@@ -85,11 +85,11 @@ public sealed class SnippetParserTests
         string text = $"a {Start}one{End} b {Start}two{End} c";
         var result = SnippetParser.Parse(text, Start, End)!;
         Assert.Equal(5, result.Count);
-        Assert.Equal("a ", result[0].Text);  Assert.False(result[0].IsHighlighted);
+        Assert.Equal("a ", result[0].Text); Assert.False(result[0].IsHighlighted);
         Assert.Equal("one", result[1].Text); Assert.True(result[1].IsHighlighted);
         Assert.Equal(" b ", result[2].Text); Assert.False(result[2].IsHighlighted);
         Assert.Equal("two", result[3].Text); Assert.True(result[3].IsHighlighted);
-        Assert.Equal(" c", result[4].Text);  Assert.False(result[4].IsHighlighted);
+        Assert.Equal(" c", result[4].Text); Assert.False(result[4].IsHighlighted);
     }
 
     [Fact]
@@ -119,8 +119,8 @@ public sealed class SnippetParserTests
         var result = SnippetParser.Parse(text, Start, End)!;
         Assert.Equal(3, result.Count);
         Assert.Equal("背景以外のオブジェクトには ", result[0].Text); Assert.False(result[0].IsHighlighted);
-        Assert.Equal("Light", result[1].Text);                      Assert.True(result[1].IsHighlighted);
-        Assert.Equal(" Probe を用いる", result[2].Text);             Assert.False(result[2].IsHighlighted);
+        Assert.Equal("Light", result[1].Text); Assert.True(result[1].IsHighlighted);
+        Assert.Equal(" Probe を用いる", result[2].Text); Assert.False(result[2].IsHighlighted);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class SnippetParserTests
         var result = SnippetParser.Parse(text, Start, End)!;
         Assert.Equal(3, result.Count);
         Assert.Equal("\u2026", result[0].Text); Assert.False(result[0].IsHighlighted);
-        Assert.Equal("match", result[1].Text);  Assert.True(result[1].IsHighlighted);
+        Assert.Equal("match", result[1].Text); Assert.True(result[1].IsHighlighted);
         Assert.Equal("\u2026", result[2].Text); Assert.False(result[2].IsHighlighted);
     }
 }

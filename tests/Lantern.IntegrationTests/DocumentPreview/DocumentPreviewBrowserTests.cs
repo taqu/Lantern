@@ -923,11 +923,17 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
             var extracted = await processor.ProcessAsync(DocumentInput.FromFile(path), id, title, uri, site.AllowedCrawler.ToString(), "file");
             var document = new SearchDocument()
             {
-                Id = id, Title = title, FileName = name, Uri = uri,
-                SourceId = site.AllowedCrawler.ToString(), SourceType = "file", Extension = Path.GetExtension(name),
+                Id = id,
+                Title = title,
+                FileName = name,
+                Uri = uri,
+                SourceId = site.AllowedCrawler.ToString(),
+                SourceType = "file",
+                Extension = Path.GetExtension(name),
                 CategoryIds = [paginated ? "pagination" : "fixtures"],
                 Content = extracted.Document?.GetSearchableText() ?? "",
-                ModifiedAt = File.GetLastWriteTimeUtc(path), Size = new FileInfo(path).Length
+                ModifiedAt = File.GetLastWriteTimeUtc(path),
+                Size = new FileInfo(path).Length
             };
             documentRows.Add(document);
             if (extracted.Chunks is { Count: > 0 } chunks)
@@ -935,8 +941,12 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
             else
                 chunkRows.Add(new SearchChunk
                 {
-                    Id = ChunkIdentity.Generate(id, 0), DocumentId = id,
-                    SourceId = document.SourceId, SourceType = "file", Title = title, Content = ""
+                    Id = ChunkIdentity.Generate(id, 0),
+                    DocumentId = id,
+                    SourceId = document.SourceId,
+                    SourceType = "file",
+                    Title = title,
+                    Content = ""
                 }.WithDocumentMetadata(document));
         }
         File.Delete(site.PathOf("missing.txt"));

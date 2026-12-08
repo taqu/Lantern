@@ -249,8 +249,11 @@ public sealed class MeilisearchSearchHttpTests
             NullLogger<MeilisearchSearchService>.Instance,
             hybridOptions: new HybridSearchOptions
             {
-                Enabled = true, ChunkIndexName = "test-chunks", EmbedderName = "test-embedder",
-                SemanticRatio = 0.5, RankingScoreThreshold = rankingScoreThreshold,
+                Enabled = true,
+                ChunkIndexName = "test-chunks",
+                EmbedderName = "test-embedder",
+                SemanticRatio = 0.5,
+                RankingScoreThreshold = rankingScoreThreshold,
                 LogRankingScores = logRankingScores
             });
 
