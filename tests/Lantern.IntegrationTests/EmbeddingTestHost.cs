@@ -11,7 +11,16 @@ public sealed class RealEmbeddingTests;
 
 internal static class EmbeddingTestHost
 {
-    public static readonly Uri Endpoint = new("http://127.0.0.1:17703/embed");
+    public static readonly Uri Endpoint = CreateEndpoint();
+
+    private static Uri CreateEndpoint()
+    {
+        string? setting = Environment.GetEnvironmentVariable("LANTERN_TEST_EMBEDDING_PORT");
+        int port = 17703;
+        if (setting != null && (!int.TryParse(setting, out port) || port is < 1 or > 65535))
+            throw new InvalidOperationException("LANTERN_TEST_EMBEDDING_PORT must be a valid TCP port.");
+        return new Uri($"http://127.0.0.1:{port}/embed");
+    }
 
     public static IHost Create()
     {

@@ -9,6 +9,7 @@ using Lantern.Crawling;
 using Lantern.Crawling.Jobs;
 using Lantern.Crawling.Web;
 using Lantern.Embedding;
+using Lantern.Infrastructure.Deployment;
 using Lantern.Infrastructure.Search;
 using Lantern.Infrastructure.Secrets;
 using Lantern.Web;
@@ -314,6 +315,7 @@ public sealed class AppSettingsExampleTests
 
         Assert.Equal(McpAccessMode.Disabled, opts.AccessMode);
         Assert.True(opts.ExposeConnectionInfo);
+        Assert.False(opts.AllowAnonymousKeyDisclosure);
         Assert.Empty(opts.AllowedIndexes);
         Assert.True(opts.AllowDocumentRead);
         Assert.Equal("", opts.ExternalBaseUrl);
@@ -384,26 +386,21 @@ public sealed class AppSettingsExampleTests
     }
 
     [Fact]
-    public void Storage_Keys_ArePresent()
+    public void Storage_UsesDeploymentResolverDefaults()
     {
         IConfiguration cfg = LoadExample();
-        Assert.NotNull(cfg["Storage:DatabasePath"]);
-        Assert.NotNull(cfg["Storage:DataProtectionKeysPath"]);
+        Assert.Null(cfg["Storage:DatabasePath"]);
+        Assert.Null(cfg["Storage:DataProtectionKeysPath"]);
+        Assert.Null(cfg["SecretStore:Directory"]);
     }
 
     [Fact]
-    public void Storage_Paths_AreNotAbsolute()
+    public void Storage_DefaultPathsStayUnderThePortableRoot()
     {
-        IConfiguration cfg = LoadExample();
-        string? dbPath = cfg["Storage:DatabasePath"];
-        string? keysPath = cfg["Storage:DataProtectionKeysPath"];
-
-        Assert.NotNull(dbPath);
-        Assert.NotNull(keysPath);
-        Assert.False(Path.IsPathRooted(dbPath),
-            "Storage:DatabasePath must not be a machine-specific absolute path.");
-        Assert.False(Path.IsPathRooted(keysPath),
-            "Storage:DataProtectionKeysPath must not be a machine-specific absolute path.");
+        string root = Path.Combine(Path.GetTempPath(), $"lantern-portable-{Guid.NewGuid():N}");
+        var deployment = DeploymentPathResolver.Resolve(root);
+        Assert.Equal(Path.Combine(root, "data", "lantern", "lantern.db"), deployment.DatabaseFile);
+        Assert.Equal(Path.Combine(root, "secrets", "data-protection"), deployment.DataProtectionDirectory);
     }
 
     // ── 5. No real credentials in example ───────────────────────────────────

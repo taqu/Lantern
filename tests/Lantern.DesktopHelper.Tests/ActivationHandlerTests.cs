@@ -275,6 +275,7 @@ public sealed class ActivationHandlerTests : IDisposable
     {
         Directory.CreateDirectory(_temp);
         ConfigurationStore store = new(_temp);
+        _config.TrustedServers[0].SourceRoots[0].LocalRoot = _temp;
         store.Save(_config);
         byte[] before = File.ReadAllBytes(store.FilePath);
         ActivationHandler handler = new(store.Load, new FakeRedeemClient(_ => (null, "x")), _files, new FakeConfirmation(ConfirmationResult.Confirmed), _launcher, PathPlatform.Windows);

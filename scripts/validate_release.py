@@ -13,7 +13,7 @@ import zipfile
 EXTENSIONS = {"win-x64": ".zip", "linux-x64": ".tar.gz"}
 COMMON_FILES = {
     "VERSION", "LICENSE", "manifest.json", "config/appsettings.example.json",
-    "docs/INSTALL.md", "app/Lantern.Web.dll",
+    "docs/INSTALL.md", "docs/deployment.ja.md", "docs/administration.md", "app/Lantern.Web.dll",
     "app/Lantern.Web.runtimeconfig.json", "app/Lantern.Web.deps.json",
     "app/wwwroot/app.css", "app/LlamaPure.dll", "bin/meilisearch/LICENSE",
 }
@@ -43,10 +43,13 @@ def collect_entries(members):
         if is_directory:
             continue
         basename = path.name.lower()
+        directories = {part.lower() for part in path.parts[:-1]}
         if (basename.startswith(".env")
                 or (basename.startswith("appsettings") and basename.endswith(".json")
                     and relative != "config/appsettings.example.json")
-                or "secrets" in {part.lower() for part in path.parts[:-1]}):
+                or directories.intersection({"secrets", "appdata", "data.ms", "dumps"})
+                or basename.endswith((".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".mdb"))
+                or basename == ".setup-pending"):
             raise ValueError(f"Local configuration or secrets in archive: {relative}")
         files[relative] = (size, mode, member)
     return files

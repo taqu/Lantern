@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Lantern.Core.Administration;
 using Lantern.Core.Crawling;
 using Lantern.Core.Search;
 using Lantern.Crawling;
@@ -163,6 +164,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
         MeilisearchClient client = _session.Client;
         var root = Directory.CreateTempSubdirectory("lantern-native-");
         string parentIndex = uid + "-documents";
+        string database = Path.Combine(root.FullName, "test.db");
         try
         {
             string files = Directory.CreateDirectory(Path.Combine(root.FullName, "files")).FullName;
@@ -178,15 +180,18 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
                 ["HybridSearch:SemanticRatio"] = "1"
             }).Build();
             await using var services = new ServiceCollection().AddLogging()
-                .AddDbContextFactory<LanternDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(root.FullName, "test.db")};Pooling=False"))
+                .AddDbContextFactory<LanternDbContext>(o => o.UseSqlite($"Data Source={database};Pooling=False"))
                 .AddLanternInfrastructure(config).AddLanternCrawling(config)
                 .AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(client))
                 .BuildServiceProvider();
             await using var db = await services.GetRequiredService<IDbContextFactory<LanternDbContext>>().CreateDbContextAsync(ct);
             await db.Database.MigrateAsync(ct);
+            Guid crawlerId = Guid.NewGuid();
+            db.CrawlerDefinitions.Add(new CrawlerDefinition { Id = crawlerId, Name = "embedding test", CrawlerType = "file", Enabled = true });
+            await db.SaveChangesAsync(ct);
             var crawl = await services.GetRequiredService<IFileCrawler>().CrawlAsync(new FileCrawlerConfiguration
             {
-                CrawlerId = Guid.NewGuid(),
+                CrawlerId = crawlerId,
                 Name = "embedding test",
                 RootPath = files,
                 IncludedExtensions = [".pdf", ".pptx"],
@@ -201,14 +206,18 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
                 var result = await client.WaitForTaskAsync(file.PendingMeilisearchTaskUid!.Value, timeoutMs: _session.Settings.TimeoutSeconds * 1000d, cancellationToken: ct);
                 Assert.True(result.Status == TaskInfoStatus.Succeeded, JsonSerializer.Serialize(result.Error));
                 var search = services.GetRequiredService<ISearchService>();
-                var hits = await search.SearchChunksPageAsync("速さ", 1, SearchMode.Hybrid,
-                    new SearchFilters { Extension = Path.GetExtension(file.CanonicalPath) }, ct);
-                Assert.Contains(hits.Items, hit => string.Equals(hit.Path, file.CanonicalPath, StringComparison.OrdinalIgnoreCase));
+                string extension = Path.GetExtension(file.CanonicalPath);
+                // The PDF is about graphics performance. The slide deck advertises a travel agency.
+                string query = extension == ".pdf" ? "faster graphics" : "旅に出たいときに頼れる旅行会社";
+                var hits = await search.SearchChunksPageAsync(query, 1, SearchMode.Hybrid,
+                    new SearchFilters { Extension = extension }, ct);
+                Assert.True(hits.Items.Any(hit => string.Equals(hit.Path, file.CanonicalPath, StringComparison.OrdinalIgnoreCase)),
+                    $"Hybrid query '{query}' did not return {Path.GetFileName(file.CanonicalPath)}.");
             }
             await using (var web = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
             {
                 web.UseEnvironment("Testing");
-                web.UseSetting("Storage:DatabasePath", Path.Combine(root.FullName, "public.db"));
+                web.UseSetting("Storage:DatabasePath", database);
                 web.UseSetting("Storage:DataProtectionKeysPath", Path.Combine(root.FullName, "keys"));
                 web.UseSetting("MeilisearchProcess:Managed", "false");
                 web.UseSetting("Embedding:Enabled", "false");
@@ -267,7 +276,7 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
         {
             using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
             {
-                DataSource = Path.Combine(root.FullName, "public.db"),
+                DataSource = database,
                 ForeignKeys = true
             }.ToString());
             Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);

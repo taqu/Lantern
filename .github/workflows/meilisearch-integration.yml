@@ -53,6 +53,9 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
 
+      - name: Fetch test fixtures
+        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
+
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:

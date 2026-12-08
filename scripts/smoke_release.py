@@ -4,7 +4,8 @@ import argparse
 import base64
 import ctypes
 from ctypes import CDLL, wintypes
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from http.cookiejar import CookieJar
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,10 +17,12 @@ import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import ssl
 import subprocess
 import tempfile
 from threading import Thread
+from uuid import uuid4
 import time
 from html import unescape
 from urllib.error import HTTPError, URLError
@@ -184,12 +187,12 @@ def stop(process):
 
 
 @contextmanager
-def launch(executable, env, log, name, expectation, *arguments):
+def launch(executable, env, log, name, expectation, *arguments, cwd=None, shutdown_codes=(0,)):
     scenario(name, expectation)
     start = time.monotonic()
     # Redirect to disk so child output is drained independently of test progress.
     with log.open("wb") as output:
-        process = subprocess.Popen([executable, *arguments], cwd=executable.parent,
+        process = subprocess.Popen([executable, *arguments], cwd=cwd or executable.parent,
                                    env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=os.name != "nt",
                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
@@ -213,7 +216,7 @@ def launch(executable, env, log, name, expectation, *arguments):
                 was_running = process.poll() is None
                 exit_code = stop(process)
                 if passed and was_running:
-                    require(exit_code == 0, f"{name} shutdown returned {exit_code}")
+                    require(exit_code in shutdown_codes, f"{name} shutdown returned {exit_code}")
             except (OSError, subprocess.TimeoutExpired):
                 forced = True
         finally:
@@ -247,6 +250,111 @@ def launch(executable, env, log, name, expectation, *arguments):
 
 def diagnostic(log):
     return log.read_text(encoding="utf-8", errors="replace")
+
+
+def rendered_text(html):
+    return unescape(re.sub(r"<[^>]*>", "", html))
+
+
+def enqueue_file_crawl(database, directory, crawler=None):
+    """Set up a test-only crawler and queue its job for the production dispatcher."""
+    timestamp = datetime.now(timezone.utc).isoformat(sep=" ")
+    job = str(uuid4()).upper()
+    with closing(sqlite3.connect(database)) as db, db:
+        if crawler is None:
+            crawler = str(uuid4()).upper()
+            db.execute(
+                """INSERT INTO CrawlerDefinitions (Id, Name, CrawlerType, Enabled, CreatedAt, UpdatedAt)
+                   VALUES (?, 'Package smoke', 'file', 1, ?, ?)""", (crawler, timestamp, timestamp),
+            )
+            db.execute(
+                """INSERT INTO FileCrawlerProfiles
+                   (CrawlerId, RootPath, Recursive, UseAllSupportedFormats, MaxFileSizeMB,
+                    MaxConcurrentFiles, AllowDocumentAccess) VALUES (?, ?, 1, 1, 10, 1, 1)""",
+                (crawler, str(directory)),
+            )
+        snapshot = json.dumps({"crawlerId": crawler, "rootPath": str(directory), "name": "Package smoke"})
+        db.execute(
+            """INSERT INTO CrawlerJobs
+               (Id, CrawlerId, CrawlerName, Trigger, Status, CreatedAt, AttemptNumber, ConfigurationSnapshot,
+                CancellationRequested, DiscoveredFiles, ProcessedFiles, IndexedFiles, UnchangedFiles,
+                SkippedFiles, FailedFiles, DeletedFiles)
+               VALUES (?, ?, 'Package smoke', 'Manual', 'Pending', ?, 1, ?, 0, 0, 0, 0, 0, 0, 0, 0)""",
+            (job, crawler, timestamp, snapshot),
+        )
+    return crawler, job
+
+
+def completed_crawl(database, job):
+    with closing(sqlite3.connect(database)) as db:
+        status, failed, error = db.execute(
+            "SELECT Status, FailedFiles, ErrorMessage FROM CrawlerJobs WHERE Id = ?", (job,),
+        ).fetchone()
+    require(status not in ("Failed", "Canceled"), f"Production crawler {status.lower()}: {error}")
+    require(failed == 0, f"Production crawler has {failed} failed files")
+    return status == "Completed"
+
+
+def verify_launcher(package, work, env, credentials):
+    template = package / "config/appsettings.example.json"
+    active = template.with_name("appsettings.json")
+    shipped = template.read_bytes()
+    settings = json.loads(shipped.decode("utf-8-sig"))
+    web_port, meili_port = port(), port()
+    while meili_port == web_port:
+        meili_port = port()
+    web_url = f"http://127.0.0.1:{web_port}"
+    settings["Urls"] = web_url
+    settings["Meilisearch"]["Url"] = f"http://127.0.0.1:{meili_port}"
+    settings["MeilisearchProcess"]["Port"] = meili_port
+    test_template = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
+    storage = work / "launcher-storage"
+    launcher_env = dict(env, LANTERN_STORAGE_ROOT=str(storage))
+    if os.name == "nt":
+        command = (Path(shutil.which("powershell.exe")), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                   "-File", str(package / "start-lantern.ps1"))
+        shutdown_codes = (0, 130, 0xC000013A, -1073741510)
+    else:
+        command = (package / "start-lantern.sh",)
+        shutdown_codes = (0, 143)
+    client = build_opener(ProxyHandler({}), NoRedirect())
+
+    def ready(log):
+        status, _, body = request(client, web_url + "/api/health")
+        if status == 200:
+            components = json.loads(body)["components"]
+            return (components["meilisearch"] == "ready" and components["meilisearchProcess"] == "running"
+                    and "Press Ctrl+C to stop." in diagnostic(log))
+        return False
+
+    try:
+        template.write_bytes(test_template)
+        log = work / "launcher-first.log"
+        with launch(command[0], launcher_env, log, "Packaged first launch",
+                    "template copied and managed search ready", *command[1:], cwd=work,
+                    shutdown_codes=shutdown_codes) as process:
+            eventually(lambda: ready(log), process, timeout=120)
+            require(active.read_bytes() == test_template, "The launcher changed the template bytes")
+            key = read_secret(storage / "secrets/meili-master-key.txt")
+            credentials.add(key)
+            require(len(key) >= 16, "The launcher did not initialize a valid master key")
+            require(request(client, web_url + "/account/login")[0] == 200, "Login page is unavailable")
+            require(request(client, web_url + "/search")[0] == 200, "Public search is unavailable")
+        edited = test_template + b"\n"
+        active.write_bytes(edited)
+        timestamp = active.stat().st_mtime_ns
+        log = work / "launcher-repeat.log"
+        with launch(command[0], launcher_env, log, "Packaged restart",
+                    "edited configuration and protected key preserved", *command[1:], cwd=work,
+                    shutdown_codes=shutdown_codes) as process:
+            eventually(lambda: ready(log), process, timeout=120)
+            require(active.read_bytes() == edited and active.stat().st_mtime_ns == timestamp,
+                    "The launcher rewrote an existing configuration")
+            require(read_secret(storage / "secrets/meili-master-key.txt") == key,
+                    "The launcher regenerated the master key on restart")
+    finally:
+        template.write_bytes(shipped)
+        active.unlink(missing_ok=True)
 
 
 def expected_failure(process, log, reason, timeout, expected_code=1):
@@ -520,7 +628,7 @@ def verify_runtime_failure(executable, env, work, config_path, password, token, 
         print(f"[SMOKE] {name} | PID {process.pid} | health degraded | search unavailable", flush=True)
 
 
-def smoke(package, work, model, cert, key, password, credentials, browser=None):
+def smoke(package, work, model, cert, key, password, credentials, browser=None, preview_project=None):
     suffix = ".exe" if os.name == "nt" else ""
     executable = package / "app" / f"Lantern.Web{suffix}"
     if os.name != "nt":
@@ -531,7 +639,7 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
 
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("MEILI_", "LANTERN_ADMIN_", "LANTERN_DEV_")) and
-           k.upper() not in {"ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT"}}
+           k.upper() not in {"ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LANTERN_STORAGE_ROOT", "LANTERN_DATA_ROOT"}}
     env.update(LANTERN_ADMIN_USERNAME="admin", LANTERN_ADMIN_PASSWORD=password)
     client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(CookieJar()))
     public_client = build_opener(ProxyHandler({}), NoRedirect())
@@ -595,9 +703,10 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
         require(documents["searchableAttributes"] == ["title", "fileName", "sectionTitles", "content"],
                 "Published document index did not enable the expected searchable attributes")
         keyword = public_search("/search?q=Light&mode=keyword&category=release-light", "Keyword")
-        require(keyword.count('class="result-item"') == 2,
+        require(len(re.findall(r'class="result-item(?:\s[^"]*)?"', keyword)) == 2,
                 "Keyword search did not return two distinct Light documents")
-        require("Light Probe" in keyword and "Rendering Architecture" in keyword and "light probes" in keyword,
+        keyword_text = rendered_text(keyword)
+        require("Light Probe" in keyword_text and "Rendering Architecture" in keyword_text and "light probes" in keyword_text,
                 "Keyword search did not render the mixed-language and body-only matches")
         if model:
             chunks = meili(f"/indexes/{config['HybridSearch']['ChunkIndexName']}/settings")
@@ -608,6 +717,7 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
                     "Hybrid search did not render distinct body-only and semantic matches")
 
     try:
+        verify_launcher(package, work, env, credentials)
         config, key_path = initialize(executable, env, work, config_path, "production", credentials)
         master_key = read_secret(key_path)
         web_url, meili_url = config["Urls"], config["Meilisearch"]["Url"]
@@ -618,6 +728,7 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             embedding_url = f"http://127.0.0.1:{embedding_port}/embed"
             config["Embedding"].update(Enabled=True, ModelPath=str(model), Port=embedding_port)
             config["HybridSearch"]["Enabled"] = True
+        config.setdefault("DocumentAccess", {})["Enabled"] = True
         config_path.write_text(json.dumps(config), encoding="utf-8")
         with launch(executable, env, log, "Production HTTP startup", "Lantern and Meilisearch healthy",
                     "--portable") as process:
@@ -667,10 +778,28 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             require(get("/admin/settings")[0] == 302, "Administrator settings remained accessible after logout")
             login()
 
+            scenario("Production crawler", "a new document is indexed and available for preview")
+            corpus = work / "crawl-corpus"
+            corpus.mkdir()
+            (corpus / "release-crawler.txt").write_text("Synthetic packageverificationtoken content.", encoding="utf-8")
+            database = Path(config["Storage"]["DatabasePath"])
+            crawler, job = enqueue_file_crawl(database, corpus)
+            eventually(lambda: completed_crawl(database, job), process, timeout=90)
+            with closing(sqlite3.connect(database)) as db:
+                indexed = db.execute(
+                    "SELECT DocumentId, SyncStatus FROM CrawledFileStates WHERE CrawlerId = ?", (crawler,),
+                ).fetchall()
+            require(len(indexed) == 1 and indexed[0][1] == "Indexed", "The production crawl did not confirm indexing")
+            encoded = base64.urlsafe_b64encode(indexed[0][0].encode()).rstrip(b"=").decode()
+            require("release-crawler.txt" in public_search("/search?q=packageverificationtoken&mode=keyword", "Keyword"),
+                    "Public keyword search did not return the crawled file")
+            status, _, preview = request(public_client, web_url + f"/documents/{encoded}/preview")
+            require(status == 200 and "packageverificationtoken" in preview, "Crawled file preview is unavailable")
+
             scenario("Keyword search", "indexed document is found")
             index = config["Meilisearch"]["IndexName"]
             sample = {"id": "release-smoke", "title": "Quokka rendering", "content": "Graphics and shader optimization",
-                      "path": "/fixtures/release-smoke.txt", "sourceType": "File"}
+                      "path": "/fixtures/release-smoke.txt", "sourceType": "file"}
             uid = meili(f"/indexes/{index}/documents?primaryKey=id", [sample])["taskUid"]
 
             def task_finished():
@@ -681,10 +810,17 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             eventually(task_finished, process)
             hits = meili(f"/indexes/{index}/search", {"q": "quokka"})["hits"]
             require(hits and hits[0]["id"] == sample["id"], "Meilisearch did not return the indexed keyword fixture")
+            if model:
+                chunk_index = config["HybridSearch"]["ChunkIndexName"]
+                uid = meili(f"/indexes/{chunk_index}/documents?primaryKey=id",
+                            [dict(sample, documentId=sample["id"], uri="file://" + sample["path"],
+                                  sectionTitle="Optimization")])["taskUid"]
+                eventually(task_finished, process)
             require(request(public_client, web_url + "/admin/settings")[0] == 302,
                     "Anonymous search client had administrator access")
             public_search("/search", "Keyword")
-            require("Quokka rendering" in public_search("/search?q=quokka", "Keyword"), "Keyword search did not find the indexed document")
+            require("Quokka rendering" in rendered_text(public_search("/search?q=quokka", "Keyword")),
+                    "Keyword search did not find the indexed document")
             require("No documents matched" in public_search("/search?q=nomatch123456", "Keyword"),
                     "Keyword search did not display its empty-results state")
             light_fixtures = [
@@ -701,15 +837,13 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             eventually(task_finished, process)
             if model:
                 scenario("Hybrid search", "semantic hit and normalized embedding are available")
-                chunk_index = config["HybridSearch"]["ChunkIndexName"]
-                uid = meili(f"/indexes/{chunk_index}/documents?primaryKey=id",
-                            [dict(sample, documentId=sample["id"], sectionTitle="Optimization")])["taskUid"]
-                eventually(task_finished, process)
-                hybrid = meili(f"/indexes/{chunk_index}/search", {"q": "GPU performance", "hybrid": {
-                    "embedder": config["HybridSearch"]["EmbedderName"], "semanticRatio": 1.0}})
+                hybrid = meili(f"/indexes/{chunk_index}/search", {
+                    "q": "GPU performance", "filter": "documentId = 'release-smoke'",
+                    "hybrid": {"embedder": config["HybridSearch"]["EmbedderName"], "semanticRatio": 1.0},
+                })
                 require(hybrid["hits"][0]["id"] == sample["id"] and hybrid["semanticHitCount"] == 1,
                         "Hybrid search did not find the semantic hit")
-                require("Quokka rendering" in public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid"),
+                require("Quokka rendering" in rendered_text(public_search("/search?q=GPU%20performance&mode=hybrid", "Hybrid")),
                         "Production Hybrid Search did not render the semantic hit")
                 status, _, body = request(client, embedding_url, payload={"text": "Hello world."})
                 require(status == 200, f"Embedding endpoint returned HTTP {status}")
@@ -763,6 +897,23 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None):
             verify_light_search()
             if browser:
                 verify_search_browser()
+            if preview_project:
+                scenario("Packaged crawler and preview", "production crawls index distinct searchable, previewable files")
+                preview_env = dict(env, MODEL_PATH=str(model), LANTERN_TEST_MEILI_URL=meili_url,
+                                   LANTERN_TEST_MEILI_API_KEY=master_key,
+                                   LANTERN_TEST_MEILI_INDEX_PREFIX="lantern-package-preview",
+                                   LANTERN_TEST_EMBEDDING_PORT=str(port()),
+                                   LANTERN_PREVIEW_TEST_PACKAGE=str(executable))
+                saved_config = config_path.read_bytes()
+                try:
+                    with (work / "packaged-preview.log").open("wb") as output:
+                        subprocess.run(
+                            ["dotnet", "test", str(preview_project), "-c", "Release", "--no-build",
+                             "--filter", "Feature=UX5", "--logger", "console;verbosity=normal"],
+                            env=preview_env, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=600,
+                        )
+                finally:
+                    config_path.write_bytes(saved_config)
 
         if os.name == "nt":
             key_ring = Path(config["Storage"]["DataProtectionKeysPath"])
@@ -821,13 +972,16 @@ if __name__ == "__main__":
     parser.add_argument("--cert", type=Path, help="PEM certificate trusted by this test, with SAN IP 127.0.0.1")
     parser.add_argument("--cert-key", type=Path, help="PEM private key for the test certificate")
     parser.add_argument("--browser", type=Path, help="Chromium executable for interactive search checks (requires Node 22+ and --model)")
+    parser.add_argument("--preview-project", type=Path,
+                        help="Built integration test project with Playwright Chromium for packaged crawler and preview coverage")
     args = parser.parse_args()
     model_path = args.model.resolve(strict=True) if args.model else None
     if bool(args.cert) != bool(args.cert_key):
         parser.error("--cert and --cert-key must be used together")
-    if args.browser and not model_path:
-        parser.error("--browser requires --model")
+    if (args.browser or args.preview_project) and not model_path:
+        parser.error("--browser and --preview-project require --model")
     browser_path = args.browser.resolve(strict=True) if args.browser else None
+    preview_project = args.preview_project.resolve(strict=True) if args.preview_project else None
     cert_path = args.cert.resolve(strict=True) if args.cert else None
     key_path = args.cert_key.resolve(strict=True) if args.cert_key else None
     if args.work_dir and args.diagnostics_dir:
@@ -841,7 +995,8 @@ if __name__ == "__main__":
         work = Path(temporary).resolve()
         failed = True
         try:
-            smoke(args.package.resolve(), work, model_path, cert_path, key_path, password, credentials, browser_path)
+            smoke(args.package.resolve(), work, model_path, cert_path, key_path, password,
+                  credentials, browser_path, preview_project)
             failed = False
         finally:
             exposed = save_diagnostics(work, destination, credentials, failed)

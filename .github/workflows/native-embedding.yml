@@ -1,9 +1,16 @@
 name: Native Embedding Tests
 
-# Run manually for release qualification. This workflow provisions Meilisearch
-# and loads the real Granite GGUF for LlamaPure inference and end-to-end search.
+# Exercise Chromium and load the real Granite GGUF against isolated Meilisearch.
 
 on:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        required: false
+      model_path:
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       model_path:
@@ -29,11 +36,13 @@ env:
 jobs:
   embedding-tests:
     name: LlamaPure / Granite Embedding Tests
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           lfs: true
 
       - name: Setup .NET 10
@@ -123,7 +132,8 @@ jobs:
 
           echo "MEILI_PID=$($proc.Id)" >> $env:GITHUB_ENV
 
-          $healthUrl = "http://127.0.0.1:${{ env.MEILISEARCH_PORT }}/health"
+          $versionUrl = "http://127.0.0.1:${{ env.MEILISEARCH_PORT }}/version"
+          $headers    = @{ Authorization = "Bearer $env:MEILI_MASTER_KEY" }
           $deadline  = (Get-Date).AddSeconds(60)
           $ready     = $false
           while ((Get-Date) -lt $deadline) {
@@ -133,13 +143,14 @@ jobs:
               exit 1
             }
             try {
-              if ((Invoke-WebRequest -Uri $healthUrl -TimeoutSec 3 -ErrorAction Stop).StatusCode -eq 200) {
+              $version = Invoke-RestMethod -Uri $versionUrl -Headers $headers -TimeoutSec 3 -ErrorAction Stop
+              if ($version.pkgVersion -eq $env:MEILISEARCH_VERSION) {
                 $ready = $true; break
               }
             } catch {}
           }
-          if (-not $ready) { Write-Error "Meilisearch not ready in 60 s."; exit 1 }
-          Write-Host "Meilisearch ready."
+          if (-not $ready) { throw "Meilisearch $env:MEILISEARCH_VERSION did not accept authenticated requests within 60 s." }
+          Write-Host "Authenticated Meilisearch $env:MEILISEARCH_VERSION is ready."
 
       # ── Build and run embedding tests ─────────────────────────────────────
       - name: Restore
@@ -153,24 +164,24 @@ jobs:
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
           --no-restore
-          --filter "Category=EmbeddingIntegration|Category=EndToEnd"
+          --filter "Category=EmbeddingIntegration|Category=EndToEnd|Category=Evaluation"
           --logger "trx;LogFileName=embedding-results.trx"
           --results-directory artifacts/test-results/embedding
           --collect:"XPlat Code Coverage"
 
-      - name: Install Chromium for document preview
+      - name: Install Playwright Chromium
         shell: pwsh
-        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --no-shell chromium
+        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
 
-      - name: Verify document preview from real search results
+      - name: Run browser tests
         env:
           LANTERN_TEST_MEILI_API_KEY: ${{ steps.meili-key.outputs.key }}
           LANTERN_TEST_MEILI_URL: http://127.0.0.1:${{ env.MEILISEARCH_PORT }}
         run: >-
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release --no-build
-          --filter "Feature=UX5"
-          --logger "trx;LogFileName=preview-browser.trx"
+          --filter "Category=Browser"
+          --logger "trx;LogFileName=browser.trx"
           --results-directory artifacts/test-results/embedding
 
       # ── Cleanup ───────────────────────────────────────────────────────────
@@ -200,7 +211,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: embedding-test-results
-          path: artifacts/test-results/embedding/
+          path: |
+            artifacts/test-results/embedding/
+            tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
           retention-days: 30
 
       - name: Upload Meilisearch logs on failure

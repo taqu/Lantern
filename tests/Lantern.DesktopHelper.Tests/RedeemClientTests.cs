@@ -44,6 +44,7 @@ public sealed class RedeemClientTests
                                 stream = ssl;
                             }
                             string request = await ReadRequestAsync(stream);
+                            if (request.Length == 0) continue;
                             Requests.Add(request);
                             await stream.WriteAsync(Encoding.UTF8.GetBytes(respond(request)));
                             await stream.FlushAsync();

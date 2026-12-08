@@ -120,6 +120,14 @@ jobs:
           --logger "trx;LogFileName=default.trx"
           --collect:"XPlat Code Coverage"
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test startup and package validators
+        run: python -B -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -138,42 +146,10 @@ jobs:
     needs: build
     uses: ./.github/workflows/meilisearch-integration.yml
 
-  ux3-browser-tests:
-    name: UX-3 Browser and Visual Regression Tests
+  browser-and-embedding:
+    name: Browser and Native Embedding Tests
     needs: build
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: Build browser tests
-        run: dotnet build tests/Lantern.IntegrationTests --configuration Release
-      - name: Install Playwright Chromium
-        shell: pwsh
-        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
-      - name: Run UX-3 browser tests
-        run: >
-          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
-          --filter "Feature=UX3" --logger "trx;LogFileName=ux3.trx"
-      - name: Run MCP UI browser tests
-        run: >
-          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
-          --filter "FullyQualifiedName~McpConnectionPageBrowserTests" --logger "trx;LogFileName=mcp-ui.trx"
-      - name: Run MCP credential lifecycle browser tests
-        run: >
-          dotnet test tests/Lantern.IntegrationTests --configuration Release --no-build
-          --filter "Feature=McpCredentialState" --logger "trx;LogFileName=mcp-credential-state.trx"
-      - name: Upload screenshots and results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ux3-browser-results
-          path: |
-            tests/Lantern.IntegrationTests/TestResults/ux3.trx
-            tests/Lantern.IntegrationTests/TestResults/mcp-ui.trx
-            tests/Lantern.IntegrationTests/TestResults/mcp-credential-state.trx
-            tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
+    uses: ./.github/workflows/native-embedding.yml
 
   # ──────────────────────────────────────────────────────────────────────────
   # 5. Dependency Vulnerability Audit
@@ -206,8 +182,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts/security-reports | Out-Null
           $output = dotnet list package --vulnerable --include-transitive 2>&1
+          $auditExit = $LASTEXITCODE
           $output | Out-File -FilePath artifacts/security-reports/nuget-audit.txt -Encoding utf8
           Write-Host $output
+          if ($auditExit -ne 0) { throw "NuGet audit exited with code $auditExit." }
 
           # Critical severity: always a release blocker.
           if ($output -match "\bCritical\b") {
@@ -548,9 +526,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Test package validator
-        run: python -B -m unittest discover -s scripts -p test_validate_desktop_helper.py
 
       - name: Build Windows package
         if: matrix.runtime == 'win-x64'

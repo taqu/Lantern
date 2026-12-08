@@ -97,7 +97,8 @@ class ReleaseValidationTests(unittest.TestCase):
 
     def test_local_configuration_is_rejected(self):
         for name in ("app/appsettings.Development.Local.json", "app/appsettings.json",
-                     "app/appsettings.Production.json", "config/appsettings.json"):
+                     "app/appsettings.Production.json", "config/appsettings.json", "config/.setup-pending",
+                     "app/AppData/fixture.txt", "data/meilisearch/data.ms/lock.mdb", "data/lantern/lantern.db"):
             with self.subTest(name=name):
                 self.make_package(add={name})
                 with self.assertRaisesRegex(ValueError, "Local configuration or secrets"):

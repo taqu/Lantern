@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MEILISEARCH_VERSION: '1.59.0'
+  MEILISEARCH_VERSION: '1.57.0'
   DOTNET_NOLOGO:        'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
@@ -56,9 +56,14 @@ jobs:
             echo "::error::The checked-out source does not match the release tag."
             exit 1
           fi
+          version=$(tr -d '\r\n' < VERSION)
+          if [[ "$version" != "${RELEASE_TAG#v}" ]]; then
+            echo "::error::VERSION ($version) does not match $RELEASE_TAG."
+            exit 1
+          fi
           {
             echo "tag=$RELEASE_TAG"
-            echo "version=${RELEASE_TAG#v}"
+            echo "version=$version"
             echo "commit=$commit"
           } >> "$GITHUB_OUTPUT"
 
@@ -101,10 +106,17 @@ jobs:
     with:
       checkout_ref: ${{ needs.qualify.outputs.commit }}
 
+  browser-and-embedding:
+    name: Browser and Native Embedding Tests
+    needs: qualify
+    uses: ./.github/workflows/native-embedding.yml
+    with:
+      checkout_ref: ${{ needs.qualify.outputs.commit }}
+
   # Build and package each runtime on its native runner.
   package:
     name: Package ${{ matrix.runtime }}
-    needs: [qualify, integration]
+    needs: [qualify, integration, browser-and-embedding]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -142,8 +154,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Test startup configuration
-        run: python -B -m unittest discover -s source/scripts -p test_start_lantern.py
+      - name: Test startup and package validators
+        run: python -B -m unittest discover -s source/scripts -p 'test_*.py'
+
+      - name: Fetch model and preview fixtures
+        working-directory: source
+        run: git lfs pull --include="resources/granite-embedding-97M-multilingual-r2.gguf,tests/Lantern.IntegrationTests/data/**" --exclude=""
+
+      - name: Build packaged preview tests
+        working-directory: source
+        run: dotnet build tests/Lantern.IntegrationTests --configuration Release
+
+      - name: Install Playwright Chromium
+        shell: pwsh
+        working-directory: source
+        run: |
+          $options = if ($IsLinux) { @('--with-deps', 'chromium') } else { @('chromium') }
+          ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install @options
 
       - name: Cache Windows Meilisearch
         if: matrix.runtime == 'win-x64'
@@ -182,6 +209,7 @@ jobs:
           esac
           tls=()
           if [[ "${{ matrix.runtime }}" == linux-x64 ]]; then
+            export LD_LIBRARY_PATH="$PWD/artifacts/release-smoke/app:${LD_LIBRARY_PATH:-}"
             tls_dir=$(mktemp -d)
             trap 'rm -f -- "$tls_dir/transport-key.pem" "$tls_dir/transport-cert.pem"; rmdir -- "$tls_dir"' EXIT
             openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
@@ -191,6 +219,8 @@ jobs:
           fi
           mkdir -p artifacts/smoke-diagnostics
           python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
+            --model source/resources/granite-embedding-97M-multilingual-r2.gguf \
+            --preview-project source/tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
             --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/summary.log
 
       - name: Upload release smoke diagnostics

@@ -97,8 +97,12 @@ public sealed class MultilingualSearchIntegrationTests : IAsyncLifetime
             string scanText = scan.ToString().ToUpperInvariant();
             string lastWrite = new DateTimeOffset(existingFile.LastWriteTimeUtc, TimeSpan.Zero).ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", System.Globalization.CultureInfo.InvariantCulture);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO CrawledFileStates (CrawlerId, DocumentId, CanonicalPath, FileSize, LastWriteTimeUtc, LastSeenScanId, SyncStatus)
-                VALUES ({crawlerText}, {existingId}, {bodyPath}, {existingFile.Length}, {lastWrite}, {scanText}, 'Indexed')
+                INSERT INTO CrawlerDefinitions (Id, Name, CrawlerType, Enabled, CreatedAt, UpdatedAt)
+                VALUES ({crawlerText}, 'migration fixture', 'file', 1, {lastWrite}, {lastWrite})
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO CrawledFileStates (CrawlerId, DocumentId, CanonicalPath, FileSize, LastWriteTimeUtc, LastSeenScanId, LastIndexedAt, SyncStatus)
+                VALUES ({crawlerText}, {existingId}, {bodyPath}, {existingFile.Length}, {lastWrite}, {scanText}, {lastWrite}, 'Indexed')
                 """);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO CrawledUrlStates (CrawlerId, CanonicalUrl, ETag, LastSeenScanId, SyncStatus)

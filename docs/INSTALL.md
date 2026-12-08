@@ -20,10 +20,11 @@ The first start copies `config/appsettings.example.json` to
 `config/appsettings.json`, creates the local Meilisearch credentials, and
 prompts for the initial administrator. Edit `config/appsettings.json` to change
 local settings. Later launches and template updates preserve that file.
-The package includes .NET 10 and Meilisearch. Install the optional Granite GGUF
-model under `models/` in the installation directory to enable hybrid search.
-The native embedding runtime also
-requires the system OpenMP runtime (`libgomp1` on Debian and Ubuntu).
+The package includes .NET 10 and Meilisearch. For hybrid search on either platform,
+install the optional Granite GGUF model under `models/` in the installation
+directory and set `Embedding:Enabled` and `HybridSearch:Enabled` to `true` in
+`config/appsettings.json`. The Linux embedding runtime requires the system OpenMP
+runtime (`libgomp1` on Debian and Ubuntu).
 
 ## Windows x64 System Requirements
 

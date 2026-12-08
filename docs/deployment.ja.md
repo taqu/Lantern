@@ -11,7 +11,7 @@
 
 ## 設定と管理
 
-Linux でハイブリッド検索を使うには、別途配布される Granite GGUF モデルとシステムの OpenMP ランタイム（Debian・Ubuntu では `libgomp1`）を用意します。
+ハイブリッド検索を使うには、別途配布される Granite GGUF モデルをインストールディレクトリの `models/` に置き、`config/appsettings.json` の `Embedding:Enabled` と `HybridSearch:Enabled` を `true` に設定します。Linux ではシステムの OpenMP ランタイム（Debian・Ubuntu では `libgomp1`）も必要です。
 
 設定を変更するには、インストールディレクトリ内の `config/appsettings.json` を編集してサービスを再起動します。2 回目以降の起動では既存の設定が保持され、配布テンプレートが更新されても自動で上書きされません。旧バージョンの設定（Windows では `%ProgramData%\Lantern\config\appsettings.json`、Linux では `/etc/lantern/appsettings.json`）は自動的に検出され、移行するまでそのまま使われます。
 

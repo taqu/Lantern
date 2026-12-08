@@ -24,9 +24,11 @@ that selection.
 |---|---|
 | `Unit` | Deterministic inputs and test doubles |
 | `Component` | In-process HTTP, temporary files, isolated SQLite databases, or fake external clients |
-| `Integration` | An isolated Meilisearch instance |
+| `MeilisearchIntegration` | An isolated Meilisearch instance |
 | `EmbeddingIntegration` | Isolated Meilisearch and a real Granite REST embedder |
 | `EndToEnd` | Isolated Meilisearch, LlamaPure, and the Granite GGUF for the crawler-to-public-search scenario |
+| `Browser` | Playwright Chromium. Crawler and Preview cases also require Meilisearch and the Granite GGUF. |
+| `Evaluation` | Isolated Meilisearch, LlamaPure, the Granite GGUF, and the versioned passage relevance fixtures. |
 
 Default tests use no Lantern credentials, administrator setup, model, or network
 service. Tests for native path syntax, Unix permissions, and filesystem link
@@ -51,8 +53,9 @@ Explicitly selected tests fail when required infrastructure is missing.
 On Windows, with the repository-compatible Meilisearch binary available:
 
 ```powershell
-$env:MEILI_HOST = 'http://127.0.0.1:17700'
-$env:MEILI_MASTER_KEY = [guid]::NewGuid().ToString('N')
+$env:LANTERN_TEST_MEILI_URL = 'http://127.0.0.1:17700'
+$env:LANTERN_TEST_MEILI_API_KEY = [guid]::NewGuid().ToString('N')
+$env:MEILI_MASTER_KEY = $env:LANTERN_TEST_MEILI_API_KEY
 $env:MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS = '127.0.0.1/32'
 $database = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "lantern-meili-$([guid]::NewGuid().ToString('N'))")
 $meili = Start-Process -FilePath (Resolve-Path tools/meilisearch/meilisearch.exe).Path `
@@ -61,12 +64,15 @@ $meili = Start-Process -FilePath (Resolve-Path tools/meilisearch/meilisearch.exe
 try {
     $ready = $false
     for ($i = 0; $i -lt 30 -and -not $meili.HasExited; $i++) {
-        try { $ready = (Invoke-RestMethod "$env:MEILI_HOST/health" -TimeoutSec 2).status -eq 'available' } catch {}
+        try {
+            $headers = @{ Authorization = "Bearer $env:LANTERN_TEST_MEILI_API_KEY" }
+            $ready = (Invoke-RestMethod "$env:LANTERN_TEST_MEILI_URL/version" -Headers $headers -TimeoutSec 2).pkgVersion -eq '1.57.0'
+        } catch {}
         if ($ready) { break }
         Start-Sleep -Seconds 1
     }
     if (-not $ready) { throw 'Test Meilisearch did not become ready.' }
-    dotnet test tests/Lantern.IntegrationTests -c Release --filter 'Category=Integration'
+    dotnet test tests/Lantern.IntegrationTests -c Release --filter 'Category=MeilisearchIntegration'
     if ($LASTEXITCODE -ne 0) { throw 'Meilisearch integration tests failed.' }
 } finally {
     if (-not $meili.HasExited) { Stop-Process -Id $meili.Id }
@@ -74,9 +80,8 @@ try {
 ```
 
 On Linux, the same `dotnet test` command applies after starting the compatible
-Linux Meilisearch binary with equivalent settings and exporting
-`MEILI_MASTER_KEY` and `MEILI_HOST`. `MEILI_HOST` defaults to
-`http://127.0.0.1:7700`; set it explicitly when using a dedicated port.
+Linux Meilisearch binary with the equivalent settings and exporting
+`LANTERN_TEST_MEILI_URL` and `LANTERN_TEST_MEILI_API_KEY` for the tests.
 
 ## Embedding integration and end-to-end
 
@@ -85,6 +90,9 @@ the PowerShell example above, run it inside the same `try` block. Meilisearch mu
 allow its REST embedder to connect to loopback. The tests load the Granite 97M
 multilingual R2 GGUF with Lantern's LlamaPure runtime and bind to
 `127.0.0.1:17703`, which must be free. Resolve the model path in the test shell.
+Set `LANTERN_TEST_EMBEDDING_PORT` when a parallel test installation needs a
+different port. On Linux, include the self-contained package's `app/` directory
+in `LD_LIBRARY_PATH` so the native runtime can resolve its versioned ggml libraries.
 
 ```powershell
 $env:MODEL_PATH = (Resolve-Path 'resources/granite-embedding-97M-multilingual-r2.gguf').Path
@@ -100,11 +108,11 @@ restore their own values.
 
 ## GitHub Actions
 
-- `ci.yml` runs the default suite on Windows and Linux for pushes and pull requests.
-  Its separate Meilisearch job provisions an isolated server and runs `Integration`.
-- `release.yml` qualifies the default suite and real Meilisearch in separate jobs.
-- `native-embedding.yml` runs `EmbeddingIntegration` and `EndToEnd` on manual dispatch.
-  Model downloads and real inference are limited to this test workflow because they
-  require additional time and resources.
+- `ci.yml` runs the default and Python suites on Windows and Linux and calls
+  the isolated Meilisearch and browser/native embedding workflows.
+- `native-embedding.yml` runs Browser, EmbeddingIntegration, EndToEnd and
+  Evaluation on Windows with Chromium and the real Granite model.
+- `release.yml` also requires the reusable test jobs. It smoke-tests the extracted
+  Windows and Linux packages and validates their checksums before uploading.
 
 Each test job uploads TRX results. Tests excluded by the filter are unexecuted.
