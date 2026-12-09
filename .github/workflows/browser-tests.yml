@@ -141,12 +141,14 @@ jobs:
         shell: pwsh
         run: |
           $failures = @()
+          $results = New-Item -ItemType Directory -Force artifacts/test-results/repetitions
           for ($attempt = 1; $attempt -le 10; $attempt++) {
               Write-Output "Running UX-3 repetition $attempt of 10"
+              $env:LANTERN_UX3_PHASE_LOG = Join-Path $results.FullName "theme-$attempt-phases.log"
               $testArguments = @(
                   'test', 'tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj', '--configuration', 'Release',
                   '--no-build', '--filter', 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference',
-                  '--logger', "trx;LogFileName=theme-$attempt.trx", '--results-directory', 'artifacts/test-results/repetitions',
+                  '--logger', "trx;LogFileName=theme-$attempt.trx", '--results-directory', $results.FullName,
                   '--blame-hang-timeout', '60s', '--blame-hang-dump-type', 'none',
                   '--', 'RunConfiguration.TreatNoTestsAsError=true'
               )

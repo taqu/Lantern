@@ -18,6 +18,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Password = "lantern-browser-test-password";
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"lantern-ux3-{Guid.NewGuid():N}");
+    private readonly string? _phaseLog = Environment.GetEnvironmentVariable("LANTERN_UX3_PHASE_LOG");
     private OfflineLanternHost _host = null!;
     private WebApplicationFactory<Program> _app = null!;
     private IPlaywright _playwright = null!;
@@ -27,6 +28,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        RecordPhase("Starting Lantern");
         _host = new OfflineLanternHost(_directory);
         _app = _host.WithWebHostBuilder(builder =>
         {
@@ -47,17 +49,29 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         using HttpClient client = _app.CreateClient();
         _url = client.BaseAddress!;
         await _app.Services.GetRequiredService<AdministratorAuthentication>().ProvisionAsync("admin", Password);
+        RecordPhase("Starting Chromium");
         _playwright = await Playwright.CreateAsync();
         _browser = await _playwright.Chromium.LaunchAsync();
+        RecordPhase("Chromium started");
     }
 
     public async Task DisposeAsync()
     {
+        RecordPhase("Closing Chromium");
         if (_browser is not null) await _browser.DisposeAsync();
         _playwright?.Dispose();
+        RecordPhase("Stopping Lantern");
         if (_host is not null) await _host.DisposeAsync();
         OfflineLanternHost.ClearDatabasePool(_directory);
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
+        RecordPhase("Fixture disposed");
+    }
+
+    private void RecordPhase(string message)
+    {
+        output.WriteLine(message);
+        if (_phaseLog is not null)
+            File.AppendAllText(_phaseLog, $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}");
     }
 
     private Task<IBrowserContext> NewContextAsync() => _browser.NewContextAsync(new()
@@ -77,6 +91,16 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await page.Locator("#password").FillAsync(Password);
         await page.GetByRole(AriaRole.Button, new() { Name = "Sign in", Exact = true }).ClickAsync();
         await page.WaitForURLAsync("**/admin");
+    }
+
+    private static async Task NavigateByLinkAsync(IPage page, string link, string path)
+    {
+        IResponse navigation = await page.RunAndWaitForResponseAsync(
+            () => page.GetByRole(AriaRole.Link, new() { Name = link }).ClickAsync(),
+            response => response.Request.Method == "GET" && new Uri(response.Url).AbsolutePath == path);
+        Assert.True(navigation.Ok, $"{path} returned HTTP {navigation.Status}.");
+        Assert.Null(await navigation.FinishedAsync().WaitAsync(TimeSpan.FromSeconds(8)));
+        await page.WaitForURLAsync($"**{path}");
     }
 
     private static ILocator ThemeButton(IPage page, string preference) =>
@@ -134,7 +158,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
             ReportError($"Request failed: {request.Method} {SafeUrl(request.Url)}: {request.Failure}");
         page.Request += (_, request) =>
         {
-            if (request.IsNavigationRequest || IsBlazorUrl(request.Url))
+            if (IsRelevantRequest(request))
                 output.WriteLine($"Request: {request.Method} {SafeUrl(request.Url)}");
         };
         page.WebSocket += (_, socket) =>
@@ -147,12 +171,12 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
             string status = $"Response: {response.Status} {response.Request.Method} {SafeUrl(response.Url)}";
             if (response.Status >= 400)
                 ReportError(status);
-            else if (response.Request.IsNavigationRequest || IsBlazorUrl(response.Url))
+            else if (IsRelevantRequest(response.Request))
                 output.WriteLine(status);
             if (response.Ok)
                 loaded.Add(new Uri(response.Url).AbsolutePath);
         };
-        output.WriteLine("Signing in");
+        RecordPhase("Signing in");
         await SignInAsync(page);
         foreach (string asset in new[] { "bootstrap", "app", "Lantern.Web", "theme", "lantern-symbol", "blazor.web" })
             Assert.Contains(loaded, path => Path.GetFileName(path).StartsWith(asset + '.', StringComparison.Ordinal));
@@ -215,24 +239,19 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
         await AssertThemeAsync(page, "dark", "dark");
 
-        output.WriteLine("Opening Settings");
-        await page.GetByRole(AriaRole.Link, new() { Name = "Settings" }).ClickAsync();
+        RecordPhase("Opening Settings");
+        await NavigateByLinkAsync(page, "Settings", "/admin/settings");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Settings", Exact = true })).ToBeVisibleAsync();
         await AssertThemeAsync(page, "dark", "dark");
-        output.WriteLine("Opening Public search");
-        IResponse searchNavigation = await page.RunAndWaitForResponseAsync(
-            () => page.GetByRole(AriaRole.Link, new() { Name = "Public search" }).ClickAsync(),
-            response => response.Request.Method == "GET" && new Uri(response.Url).AbsolutePath == "/search");
-        Assert.True(searchNavigation.Ok);
-        Assert.Null(await searchNavigation.FinishedAsync());
-        await page.WaitForURLAsync("**/search");
+        RecordPhase("Opening Public search");
+        await NavigateByLinkAsync(page, "Public search", "/search");
         await WaitForInteractiveSearchAsync(page);
         await AssertThemeAsync(page, "dark", "dark");
-        output.WriteLine("Reloading Public search");
+        RecordPhase("Reloading Public search");
         await page.ReloadAsync();
         await WaitForInteractiveSearchAsync(page);
         await AssertThemeAsync(page, "dark", "dark");
-        output.WriteLine("Closing browser context");
+        RecordPhase("Closing browser context");
         await context.CloseAsync();
         Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
     }
@@ -250,8 +269,12 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     private static string RedactUrlQueries(string message) =>
         UrlInMessage.Replace(message, match => SafeUrl(match.Value));
 
-    private static bool IsBlazorUrl(string url) =>
-        new Uri(url).AbsolutePath.StartsWith("/_blazor", StringComparison.Ordinal);
+    private static bool IsRelevantRequest(IRequest request)
+    {
+        string path = new Uri(request.Url).AbsolutePath;
+        return request.IsNavigationRequest || path is "/admin/settings" or "/search"
+            || path.StartsWith("/_blazor", StringComparison.Ordinal);
+    }
 
     private sealed class BrowserTestLoggerProvider(ITestOutputHelper output) : ILoggerProvider
     {
