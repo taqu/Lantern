@@ -169,8 +169,16 @@ jobs:
         shell: pwsh
         working-directory: source
         run: |
-          $options = if ($IsLinux) { @('--with-deps', 'chromium') } else { @('chromium') }
-          ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install @options
+          $script = "./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1"
+          if ($IsLinux) {
+              & $script install --with-deps chromium
+          }
+          else {
+              & $script install chromium
+          }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
 
       - name: Cache Windows Meilisearch
         if: matrix.runtime == 'win-x64'

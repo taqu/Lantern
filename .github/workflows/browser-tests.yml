@@ -99,8 +99,16 @@ jobs:
       - name: Install Playwright Chromium
         shell: pwsh
         run: |
-          $options = if ($IsLinux) { @('--with-deps', 'chromium') } else { @('chromium') }
-          ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install @options
+          $script = "./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1"
+          if ($IsLinux) {
+              & $script install --with-deps chromium
+          }
+          else {
+              & $script install chromium
+          }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
 
       - name: Run browser tests
         run: >-
