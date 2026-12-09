@@ -97,7 +97,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await page.WaitForURLAsync("**/admin");
     }
 
-    private static async Task NavigateByLinkAsync(IPage page, string link, string path)
+    private static async Task<IRequest> NavigateByLinkAsync(IPage page, string link, string path)
     {
         await page.EvaluateAsync("""
             path => {
@@ -116,6 +116,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.True(navigation.Ok, $"{path} returned HTTP {navigation.Status}.");
         await page.WaitForFunctionAsync("path => window.ux3CompletedNavigation === path", path);
         await page.WaitForURLAsync($"**{path}");
+        return navigation.Request;
     }
 
     private static ILocator ThemeButton(IPage page, string preference) =>
@@ -151,6 +152,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         IPage page = await context.NewPageAsync();
         page.SetDefaultTimeout(8000);
         List<string> errors = [];
+        List<IRequest> failedRequests = [];
         HashSet<string> loaded = [];
         void ReportError(string error)
         {
@@ -170,7 +172,10 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
                 output.WriteLine($"Navigated: {SafeUrl(frame.Url)}");
         };
         page.RequestFailed += (_, request) =>
-            ReportError($"Request failed: {request.Method} {SafeUrl(request.Url)}: {request.Failure}");
+        {
+            failedRequests.Add(request);
+            RecordPhase(DescribeFailedRequest(request));
+        };
         page.Request += (_, request) =>
         {
             if (IsRelevantRequest(request))
@@ -255,11 +260,11 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await AssertThemeAsync(page, "dark", "dark");
 
         RecordPhase("Opening Settings");
-        await NavigateByLinkAsync(page, "Settings", "/admin/settings");
+        IRequest settingsNavigation = await NavigateByLinkAsync(page, "Settings", "/admin/settings");
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Settings", Exact = true })).ToBeVisibleAsync();
         await AssertThemeAsync(page, "dark", "dark");
         RecordPhase("Opening Public search");
-        await NavigateByLinkAsync(page, "Public search", "/search");
+        IRequest searchNavigation = await NavigateByLinkAsync(page, "Public search", "/search");
         await WaitForInteractiveSearchAsync(page);
         await AssertThemeAsync(page, "dark", "dark");
         RecordPhase("Reloading Public search");
@@ -268,8 +273,23 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await AssertThemeAsync(page, "dark", "dark");
         RecordPhase("Closing browser context");
         await context.CloseAsync();
+        foreach (IRequest request in failedRequests)
+        {
+            // Chromium can report an aborted fetch after the enhanced page is received.
+            // Require the exact successful navigation request and the rendered destination.
+            if (request is { Method: "GET", ResourceType: "fetch", Failure: "net::ERR_ABORTED" }
+                && (request == settingsNavigation || request == searchNavigation))
+            {
+                output.WriteLine($"Completed enhanced navigation despite Chromium cancellation: {SafeUrl(request.Url)}");
+                continue;
+            }
+            errors.Add(DescribeFailedRequest(request));
+        }
         Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
     }
+
+    private static string DescribeFailedRequest(IRequest request) =>
+        $"Request failed: {request.Method} {SafeUrl(request.Url)}: {request.Failure}";
 
     private static Task WaitForInteractiveSearchAsync(IPage page) =>
         Assertions.Expect(page.Locator(".search-page")).ToHaveAttributeAsync("data-interactive", "true");
