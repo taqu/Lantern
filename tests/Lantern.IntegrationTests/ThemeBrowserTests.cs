@@ -1,17 +1,18 @@
 using Lantern.Core.Administration;
+using System.Text.RegularExpressions;
 using Lantern.Core.Jobs;
 using Lantern.Core.Search;
 using Lantern.Web.Administration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
 using SkiaSharp;
 using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests;
 
-[Trait("Category", "Browser")]
 [Trait("Feature", "UX3")]
 public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
 {
@@ -22,6 +23,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     private IPlaywright _playwright = null!;
     private IBrowser _browser = null!;
     private Uri _url = null!;
+    private static readonly Regex UrlInMessage = new(@"(?:https?|wss?)://[^\s'""<>]+", RegexOptions.Compiled);
 
     public async Task InitializeAsync()
     {
@@ -29,6 +31,15 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         _app = _host.WithWebHostBuilder(builder =>
         {
             builder.UseStaticWebAssets();
+            builder.ConfigureLogging(logging =>
+            {
+                logging.AddProvider(new BrowserTestLoggerProvider(output));
+                logging.AddFilter<BrowserTestLoggerProvider>(null, LogLevel.None);
+                logging.AddFilter<BrowserTestLoggerProvider>("Microsoft.AspNetCore.SignalR.HubConnection", LogLevel.Debug);
+                logging.AddFilter<BrowserTestLoggerProvider>("Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionDispatcher", LogLevel.Debug);
+                logging.AddFilter<BrowserTestLoggerProvider>("Microsoft.AspNetCore.Http.Connections.Internal.Transports.WebSocketsTransport", LogLevel.Debug);
+                logging.AddFilter<BrowserTestLoggerProvider>("Microsoft.AspNetCore.Components.Server.Circuits.CircuitHost", LogLevel.Debug);
+            });
             builder.ConfigureServices(services =>
                 services.AddSingleton<ISearchService>(new SearchUiTests.RecordingSearch("Lantern guide — 日本語の検索ガイド")));
         });
@@ -94,6 +105,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
             """);
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task ThemeSwitchesPreserveGeometryFocusAndPreference()
     {
         await using IBrowserContext context = await NewContextAsync();
@@ -101,16 +113,46 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         page.SetDefaultTimeout(8000);
         List<string> errors = [];
         HashSet<string> loaded = [];
-        page.PageError += (_, error) => errors.Add(error);
-        page.Console += (_, message) => { if (message.Type == "error") errors.Add(message.Text); };
-        page.RequestFailed += (_, request) => errors.Add($"{request.Url}: {request.Failure}");
+        void ReportError(string error)
+        {
+            error = RedactUrlQueries(error);
+            errors.Add(error);
+            output.WriteLine(error);
+        }
+        page.PageError += (_, error) => ReportError($"Page error: {error}");
+        page.Console += (_, message) =>
+        {
+            if (message.Type == "error")
+                ReportError($"Console error: {message.Text}");
+        };
+        page.FrameNavigated += (_, frame) =>
+        {
+            if (frame == page.MainFrame)
+                output.WriteLine($"Navigated: {SafeUrl(frame.Url)}");
+        };
+        page.RequestFailed += (_, request) =>
+            ReportError($"Request failed: {request.Method} {SafeUrl(request.Url)}: {request.Failure}");
+        page.Request += (_, request) =>
+        {
+            if (request.IsNavigationRequest || IsBlazorUrl(request.Url))
+                output.WriteLine($"Request: {request.Method} {SafeUrl(request.Url)}");
+        };
+        page.WebSocket += (_, socket) =>
+        {
+            output.WriteLine($"WebSocket opened: {SafeUrl(socket.Url)}");
+            socket.SocketError += (_, error) => ReportError($"WebSocket error: {error}");
+        };
         page.Response += (_, response) =>
         {
+            string status = $"Response: {response.Status} {response.Request.Method} {SafeUrl(response.Url)}";
             if (response.Status >= 400)
-                errors.Add($"{response.Status} {response.Url}");
+                ReportError(status);
+            else if (response.Request.IsNavigationRequest || IsBlazorUrl(response.Url))
+                output.WriteLine(status);
             if (response.Ok)
                 loaded.Add(new Uri(response.Url).AbsolutePath);
         };
+        output.WriteLine("Signing in");
         await SignInAsync(page);
         foreach (string asset in new[] { "bootstrap", "app", "Lantern.Web", "theme", "lantern-symbol", "blazor.web" })
             Assert.Contains(loaded, path => Path.GetFileName(path).StartsWith(asset + '.', StringComparison.Ordinal));
@@ -173,18 +215,79 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
         await AssertThemeAsync(page, "dark", "dark");
 
+        output.WriteLine("Opening Settings");
         await page.GetByRole(AriaRole.Link, new() { Name = "Settings" }).ClickAsync();
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Settings", Exact = true })).ToBeVisibleAsync();
         await AssertThemeAsync(page, "dark", "dark");
-        await page.GetByRole(AriaRole.Link, new() { Name = "Public search" }).ClickAsync();
+        output.WriteLine("Opening Public search");
+        IResponse searchNavigation = await page.RunAndWaitForResponseAsync(
+            () => page.GetByRole(AriaRole.Link, new() { Name = "Public search" }).ClickAsync(),
+            response => response.Request.Method == "GET" && new Uri(response.Url).AbsolutePath == "/search");
+        Assert.True(searchNavigation.Ok);
+        Assert.Null(await searchNavigation.FinishedAsync());
         await page.WaitForURLAsync("**/search");
+        await WaitForInteractiveSearchAsync(page);
         await AssertThemeAsync(page, "dark", "dark");
+        output.WriteLine("Reloading Public search");
         await page.ReloadAsync();
+        await WaitForInteractiveSearchAsync(page);
         await AssertThemeAsync(page, "dark", "dark");
-        Assert.Empty(errors);
+        output.WriteLine("Closing browser context");
+        await context.CloseAsync();
+        Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+    }
+
+    private static Task WaitForInteractiveSearchAsync(IPage page) =>
+        Assertions.Expect(page.Locator(".search-page")).ToHaveAttributeAsync("data-interactive", "true");
+
+    private static string SafeUrl(string url)
+    {
+        return Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)
+            : "[invalid URL]";
+    }
+
+    private static string RedactUrlQueries(string message) =>
+        UrlInMessage.Replace(message, match => SafeUrl(match.Value));
+
+    private static bool IsBlazorUrl(string url) =>
+        new Uri(url).AbsolutePath.StartsWith("/_blazor", StringComparison.Ordinal);
+
+    private sealed class BrowserTestLoggerProvider(ITestOutputHelper output) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new BrowserTestLogger(output, categoryName);
+        public void Dispose() { }
+    }
+
+    private sealed class BrowserTestLogger(ITestOutputHelper output, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            // Limit verbose events to lifecycle messages. Hub invocations can contain protected circuit data.
+            if (logLevel < LogLevel.Warning && !IsLifecycleEvent(category, eventId.Id))
+                return;
+            output.WriteLine(RedactUrlQueries($"Server {logLevel} {category} [{eventId.Id}]: {formatter(state, exception)}"));
+            if (exception is not null)
+                output.WriteLine(RedactUrlQueries(exception.ToString()));
+        }
+
+        private static bool IsLifecycleEvent(string category, int eventId) => category switch
+        {
+            "Microsoft.AspNetCore.SignalR.HubConnectionHandler" => eventId is 5 or 6,
+            "Microsoft.AspNetCore.SignalR.HubConnectionContext" => eventId is 1,
+            "Microsoft.AspNetCore.Http.Connections.Internal.HttpConnectionDispatcher" => eventId is 4 or 10,
+            "Microsoft.AspNetCore.Http.Connections.Internal.Transports.WebSocketsTransport" => eventId is 1 or 2 or 4,
+            "Microsoft.AspNetCore.Components.Server.Circuits.CircuitHost" => eventId is 100 or 101 or 106 or 107 or 108 or 111 or 112,
+            _ => false
+        };
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task ThemeControlsWorkWithStorageBlockedAndMeetContrastTargets()
     {
         await using IBrowserContext context = await NewContextAsync();
@@ -243,6 +346,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task PagesFitResponsiveViewportsAndZoomEquivalentWidths()
     {
         var category = new SearchCategory { Key = "reports", Name = "Reports — 技術資料と検索結果の検証" };
@@ -337,6 +441,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task ChromiumBrowserZoomPreservesReflow()
     {
         // Headless Chromium lacks the browser zoom menu. Set the actual tab zoom
@@ -402,12 +507,17 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "VisualRegression")]
     public async Task VisualBaselines()
     {
+        Assert.True(OperatingSystem.IsLinux(), "Run UX-3 visual regression in the Linux Playwright reference image.");
+        output.WriteLine($"Chromium {_browser.Version} at 1280×800 CSS px, device scale 1, en-US, reduced motion");
         await using IBrowserContext context = await NewContextAsync();
         IPage page = await context.NewPageAsync();
         await SignInAsync(page);
-        string? candidateDirectory = System.Environment.GetEnvironmentVariable("LANTERN_UX3_CAPTURE");
+        string artifacts = Environment.GetEnvironmentVariable("LANTERN_UX3_VISUAL_ARTIFACTS")
+            ?? Path.Combine(AppContext.BaseDirectory, "ux3-visual");
+        List<string> differences = [];
 
         foreach ((string name, string path) in new (string, string)[]
         {
@@ -418,6 +528,8 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         {
             IResponse? navigation = await page.GotoAsync(path);
             Assert.True(navigation?.Ok, path);
+            if (name is "search" or "results")
+                await WaitForInteractiveSearchAsync(page);
             if (name == "results")
                 await page.GetByText("Lantern guide — 日本語の検索ガイド", new() { Exact = true }).First.WaitForAsync();
 
@@ -426,39 +538,64 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
                 await ThemeButton(page, theme).ClickAsync();
                 await AssertThemeAsync(page, theme, theme);
                 await page.Mouse.MoveAsync(1279, 799);
+                await page.EvaluateAsync("async () => { await document.fonts.ready; }");
                 string filename = $"{name}-{theme}.png";
-                string screenshot = Path.Combine(candidateDirectory
-                    ?? Path.Combine(AppContext.BaseDirectory, "ux3-actual"), filename);
                 byte[] actual = await page.ScreenshotAsync(new()
                 {
-                    Path = screenshot,
+                    Path = Path.Combine(artifacts, "candidate", filename),
                     Animations = ScreenshotAnimations.Disabled,
                     Mask = [page.Locator("dt").Filter(new() { HasTextRegex = new("^Uptime$|^Runtime$|^Version$") }).Locator("xpath=following-sibling::dd[1]")],
                     MaskColor = await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor")
                 });
-                if (candidateDirectory is null)
-                    CompareScreenshot(Path.Combine(AppContext.BaseDirectory, "ux3-baselines", filename), actual, screenshot);
+                string? error = CompareScreenshot(filename, actual, artifacts);
+                if (error is not null) differences.Add(error);
             }
         }
+        Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
     }
 
-    private static void CompareScreenshot(string baseline, byte[] screenshot, string actualPath)
+    private string? CompareScreenshot(string filename, byte[] screenshot, string artifacts)
     {
+        string baseline = Path.Combine(AppContext.BaseDirectory, "ux3-baselines", filename);
+        if (!File.Exists(baseline))
+            return $"Missing approved Linux baseline for {filename}. Candidate: {Path.Combine(artifacts, "candidate", filename)}";
+
+        string baselineDirectory = Path.Combine(artifacts, "baseline");
+        Directory.CreateDirectory(baselineDirectory);
+        File.Copy(baseline, Path.Combine(baselineDirectory, filename), overwrite: true);
+
         using var expected = SKBitmap.Decode(baseline);
         using var actual = SKBitmap.Decode(screenshot);
         Assert.NotNull(expected);
         Assert.NotNull(actual);
-        Assert.Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+        if (expected.Width != actual.Width || expected.Height != actual.Height)
+            return $"{filename} has dimensions {actual.Width}×{actual.Height}, expected {expected.Width}×{expected.Height}.";
+
+        using var difference = new SKBitmap(expected.Width, expected.Height);
         SKColor[] expectedPixels = expected.Pixels;
         SKColor[] actualPixels = actual.Pixels;
+        SKColor[] differencePixels = new SKColor[expectedPixels.Length];
         int different = 0;
         for (int i = 0; i < expectedPixels.Length; i++)
         {
             SKColor left = expectedPixels[i], right = actualPixels[i];
-            if (Math.Abs(left.Red - right.Red) > 24 || Math.Abs(left.Green - right.Green) > 24 || Math.Abs(left.Blue - right.Blue) > 24)
-                different++;
+            bool changed = Math.Abs(left.Red - right.Red) > 24
+                || Math.Abs(left.Green - right.Green) > 24
+                || Math.Abs(left.Blue - right.Blue) > 24;
+            if (changed) different++;
+            byte gray = (byte)((left.Red + left.Green + left.Blue) / 9);
+            differencePixels[i] = changed ? SKColors.Magenta : new SKColor(gray, gray, gray);
         }
-        double fraction = (double)different / (expected.Width * expected.Height);
-        Assert.True(fraction <= 0.006, $"{Path.GetFileName(baseline)} differs by {fraction:P2}. Candidate: {actualPath}");
+        difference.Pixels = differencePixels;
+        string diffDirectory = Path.Combine(artifacts, "difference");
+        Directory.CreateDirectory(diffDirectory);
+        using SKData encoded = difference.Encode(SKEncodedImageFormat.Png, 100);
+        using var file = File.Create(Path.Combine(diffDirectory, filename));
+        encoded.SaveTo(file);
+
+        double fraction = (double)different / expectedPixels.Length;
+        string summary = $"{filename} differs by {fraction:P2} ({different:N0} pixels)";
+        output.WriteLine(summary);
+        return fraction <= 0.006 ? null : $"{summary}. Images: {artifacts}";
     }
 }

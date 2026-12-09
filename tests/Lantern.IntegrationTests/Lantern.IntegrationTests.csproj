@@ -52,7 +52,7 @@
     <None Include="data\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="../../docs/work/ux-3-evidence/after/*.png"
+    <None Include="../../docs/work/ux-3-evidence/linux-baselines/*.png"
           Link="ux3-baselines/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

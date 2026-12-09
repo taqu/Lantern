@@ -1,7 +1,6 @@
 name: Browser Tests
 
-# Run live browser tests with isolated Meilisearch on Linux and compare the UX-3
-# visual baselines on Windows, where the reference images were recorded.
+# Run UX-3 functional tests on both platforms and compare pixels in a dedicated Linux image.
 
 on:
   workflow_call:
@@ -29,7 +28,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            filter: Category=Browser&Feature!=UX3
+            filter: Category=Browser
           - os: windows-latest
             filter: Category=Browser&Feature=UX3
     env:
@@ -111,6 +110,7 @@ jobs:
           }
 
       - name: Run browser tests
+        id: browser-suite
         run: >-
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
@@ -119,6 +119,26 @@ jobs:
           --logger "trx;LogFileName=browser-results.trx"
           --results-directory artifacts/test-results/browser
           --collect:"XPlat Code Coverage"
+          -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Repeat the UX-3 navigation and theme test ten times
+        if: always() && (steps.browser-suite.outcome == 'success' || steps.browser-suite.outcome == 'failure')
+        shell: pwsh
+        run: |
+          $failures = @()
+          for ($attempt = 1; $attempt -le 10; $attempt++) {
+              dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj --configuration Release --no-build `
+                --filter 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference' `
+                --logger "trx;LogFileName=theme-$attempt.trx" --results-directory artifacts/test-results/browser/repetitions `
+                -- RunConfiguration.TreatNoTestsAsError=true
+              if ($LASTEXITCODE -ne 0) {
+                  $failures += $attempt
+                  Write-Output "::error::UX-3 repetition $attempt failed"
+              }
+          }
+          if ($failures.Count -gt 0) {
+              throw "Failed repetitions: $($failures -join ', ')"
+          }
 
       - name: Print Meilisearch logs on failure
         if: failure() && runner.os == 'Linux'
@@ -131,7 +151,6 @@ jobs:
           name: browser-test-results-${{ matrix.os }}
           path: |
             artifacts/test-results/browser/
-            tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
           retention-days: 30
 
       - name: Stop browser Meilisearch
@@ -140,3 +159,49 @@ jobs:
           if docker container inspect lantern-browser-meilisearch >/dev/null 2>&1; then
             docker rm --force lantern-browser-meilisearch
           fi
+
+  visual-regression:
+    name: UX-3 Visual Regression (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.49.0-noble@sha256:0fc07c73230cb7c376a528d7ffc83c4bdcdcd3fc7efbe54a2eed72b1ec118377
+    env:
+      TZ: UTC
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+
+      - name: Setup reference .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+
+      - name: Record rendering environment
+        run: |
+          cat /etc/os-release
+          fc-match system-ui
+          fc-match 'sans-serif:lang=ja'
+          dotnet --version
+
+      - name: Run visual regression tests
+        run: |
+          export LANTERN_UX3_VISUAL_ARTIFACTS="$PWD/artifacts/ux3-visual"
+          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
+            --configuration Release \
+            --filter "Feature=UX3&Category=VisualRegression" \
+            --logger "trx;LogFileName=ux3-visual.trx" \
+            --results-directory artifacts/test-results/visual \
+            -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Upload screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ux3-visual-regression-linux
+          path: |
+            artifacts/test-results/visual/
+            artifacts/ux3-visual/
+          retention-days: 30

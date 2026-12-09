@@ -26,7 +26,8 @@
 
 <PageTitle>@(_submittedQuery.Length > 0 ? $"{_submittedQuery} \u2014 Lantern" : "Lantern")</PageTitle>
 
-<div class="search-page @(_submittedQuery.Length > 0 ? "search-page--results" : "") @(_previewItem != null ? "search-page--preview" : "")">
+<div class="search-page @(_submittedQuery.Length > 0 ? "search-page--results" : "") @(_previewItem != null ? "search-page--preview" : "")"
+     data-interactive="@(RendererInfo.IsInteractive ? "true" : "false")">
 
 @if (_submittedQuery.Length == 0)
 {
