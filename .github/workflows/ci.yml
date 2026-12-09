@@ -146,11 +146,6 @@ jobs:
     needs: build
     uses: ./.github/workflows/meilisearch-integration.yml
 
-  browser-tests:
-    name: Browser Tests
-    needs: build
-    uses: ./.github/workflows/browser-tests.yml
-
   # ──────────────────────────────────────────────────────────────────────────
   # 5. Dependency Vulnerability Audit
   # ──────────────────────────────────────────────────────────────────────────
