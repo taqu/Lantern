@@ -28,7 +28,11 @@ Console error: [2026-12-09T16:55:16.775Z] Error: Failed to start the connection:
 Console error: [2026-12-09T16:55:16.775Z] Error: Error: Failed to complete negotiation with the server: TypeError: Failed to fetch
 ```
 
-The corrected test waits for the Public search response to finish and for the search component to render interactively before reloading. It also waits for interactivity after reload. The server trace confirms both circuits completed negotiation, opened a WebSocket, and rendered. The context closes before the test checks collected errors and before the fixture shuts down Kestrel. Existing geometry, keyboard, and preference assertions are retained. Diagnostic logs include browser and circuit lifecycle events with URL queries and hub invocation payloads excluded.
+The corrected test waits for the Public search response to finish and for the search component's first interactive render and startup interop to finish before reloading. It checks the same readiness condition after reload. The server trace confirms both circuits completed negotiation, opened a WebSocket, and rendered. The context closes before the test checks collected errors and before the fixture shuts down Kestrel. Diagnostic logs include browser and circuit lifecycle events with URL queries and hub invocation payloads excluded.
+
+The first hosted Windows fix passed all four functional tests and all ten repetitions. The next run passed the four functional tests, then failed repetition 5 with `Request failed: GET http://127.0.0.1:55376/js/search-history.c3hio3fz7p.js: net::ERR_ABORTED`. All nine other repetitions passed. This found a second window after the circuit's initial render but before search-history finished loading. The readiness marker now follows startup interop. [First hosted Windows reports](https://github.com/taqu/Lantern/actions/runs/48352054039/artifacts/16310060941) · [Second hosted Windows reports](https://github.com/taqu/Lantern/actions/runs/48353997011/artifacts/16309132737)
+
+The Ubuntu functional profile exposed an independent reflow defect at a 195 px layout viewport, equivalent to the test's 390 px viewport at 200% zoom. The sign-in heading overflowed the 195 px viewport by 2 px with the Linux system font. The sign-in brand row now wraps when its content cannot fit. The reflow assertion remains in place at every original viewport and zoom. The crawler table keyboard assertion now verifies focus and sends the key through the focused region. [Ubuntu functional failure](https://github.com/taqu/Lantern/actions/runs/48401207213/artifacts/16334520121)
 
 ## Screenshot comparison
 
@@ -42,9 +46,10 @@ All twelve Linux candidates were inspected against the historical Windows images
 
 ## Files and release gate
 
-- `.github/workflows/browser-tests.yml` runs the four UX-3 functional tests on both hosted platforms, runs ten independent repetitions on each, and adds the Linux visual job.
+- `.github/workflows/browser-tests.yml` runs the four UX-3 functional tests on both hosted platforms, runs ten independent repetitions on each, and adds the Linux visual job. The existing Linux live browser suite keeps its isolated Meilisearch job. Functional artifacts upload before the repetition step.
 - `ThemeBrowserTests.cs` adds navigation and circuit diagnostics, waits for readiness, separates the test traits, and writes screenshot comparisons.
 - `Search.razor` exposes Blazor's interactive render state on the existing search container.
+- `Login.razor.css` allows the sign-in brand to wrap when the logo and title do not fit beside each other.
 - `Lantern.IntegrationTests.csproj` copies the designated Linux baselines into the test output.
 - `ux-3-evidence/linux-baselines/` holds the twelve reviewed Linux reference images.
 - `ux-3-verification.md` describes the functional and visual commands and how to review baseline updates.
