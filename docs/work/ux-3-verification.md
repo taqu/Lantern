@@ -90,24 +90,23 @@ The local Debug run passed all 26 selected tests, including the five UX-3 browse
 
 ## Baseline maintenance
 
-Run the suite on Windows with the repository's Playwright Chromium build:
+Run the functional suite on Windows or Linux with the repository's Playwright Chromium build:
 
 ```powershell
 dotnet build tests/Lantern.IntegrationTests
 ./tests/Lantern.IntegrationTests/bin/Debug/net10.0/playwright.ps1 install chromium
-dotnet test tests/Lantern.IntegrationTests --no-build --filter 'Feature=UX3'
+dotnet test tests/Lantern.IntegrationTests --no-build --filter 'Feature=UX3&Category=Browser'
 ```
 
-For an intentional design change, capture candidates to a separate directory:
+Run pixel comparisons in the Ubuntu 24.04 Playwright container pinned in [Browser Tests](../../.github/workflows/browser-tests.yml). The image fixes Chromium and its rendering libraries and fonts. The job also pins the .NET SDK. Inside that environment, run:
 
-```powershell
-$env:LANTERN_UX3_CAPTURE = Join-Path $PWD 'artifacts/ux3-candidates'
-dotnet test tests/Lantern.IntegrationTests --no-build --filter 'FullyQualifiedName~ThemeBrowserTests.VisualBaselines'
-Remove-Item Env:LANTERN_UX3_CAPTURE
+```bash
+export LANTERN_UX3_VISUAL_ARTIFACTS="$PWD/artifacts/ux3-visual"
+dotnet test tests/Lantern.IntegrationTests -c Release --filter 'Feature=UX3&Category=VisualRegression'
 ```
 
-Review each candidate against its reference and copy only approved PNGs to `ux-3-evidence/after`. Rebuild to copy those baselines to the test output, then rerun `Feature=UX3` in comparison mode. The Windows GitHub Actions job archives the actual images and test results for review.
+The visual job always compares candidates against the approved Linux baselines and uploads the reference, candidate, and difference images. Magenta marks pixels with a channel difference greater than 24. For an intentional design change, review the three images and copy each approved candidate to `ux-3-evidence/linux-baselines`. Rebuild and rerun the visual profile to verify the update. The screenshots under `ux-3-evidence/after` document the original Windows review.
 
 ## Remaining verification limits
 
-Browser evidence is from local Windows Chromium. The new GitHub Actions job still needs its first hosted run. The responsive matrix uses an offline fixture. Live Meilisearch, populated MCP credential states, and an induced reconnect were outside this browser run. The targeted accessibility checks cover the affected components and provide partial WCAG 2.2 AA evidence. Full conformance and assistive technology testing remain outside this report.
+The original browser evidence above is from local Windows Chromium. The responsive matrix uses an offline fixture. Live Meilisearch, populated MCP credential states, and an induced reconnect were outside that browser run. The targeted accessibility checks cover the affected components and provide partial WCAG 2.2 AA evidence. Full conformance and assistive technology testing remain outside this report.
