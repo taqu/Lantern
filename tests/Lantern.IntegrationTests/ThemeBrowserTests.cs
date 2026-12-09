@@ -429,7 +429,8 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
             }
             """);
         await table.FocusAsync();
-        await page.Keyboard.PressAsync("ArrowRight");
+        await Assertions.Expect(table).ToBeFocusedAsync();
+        await table.PressAsync("ArrowRight");
         await page.WaitForFunctionAsync("() => document.querySelector('[aria-label=\"Crawlers table\"]').scrollLeft > 0");
         // The action is inside the scrolling table. Open and cancel the confirmation.
         await table.GetByRole(AriaRole.Button, new() { Name = "Delete", Exact = true }).First.ClickAsync();

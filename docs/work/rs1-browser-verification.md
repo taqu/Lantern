@@ -19,6 +19,15 @@ Response: 200 POST http://127.0.0.1:57874/_blazor/negotiate
 
 The original hosted run reached negotiation in the same reload window. Its TRX shortened the negotiation URL and three resulting console messages. Five additional runs of the original navigation sequence reproduced the two local cancellations each time. [Original hosted failure](https://github.com/taqu/Lantern/actions/runs/48344277336)
 
+An isolated diagnostic run canceled the in-flight negotiation POST. This reproduced the hosted console message sequence with full text and verified that the error assertion still fails on a negotiation failure. The diagnostic interception existed only in the local reproduction.
+
+```text
+Request failed: POST http://127.0.0.1:51922/_blazor/negotiate: net::ERR_ABORTED
+Console error: [2026-12-09T16:55:16.775Z] Error: Failed to complete negotiation with the server: TypeError: Failed to fetch
+Console error: [2026-12-09T16:55:16.775Z] Error: Failed to start the connection: Error: Failed to complete negotiation with the server: TypeError: Failed to fetch
+Console error: [2026-12-09T16:55:16.775Z] Error: Error: Failed to complete negotiation with the server: TypeError: Failed to fetch
+```
+
 The corrected test waits for the Public search response to finish and for the search component to render interactively before reloading. It also waits for interactivity after reload. The server trace confirms both circuits completed negotiation, opened a WebSocket, and rendered. The context closes before the test checks collected errors and before the fixture shuts down Kestrel. Existing geometry, keyboard, and preference assertions are retained. Diagnostic logs include browser and circuit lifecycle events with URL queries and hub invocation payloads excluded.
 
 ## Screenshot comparison
@@ -29,7 +38,7 @@ The hosted Settings baseline and candidate both measured 1280 × 800 pixels. The
 
 The comparison gate now uses the digest-pinned Ubuntu 24.04 Playwright image, Chromium from Playwright 1.49.0, SDK 10.0.403, device scale 1, a 1280 × 800 viewport, `en-US`, and reduced motion. The job records the environment and font matches. Capture awaits page load, interactive search where applicable, deterministic search content, theme state, and font readiness. It masks only the existing variable System fields. The visual test checks all twelve images at the original 0.60% budget and uploads the baseline, candidate, and magenta difference images.
 
-All twelve Linux candidates were inspected against the historical Windows images and pixel differences. Changes ranged from 0.842% to 3.673% and were concentrated in text and the edges of controls sized by their labels. Both themes retained their expected colors, page structure, and content, including the Japanese search hit and the stable System values. The reviewed PNGs are committed in `ux-3-evidence/linux-baselines`. [Linux capture job](https://github.com/taqu/Lantern/actions/runs/48352054039/job/148476867740) · [Candidate artifact](https://github.com/taqu/Lantern/actions/runs/48352054039/artifacts/16309185380)
+All twelve Linux candidates were inspected against the historical Windows images and pixel differences. Changes ranged from 0.842% to 3.673% and were concentrated in text and the edges of controls sized by their labels. Both themes retained their expected colors, page structure, and content, including the Japanese search hit and the stable System values. The pinned container reported WenQuanYi Zen Hei as the Fontconfig match for `system-ui` and for the Japanese fallback query. The reviewed PNGs are in `ux-3-evidence/linux-baselines`. An independent run of the same container matched all twelve references with zero pixels above the threshold. [Linux capture job](https://github.com/taqu/Lantern/actions/runs/48352054039/job/148476867740) · [Candidate artifact](https://github.com/taqu/Lantern/actions/runs/48352054039/artifacts/16309185380)
 
 ## Files and release gate
 

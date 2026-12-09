@@ -20,7 +20,7 @@ env:
 
 jobs:
   browser-tests:
-    name: Browser Tests (${{ matrix.os }})
+    name: ${{ matrix.profile }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -28,9 +28,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            filter: Category=Browser
-          - os: windows-latest
+            profile: UX-3 Functional
             filter: Category=Browser&Feature=UX3
+          - os: windows-latest
+            profile: UX-3 Functional
+            filter: Category=Browser&Feature=UX3
+          - os: ubuntu-latest
+            profile: Live Browser Tests
+            filter: Category=Browser&Feature!=UX3
     env:
       LANTERN_TEST_MEILI_URL: http://127.0.0.1:17700
       LANTERN_TEST_MEILI_API_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
@@ -38,7 +43,7 @@ jobs:
       LANTERN_TEST_MEILI_TIMEOUT_SECONDS: 60
     steps:
       - name: Start loopback Meilisearch for browser tests
-        if: runner.os == 'Linux'
+        if: matrix.profile == 'Live Browser Tests'
         shell: bash
         run: |
           # The slow-indexing test starts a mock embedder on the runner's loopback.
@@ -51,7 +56,7 @@ jobs:
             getmeili/meilisearch:v1.57.0
 
       - name: Wait for authenticated Meilisearch readiness
-        if: runner.os == 'Linux'
+        if: matrix.profile == 'Live Browser Tests'
         shell: bash
         run: |
           deadline=$((SECONDS + 60))
@@ -121,19 +126,39 @@ jobs:
           --collect:"XPlat Code Coverage"
           -- RunConfiguration.TreatNoTestsAsError=true
 
+      - name: Upload browser test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.profile }}-results-${{ matrix.os }}
+          path: artifacts/test-results/browser/
+          retention-days: 30
+
       - name: Repeat the UX-3 navigation and theme test ten times
-        if: always() && (steps.browser-suite.outcome == 'success' || steps.browser-suite.outcome == 'failure')
+        if: >-
+          !cancelled() && matrix.profile == 'UX-3 Functional' &&
+          (steps.browser-suite.outcome == 'success' || steps.browser-suite.outcome == 'failure')
         shell: pwsh
         run: |
           $failures = @()
           for ($attempt = 1; $attempt -le 10; $attempt++) {
-              dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj --configuration Release --no-build `
-                --filter 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference' `
-                --logger "trx;LogFileName=theme-$attempt.trx" --results-directory artifacts/test-results/browser/repetitions `
-                -- RunConfiguration.TreatNoTestsAsError=true
+              Write-Output "Running UX-3 repetition $attempt of 10"
+              $testArguments = @(
+                  'test', 'tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj', '--configuration', 'Release',
+                  '--no-build', '--filter', 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference',
+                  '--logger', "trx;LogFileName=theme-$attempt.trx", '--results-directory', 'artifacts/test-results/repetitions',
+                  '--blame-hang-timeout', '60s', '--blame-hang-dump-type', 'none',
+                  '--', 'RunConfiguration.TreatNoTestsAsError=true'
+              )
+              if ($IsLinux) {
+                  timeout --kill-after=10s 90s dotnet @testArguments
+              }
+              else {
+                  dotnet @testArguments
+              }
               if ($LASTEXITCODE -ne 0) {
                   $failures += $attempt
-                  Write-Output "::error::UX-3 repetition $attempt failed"
+                  Write-Output "::error::UX-3 repetition $attempt failed (exit $LASTEXITCODE)"
               }
           }
           if ($failures.Count -gt 0) {
@@ -141,20 +166,19 @@ jobs:
           }
 
       - name: Print Meilisearch logs on failure
-        if: failure() && runner.os == 'Linux'
+        if: failure() && matrix.profile == 'Live Browser Tests'
         run: docker logs lantern-browser-meilisearch
 
-      - name: Upload browser test results
-        if: always()
+      - name: Upload UX-3 repetition results
+        if: always() && matrix.profile == 'UX-3 Functional'
         uses: actions/upload-artifact@v4
         with:
-          name: browser-test-results-${{ matrix.os }}
-          path: |
-            artifacts/test-results/browser/
+          name: ux3-repetitions-${{ matrix.os }}
+          path: artifacts/test-results/repetitions/
           retention-days: 30
 
       - name: Stop browser Meilisearch
-        if: always() && runner.os == 'Linux'
+        if: always() && matrix.profile == 'Live Browser Tests'
         run: |
           if docker container inspect lantern-browser-meilisearch >/dev/null 2>&1; then
             docker rm --force lantern-browser-meilisearch

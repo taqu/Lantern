@@ -27,7 +27,7 @@
 <PageTitle>@(_submittedQuery.Length > 0 ? $"{_submittedQuery} \u2014 Lantern" : "Lantern")</PageTitle>
 
 <div class="search-page @(_submittedQuery.Length > 0 ? "search-page--results" : "") @(_previewItem != null ? "search-page--preview" : "")"
-     data-interactive="@(RendererInfo.IsInteractive ? "true" : "false")">
+     data-interactive="@(_interactiveReady ? "true" : "false")">
 
 @if (_submittedQuery.Length == 0)
 {
@@ -440,6 +440,7 @@ else
     private string _query = "";
     private string _submittedQuery = "";
     private bool _isLoading;
+    private bool _interactiveReady;
     private string? _errorMessage;
     private SearchPageResponse? _response;
     private CancellationTokenSource? _cts;
@@ -537,6 +538,12 @@ else
                 _lastLayoutHadQuery = layoutHasQuery;
                 await EnsureAssistanceModuleInstalledAsync();
             }
+        }
+
+        if (firstRender)
+        {
+            _interactiveReady = true;
+            StateHasChanged();
         }
     }
 
