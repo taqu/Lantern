@@ -25,16 +25,17 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Playwright;
+using SkiaSharp;
 using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests.DocumentPreview;
 
-[Trait("Category", "Browser")]
 [Trait("Feature", "UX5")]
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
 {
     [Theory]
+    [Trait("Category", "Browser")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CrawlCompletionAndRegisteredSourceAgreeWithSearch(bool replaceCrawler)
@@ -88,6 +89,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task CrawlReportsFailedMeilisearchTaskAndKeepsTheKeywordDocument()
     {
         await using MeilisearchTestSession indexes = new();
@@ -133,6 +135,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task PublishedCrawlerKeepsSlowMeilisearchTaskUntilItSucceeds()
     {
         await using MeilisearchTestSession indexes = new();
@@ -235,6 +238,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task CrawlerIndexedPowerPointCanBePreviewedWithoutFileDelivery()
     {
         await using MeilisearchTestSession indexes = new();
@@ -286,10 +290,15 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ProductionCrawlerFilesOpenPreviews(bool hybrid)
+    [Fact]
+    [Trait("Category", "Browser")]
+    public Task ProductionCrawlerFilesOpenPreviews() => VerifyProductionCrawlerFilesOpenPreviewsAsync(hybrid: false);
+
+    [Fact]
+    [Trait("Category", "ExternalEmbedding")]
+    public Task HybridProductionCrawlerFilesOpenPreviews() => VerifyProductionCrawlerFilesOpenPreviewsAsync(hybrid: true);
+
+    private async Task VerifyProductionCrawlerFilesOpenPreviewsAsync(bool hybrid)
     {
         await using MeilisearchTestSession indexes = new();
         string documents = indexes.NewIndexUid("crawler-docs");
@@ -324,7 +333,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
             SourceLocationFixtures.BuildPptx(3, slide => $"Slide {slide}", slide => $"indirectoverview{slide}", original: false));
         File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.ppt"), site.PathOf("crawlerlegacy.ppt"));
         File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.xls"), site.PathOf("crawlerlegacy.xls"));
-        await WritePreviewImageAsync(site.PathOf("crawlerdiagram.png"));
+        WritePreviewImage(site.PathOf("crawlerdiagram.png"));
         await File.WriteAllTextAsync(Path.Combine(site.BlockedRoot, "crawlerblocked.txt"), "crawlerblocked content");
         string? actualPpt = hybrid ? null : Environment.GetEnvironmentVariable("LANTERN_UX5_ACTUAL_PPT");
         if (actualPpt != null)
@@ -551,6 +560,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Browser")]
     public async Task ExistingIndexSupportsPreviewWithLegacyMetadata()
     {
         await using MeilisearchTestSession indexes = new();
@@ -601,10 +611,15 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SearchResultsOpenAuthorizedPreviews(bool hybrid)
+    [Fact]
+    [Trait("Category", "Browser")]
+    public Task SearchResultsOpenAuthorizedPreviews() => VerifySearchResultsOpenAuthorizedPreviewsAsync(hybrid: false);
+
+    [Fact]
+    [Trait("Category", "ExternalEmbedding")]
+    public Task HybridSearchResultsOpenAuthorizedPreviews() => VerifySearchResultsOpenAuthorizedPreviewsAsync(hybrid: true);
+
+    private async Task VerifySearchResultsOpenAuthorizedPreviewsAsync(bool hybrid)
     {
         await using MeilisearchTestSession indexes = new();
         string documents = indexes.NewIndexUid("preview-docs");
@@ -864,15 +879,16 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         while (wait.Elapsed < TimeSpan.FromSeconds(30))
         {
             byte[] screenshot = await frame.ScreenshotAsync();
-            using var image = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(screenshot);
+            using var image = SKBitmap.Decode(screenshot);
+            Assert.NotNull(image);
             int light = 0;
             int dark = 0;
             for (int y = image.Height / 4; y < image.Height - 8; y += 5)
                 for (int x = 8; x < image.Width - 8; x += 5)
                 {
-                    var pixel = image[x, y];
-                    if (pixel.R > 240 && pixel.G > 240 && pixel.B > 240) light++;
-                    if (pixel.R < 115 && pixel.G < 115 && pixel.B < 115) dark++;
+                    SKColor pixel = image.GetPixel(x, y);
+                    if (pixel.Red > 240 && pixel.Green > 240 && pixel.Blue > 240) light++;
+                    if (pixel.Red < 115 && pixel.Green < 115 && pixel.Blue < 115) dark++;
                 }
             if (light >= 150 && dark >= 150) return true;
             await Task.Delay(250);
@@ -880,14 +896,14 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         return false;
     }
 
-    private static async Task WritePreviewImageAsync(string path)
+    private static void WritePreviewImage(string path)
     {
-        using var png = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(480, 270);
+        using var png = new SKBitmap(480, 270);
         for (int y = 0; y < png.Height; y++)
             for (int x = 0; x < png.Width; x++)
-                png[x, y] = x / 120 % 2 == y / 90 % 2 ? new(33, 81, 114) : new(233, 182, 92);
-        await using FileStream file = File.Create(path);
-        await png.SaveAsync(file, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+                png.SetPixel(x, y, x / 120 % 2 == y / 90 % 2 ? new(33, 81, 114) : new(233, 182, 92));
+        using FileStream file = File.Create(path);
+        Assert.True(png.Encode(file, SKEncodedImageFormat.Png, 100));
     }
 
     private static async Task SeedAsync(PreviewTestSite site, MeilisearchTestSession indexes, string documents, string passages)
@@ -897,7 +913,7 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         File.WriteAllText(Path.Combine(fixtures, "notes.txt"),
             string.Concat(Enumerable.Repeat("This paragraph describes a controlled document fixture. ", 18)) +
             "\n\nLonger context for the synthetic preview fixture.\n\nThe final paragraph contains Japanese 日本語.");
-        await WritePreviewImageAsync(Path.Combine(fixtures, "diagram.png"));
+        WritePreviewImage(Path.Combine(fixtures, "diagram.png"));
         File.WriteAllText(Path.Combine(fixtures, "bad.png"), "Invalid raster");
         File.WriteAllBytes(Path.Combine(fixtures, "unsupported.bin"), new byte[64]);
         File.WriteAllText(Path.Combine(fixtures, "missing.txt"), "File later removed");

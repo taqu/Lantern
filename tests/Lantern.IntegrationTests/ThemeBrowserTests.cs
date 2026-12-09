@@ -6,8 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests;
@@ -445,24 +444,20 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
 
     private static void CompareScreenshot(string baseline, byte[] screenshot, string actualPath)
     {
-        using Image<Rgba32> expected = Image.Load<Rgba32>(baseline);
-        using Image<Rgba32> actual = Image.Load<Rgba32>(screenshot);
+        using var expected = SKBitmap.Decode(baseline);
+        using var actual = SKBitmap.Decode(screenshot);
+        Assert.NotNull(expected);
+        Assert.NotNull(actual);
         Assert.Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+        SKColor[] expectedPixels = expected.Pixels;
+        SKColor[] actualPixels = actual.Pixels;
         int different = 0;
-        expected.ProcessPixelRows(actual, (expectedPixels, actualPixels) =>
+        for (int i = 0; i < expectedPixels.Length; i++)
         {
-            for (int y = 0; y < expectedPixels.Height; y++)
-            {
-                Span<Rgba32> expectedRow = expectedPixels.GetRowSpan(y);
-                Span<Rgba32> actualRow = actualPixels.GetRowSpan(y);
-                for (int x = 0; x < expectedRow.Length; x++)
-                {
-                    Rgba32 left = expectedRow[x], right = actualRow[x];
-                    if (Math.Abs(left.R - right.R) > 24 || Math.Abs(left.G - right.G) > 24 || Math.Abs(left.B - right.B) > 24)
-                        different++;
-                }
-            }
-        });
+            SKColor left = expectedPixels[i], right = actualPixels[i];
+            if (Math.Abs(left.Red - right.Red) > 24 || Math.Abs(left.Green - right.Green) > 24 || Math.Abs(left.Blue - right.Blue) > 24)
+                different++;
+        }
         double fraction = (double)different / (expected.Width * expected.Height);
         Assert.True(fraction <= 0.006, $"{Path.GetFileName(baseline)} differs by {fraction:P2}. Candidate: {actualPath}");
     }

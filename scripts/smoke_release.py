@@ -899,17 +899,21 @@ def smoke(package, work, model, cert, key, password, credentials, browser=None, 
                 verify_search_browser()
             if preview_project:
                 scenario("Packaged crawler and preview", "production crawls index distinct searchable, previewable files")
-                preview_env = dict(env, MODEL_PATH=str(model), LANTERN_TEST_MEILI_URL=meili_url,
+                preview_env = dict(env, LANTERN_TEST_MEILI_URL=meili_url,
                                    LANTERN_TEST_MEILI_API_KEY=master_key,
                                    LANTERN_TEST_MEILI_INDEX_PREFIX="lantern-package-preview",
                                    LANTERN_TEST_EMBEDDING_PORT=str(port()),
                                    LANTERN_PREVIEW_TEST_PACKAGE=str(executable))
+                preview_filter = "Feature=UX5&Category=Browser"
+                if model:
+                    preview_env["MODEL_PATH"] = str(model)
+                    preview_filter = "Feature=UX5"
                 saved_config = config_path.read_bytes()
                 try:
                     with (work / "packaged-preview.log").open("wb") as output:
                         subprocess.run(
                             ["dotnet", "test", str(preview_project), "-c", "Release", "--no-build",
-                             "--filter", "Feature=UX5", "--logger", "console;verbosity=normal"],
+                             "--filter", preview_filter, "--logger", "console;verbosity=normal"],
                             env=preview_env, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=600,
                         )
                 finally:
@@ -978,8 +982,8 @@ if __name__ == "__main__":
     model_path = args.model.resolve(strict=True) if args.model else None
     if bool(args.cert) != bool(args.cert_key):
         parser.error("--cert and --cert-key must be used together")
-    if (args.browser or args.preview_project) and not model_path:
-        parser.error("--browser and --preview-project require --model")
+    if args.browser and not model_path:
+        parser.error("--browser requires --model")
     browser_path = args.browser.resolve(strict=True) if args.browser else None
     preview_project = args.preview_project.resolve(strict=True) if args.preview_project else None
     cert_path = args.cert.resolve(strict=True) if args.cert else None

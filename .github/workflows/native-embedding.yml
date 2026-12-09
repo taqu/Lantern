@@ -156,6 +156,13 @@ jobs:
       - name: Restore
         run: dotnet restore
 
+      - name: Build external embedding tests
+        run: dotnet build tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj --configuration Release --no-restore
+
+      - name: Install Playwright Chromium
+        shell: pwsh
+        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+
       - name: Run external embedding tests
         env:
           LANTERN_TEST_MEILI_API_KEY: ${{ steps.meili-key.outputs.key }}
@@ -163,7 +170,7 @@ jobs:
         run: >
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
-          --no-restore
+          --no-build
           --filter "Category=ExternalEmbedding"
           --logger "trx;LogFileName=embedding-results.trx"
           --results-directory artifacts/test-results/embedding

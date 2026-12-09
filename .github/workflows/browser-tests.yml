@@ -1,8 +1,7 @@
 name: Browser Tests
 
-# Run Playwright browser tests against an isolated Meilisearch Docker service.
-# Browser tests use OfflineLanternHost or PreviewTestSite and do not require the
-# external embedding runtime or the Granite GGUF model.
+# Run live browser tests with isolated Meilisearch on Linux and compare the UX-3
+# visual baselines on Windows, where the reference images were recorded.
 
 on:
   workflow_call:
@@ -22,25 +21,38 @@ env:
 
 jobs:
   browser-tests:
-    name: Browser Tests (Playwright)
-    runs-on: ubuntu-latest
+    name: Browser Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            filter: Category=Browser&Feature!=UX3
+          - os: windows-latest
+            filter: Category=Browser&Feature=UX3
     env:
       LANTERN_TEST_MEILI_URL: http://127.0.0.1:17700
       LANTERN_TEST_MEILI_API_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
       LANTERN_TEST_MEILI_INDEX_PREFIX: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LANTERN_TEST_MEILI_TIMEOUT_SECONDS: 60
-    services:
-      meilisearch:
-        image: getmeili/meilisearch:v1.57.0
-        env:
-          MEILI_ENV: production
-          MEILI_NO_ANALYTICS: 'true'
-          MEILI_MASTER_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
-        ports:
-          - '17700:7700'
     steps:
+      - name: Start loopback Meilisearch for browser tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # The slow-indexing test starts a mock embedder on the runner's loopback.
+          docker run --detach --name lantern-browser-meilisearch --network host \
+            --env MEILI_HTTP_ADDR=127.0.0.1:17700 \
+            --env MEILI_ENV=production \
+            --env MEILI_NO_ANALYTICS=true \
+            --env MEILI_MASTER_KEY="$LANTERN_TEST_MEILI_API_KEY" \
+            --env MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS=127.0.0.1/32 \
+            getmeili/meilisearch:v1.57.0
+
       - name: Wait for authenticated Meilisearch readiness
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           deadline=$((SECONDS + 60))
@@ -86,28 +98,35 @@ jobs:
 
       - name: Install Playwright Chromium
         shell: pwsh
-        run: ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+        run: |
+          $options = if ($IsLinux) { @('--with-deps', 'chromium') } else { @('chromium') }
+          ./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1 install @options
 
       - name: Run browser tests
         run: >-
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
           --configuration Release
           --no-build
-          --filter "Category=Browser"
+          --filter "${{ matrix.filter }}"
           --logger "trx;LogFileName=browser-results.trx"
           --results-directory artifacts/test-results/browser
           --collect:"XPlat Code Coverage"
 
       - name: Print Meilisearch logs on failure
-        if: failure()
-        env:
-          CONTAINER_ID: ${{ job.services.meilisearch.id }}
-        run: docker logs "$CONTAINER_ID"
+        if: failure() && runner.os == 'Linux'
+        run: docker logs lantern-browser-meilisearch
 
       - name: Upload browser test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.os }}
           path: artifacts/test-results/browser/
           retention-days: 30
+
+      - name: Stop browser Meilisearch
+        if: always() && runner.os == 'Linux'
+        run: |
+          if docker container inspect lantern-browser-meilisearch >/dev/null 2>&1; then
+            docker rm --force lantern-browser-meilisearch
+          fi

@@ -157,9 +157,9 @@ jobs:
       - name: Test startup and package validators
         run: python -B -m unittest discover -s source/scripts -p 'test_*.py'
 
-      - name: Fetch model and preview fixtures
+      - name: Fetch preview fixtures
         working-directory: source
-        run: git lfs pull --include="resources/granite-embedding-97M-multilingual-r2.gguf,tests/Lantern.IntegrationTests/data/**" --exclude=""
+        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**" --exclude=""
 
       - name: Build packaged preview tests
         working-directory: source
@@ -219,7 +219,6 @@ jobs:
           fi
           mkdir -p artifacts/smoke-diagnostics
           python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
-            --model source/resources/granite-embedding-97M-multilingual-r2.gguf \
             --preview-project source/tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
             --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/summary.log
 
