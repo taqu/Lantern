@@ -19,6 +19,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     private const string Password = "lantern-browser-test-password";
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"lantern-ux3-{Guid.NewGuid():N}");
     private readonly string? _phaseLog = Environment.GetEnvironmentVariable("LANTERN_UX3_PHASE_LOG");
+    private readonly Lock _phaseLogLock = new();
     private OfflineLanternHost _host = null!;
     private WebApplicationFactory<Program> _app = null!;
     private IPlaywright _playwright = null!;
@@ -71,7 +72,10 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
     {
         output.WriteLine(message);
         if (_phaseLog is not null)
-            File.AppendAllText(_phaseLog, $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}");
+        {
+            lock (_phaseLogLock)
+                File.AppendAllText(_phaseLog, $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}");
+        }
     }
 
     private Task<IBrowserContext> NewContextAsync() => _browser.NewContextAsync(new()
@@ -95,11 +99,22 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
 
     private static async Task NavigateByLinkAsync(IPage page, string link, string path)
     {
+        await page.EvaluateAsync("""
+            path => {
+                window.ux3CompletedNavigation = null;
+                const complete = () => {
+                    if (location.pathname !== path) return;
+                    window.ux3CompletedNavigation = path;
+                    Blazor.removeEventListener('enhancednavigationend', complete);
+                };
+                Blazor.addEventListener('enhancednavigationend', complete);
+            }
+            """, path);
         IResponse navigation = await page.RunAndWaitForResponseAsync(
             () => page.GetByRole(AriaRole.Link, new() { Name = link }).ClickAsync(),
             response => response.Request.Method == "GET" && new Uri(response.Url).AbsolutePath == path);
         Assert.True(navigation.Ok, $"{path} returned HTTP {navigation.Status}.");
-        Assert.Null(await navigation.FinishedAsync().WaitAsync(TimeSpan.FromSeconds(8)));
+        await page.WaitForFunctionAsync("path => window.ux3CompletedNavigation === path", path);
         await page.WaitForURLAsync($"**{path}");
     }
 
@@ -141,7 +156,7 @@ public sealed class ThemeBrowserTests(ITestOutputHelper output) : IAsyncLifetime
         {
             error = RedactUrlQueries(error);
             errors.Add(error);
-            output.WriteLine(error);
+            RecordPhase(error);
         }
         page.PageError += (_, error) => ReportError($"Page error: {error}");
         page.Console += (_, message) =>
