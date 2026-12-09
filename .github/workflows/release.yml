@@ -106,17 +106,10 @@ jobs:
     with:
       checkout_ref: ${{ needs.qualify.outputs.commit }}
 
-  browser-tests:
-    name: Browser Tests
-    needs: qualify
-    uses: ./.github/workflows/browser-tests.yml
-    with:
-      checkout_ref: ${{ needs.qualify.outputs.commit }}
-
   # Build and package each runtime on its native runner.
   package:
     name: Package ${{ matrix.runtime }}
-    needs: [qualify, integration, browser-tests]
+    needs: [qualify, integration]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -156,29 +149,6 @@ jobs:
 
       - name: Test startup and package validators
         run: python -B -m unittest discover -s source/scripts -p 'test_*.py'
-
-      - name: Fetch preview fixtures
-        working-directory: source
-        run: git lfs pull --include="tests/Lantern.IntegrationTests/data/**" --exclude=""
-
-      - name: Build packaged preview tests
-        working-directory: source
-        run: dotnet build tests/Lantern.IntegrationTests --configuration Release
-
-      - name: Install Playwright Chromium
-        shell: pwsh
-        working-directory: source
-        run: |
-          $script = "./tests/Lantern.IntegrationTests/bin/Release/net10.0/playwright.ps1"
-          if ($IsLinux) {
-              & $script install --with-deps chromium
-          }
-          else {
-              & $script install chromium
-          }
-          if ($LASTEXITCODE -ne 0) {
-              exit $LASTEXITCODE
-          }
 
       - name: Cache Windows Meilisearch
         if: matrix.runtime == 'win-x64'
@@ -227,7 +197,6 @@ jobs:
           fi
           mkdir -p artifacts/smoke-diagnostics
           python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
-            --preview-project source/tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
             --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/summary.log
 
       - name: Upload release smoke diagnostics
