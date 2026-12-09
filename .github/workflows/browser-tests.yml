@@ -129,7 +129,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-test-results-${{ matrix.os }}
-          path: artifacts/test-results/browser/
+          path: |
+            artifacts/test-results/browser/
+            tests/Lantern.IntegrationTests/bin/Release/net10.0/ux3-actual/
           retention-days: 30
 
       - name: Stop browser Meilisearch
