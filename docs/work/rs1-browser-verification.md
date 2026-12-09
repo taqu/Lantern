@@ -1,0 +1,43 @@
+# RS-1 browser verification
+
+## Blazor initialization
+
+The original Windows test reproduced with **0.00 CSS px** of drift after 30 switches. Opening Public search changed the visible URL while Blazor's enhanced navigation was still consuming the response. The test reloaded the page in that interval. The first canceled operation in the isolated trace was the original `GET /search`, followed by the first circuit's initializer fetch.
+
+```text
+Opening Public search
+Navigated: http://127.0.0.1:57874/search
+Reloading Public search
+Response: 200 GET http://127.0.0.1:57874/search
+Response: 200 GET http://127.0.0.1:57874/search
+Request: GET http://127.0.0.1:57874/_blazor/initializers
+Request failed: GET http://127.0.0.1:57874/search: net::ERR_ABORTED
+Request failed: GET http://127.0.0.1:57874/_blazor/initializers: net::ERR_ABORTED
+Response: 200 GET http://127.0.0.1:57874/_blazor/initializers
+Response: 200 POST http://127.0.0.1:57874/_blazor/negotiate
+```
+
+The original hosted run reached negotiation in the same reload window. Its TRX shortened the negotiation URL and three resulting console messages. Five additional runs of the original navigation sequence reproduced the two local cancellations each time. [Original hosted failure](https://github.com/taqu/Lantern/actions/runs/48344277336)
+
+The corrected test waits for the Public search response to finish and for the search component to render interactively before reloading. It also waits for interactivity after reload. The server trace confirms both circuits completed negotiation, opened a WebSocket, and rendered. The context closes before the test checks collected errors and before the fixture shuts down Kestrel. Existing geometry, keyboard, and preference assertions are retained. Diagnostic logs include browser and circuit lifecycle events with URL queries and hub invocation payloads excluded.
+
+## Screenshot comparison
+
+The original suite used the same local Windows baselines on every platform where the visual test ran. The hosted Windows `settings-light.png` candidate differed by 9,137 of 1,024,000 pixels (0.892%) under the existing channel threshold of 24. The eight preceding captures differed by 0.141% to 0.417%. All twelve screenshots in the local Windows capture had zero pixels above the channel threshold.
+
+The hosted Settings baseline and candidate both measured 1280 × 800 pixels. The difference image highlights text outlines and small changes in text advance. The sidebar, icons, form outlines, and background edges stayed aligned. The evidence points to host font selection, metrics, or rasterization. The original runs did not record the exact selected font files, so the image comparison cannot distinguish these causes. The result is consistent with drift between Windows machines as well as between operating systems. The unchanged Settings values and static markup rule out the System page's version, runtime, and uptime as contributors to this failure. [Hosted Windows candidate artifact](https://github.com/taqu/Lantern/actions/runs/48338460117/artifacts/16303320931)
+
+The comparison gate now uses the digest-pinned Ubuntu 24.04 Playwright image, Chromium from Playwright 1.49.0, SDK 10.0.403, device scale 1, a 1280 × 800 viewport, `en-US`, and reduced motion. The job records the environment and font matches. Capture awaits page load, interactive search where applicable, deterministic search content, theme state, and font readiness. It masks only the existing variable System fields. The visual test checks all twelve images at the original 0.60% budget and uploads the baseline, candidate, and magenta difference images.
+
+All twelve Linux candidates were inspected against the historical Windows images and pixel differences. Changes ranged from 0.842% to 3.673% and were concentrated in text and the edges of controls sized by their labels. Both themes retained their expected colors, page structure, and content, including the Japanese search hit and the stable System values. The reviewed PNGs are committed in `ux-3-evidence/linux-baselines`. [Linux capture job](https://github.com/taqu/Lantern/actions/runs/48352054039/job/148476867740) · [Candidate artifact](https://github.com/taqu/Lantern/actions/runs/48352054039/artifacts/16309185380)
+
+## Files and release gate
+
+- `.github/workflows/browser-tests.yml` runs the four UX-3 functional tests on both hosted platforms, runs ten independent repetitions on each, and adds the Linux visual job.
+- `ThemeBrowserTests.cs` adds navigation and circuit diagnostics, waits for readiness, separates the test traits, and writes screenshot comparisons.
+- `Search.razor` exposes Blazor's interactive render state on the existing search container.
+- `Lantern.IntegrationTests.csproj` copies the designated Linux baselines into the test output.
+- `ux-3-evidence/linux-baselines/` holds the twelve reviewed Linux reference images.
+- `ux-3-verification.md` describes the functional and visual commands and how to review baseline updates.
+
+The release workflow calls the same browser workflow and waits for it before packaging. The last `v1.0.4` release run used commit `647b628`, which predates these changes. [Prior release run](https://github.com/taqu/Lantern/actions/runs/48327915442)

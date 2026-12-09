@@ -181,10 +181,13 @@ jobs:
 
       - name: Record rendering environment
         run: |
-          cat /etc/os-release
-          fc-match system-ui
-          fc-match 'sans-serif:lang=ja'
-          dotnet --version
+          mkdir -p artifacts/ux3-visual
+          {
+            cat /etc/os-release
+            fc-match system-ui
+            fc-match 'sans-serif:lang=ja'
+            dotnet --info
+          } | tee artifacts/ux3-visual/rendering-environment.txt
 
       - name: Run visual regression tests
         run: |
