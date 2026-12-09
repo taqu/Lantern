@@ -1,269 +1,300 @@
-# RS-1 Amendment — Optional Embedding Test Separation
+# RS-1 — Release Build Failure Correction
 
 ## 1. Background
 
-The standard Lantern distribution package intentionally does not include the external embedding runtime or embedding model.
+The GitHub Actions release workflow currently fails during the Release build.
 
-Tests that require these external components fail when executed in the standard release environment.
+The build reports:
 
-This is an expected dependency limitation, not necessarily a product defect.
+- 20 warnings.
+- 7 compilation errors.
+- Exit code 1.
 
-The previous Release Stabilization requirements must be adjusted to distinguish mandatory release tests from optional external embedding tests.
+The failure occurs before test execution.
 
-## 2. Objectives
+This is not an external embedding dependency failure.
 
-- Allow standard CI and release workflows to succeed without an external embedding runtime or model.
-- Preserve all meaningful embedding-related test coverage.
-- Separate external embedding tests from mandatory release tests.
-- Verify that Lantern works correctly without embedding components.
-- Preserve the ability to run the complete embedding test suite in a properly provisioned environment.
+Do not modify test exclusions or embedding test configuration to resolve compilation errors.
 
-## 3. Audit Existing Embedding Tests
+## 2. Reported Compilation Errors
 
-Inspect all existing embedding-related tests.
+### ServiceCollectionExtensions.cs
 
-Classify each test into one of the following categories:
+File:
 
-### Mandatory Tests
+`src/Lantern.Infrastructure/ServiceCollectionExtensions.cs`
 
-Tests that do not require an actual external embedding runtime or model:
+Affected lines:
 
-- Configuration binding.
-- Configuration validation.
-- Embedding provider selection.
-- HTTP request construction.
-- HTTP response parsing.
-- Vector validation.
-- Error handling.
-- Mock embedding service tests.
-- Hybrid Search request construction.
-- Ranking and aggregation logic.
-- Behavior when embedding is disabled.
-- Behavior when embedding is unavailable.
+- Line 108: CS0246 — SearchAssistanceOptions
+- Line 109: CS0103 — SearchAssistanceOptions
+- Line 112: CS0246 — ISearchSuggestionService
+- Line 115: CS0246 — SearchSuggestionService
+- Line 115: CS0246 — SearchSuggestionService
+- Line 116: CS0246 — SearchSuggestionService
 
-These tests must remain mandatory in standard CI and release workflows.
+### SimilarDocumentService.cs
 
-### External Embedding Tests
+File:
 
-Tests that require actual external components:
+`src/Lantern.Infrastructure/Search/SimilarDocumentService.cs`
 
-- LlamaPure embedding runtime.
-- A real embedding model.
-- Actual vector generation.
-- Real embedding server integration.
-- Model-specific semantic similarity evaluation.
-- End-to-end Hybrid Search using actual embeddings.
+Affected line:
 
-These tests must run in a separately provisioned embedding test environment.
+- Line 197: CS0266 — Cannot implicitly convert type 'double' to 'decimal?'.
 
-Do not classify tests solely by their project names or namespaces.
+## 3. Investigate Repository Completeness
 
-Classify them according to their actual runtime dependencies.
+Before modifying production code, inspect:
 
-## 4. Implement Test Categorization
+- Git working-tree status.
+- Untracked source files.
+- Ignored source files.
+- Committed source files.
+- Recent commits.
+- Release tag commit.
+- GitHub Actions checkout commit.
+- Project references.
+- Namespace declarations.
+- Using directives.
+- MSBuild compilation conditions.
+- Debug and Release configuration differences.
 
-Use the existing test categorization mechanism where available.
+Determine whether the following types exist and are included in the committed source tree:
 
-For xUnit, an acceptable approach is:
+- SearchAssistanceOptions
+- ISearchSuggestionService
+- SearchSuggestionService
 
-```csharp
-[Trait("Category", "ExternalEmbedding")]
-```
+Use Git and repository search commands to establish whether required source files are missing from the release commit.
 
-Apply this category only to tests that genuinely require an external embedding runtime, server, or model.
+Do not assume that files available in the local working tree are present in GitHub Actions.
 
-Do not apply it to failing tests merely to exclude them from CI.
+## 4. Correct Missing Type References
 
-Do not categorize ordinary embedding-related unit tests as external tests.
+Identify the actual cause of each unresolved type.
 
-Preserve all existing test assertions.
+Possible causes include:
 
-## 5. Standard CI and Release Test Profiles
+- Missing source files.
+- Untracked source files.
+- Incorrect .gitignore rules.
+- Missing namespace imports.
+- Incorrect namespace declarations.
+- Missing project references.
+- Conditional compilation.
+- Incomplete Search Assistance implementation.
+- Incorrect release commit selection.
 
-Update the standard CI and release workflows to execute every mandatory test.
+Implement the minimum necessary correction.
 
-For example:
+Preserve the existing Search Assistance functionality.
+
+Do not:
+
+- Remove dependency injection registrations merely to make compilation succeed.
+- Introduce empty placeholder classes.
+- Introduce dummy service implementations.
+- Disable Search Assistance.
+- Remove existing features or tests.
+- Introduce circular project dependencies.
+
+Verify that dependency injection registrations use the intended service interfaces, implementations, configuration sections, and service lifetimes.
+
+## 5. Correct Numeric Type Incompatibility
+
+Inspect the assignment at line 197 of SimilarDocumentService.cs.
+
+Determine the intended numeric type by inspecting:
+
+- Search result DTOs.
+- Similar document result models.
+- Meilisearch SDK response types.
+- Ranking score types.
+- Existing search score conversion conventions.
+
+Apply a type-safe conversion consistent with the existing domain model.
+
+Do not globally change public DTO property types merely to resolve one compilation error.
+
+Handle nullable values and non-finite floating-point values appropriately where applicable.
+
+Preserve score precision and ranking behavior.
+
+Add or update a regression test for the corrected score conversion.
+
+## 6. Verify Release Build Locally
+
+Run a clean Release build using the repository's supported .NET SDK.
+
+Use the actual solution file and existing build configuration.
+
+At minimum, execute:
 
 ```powershell
-dotnet test -c Release --filter "Category!=ExternalEmbedding"
+dotnet restore
+dotnet clean -c Release
+dotnet build -c Release --no-restore
 ```
 
-Adapt the command to the actual repository structure and existing test categorization conventions.
+Resolve all compilation errors.
 
-The standard release workflow must not require:
+Do not report success based on an incremental Debug build.
 
-- Installation of LlamaPure.
-- An external embedding server.
-- Downloading embedding models.
-- GPU availability.
-- External model repositories.
-- User-specific embedding configuration.
+Verify every project included in the solution.
 
-Do not use `continue-on-error` to conceal mandatory test failures.
+## 7. Verify a Clean Git Checkout
 
-Any mandatory test failure must still fail the corresponding CI or release job.
+Verify the build using only committed repository contents.
 
-## 6. External Embedding Test Workflow
+Create a clean temporary checkout or worktree of the candidate release commit.
 
-Provide a separate execution profile for external embedding tests.
+Do not copy untracked source files from the development directory into the verification environment.
 
-Reuse an existing workflow if appropriate.
+Run:
 
-Otherwise, introduce a dedicated workflow such as:
-
-```text
-.github/workflows/embedding-tests.yml
+```powershell
+dotnet restore
+dotnet build -c Release --no-restore
 ```
 
-Support explicit execution through `workflow_dispatch`.
+Verify that:
 
-The external test workflow must:
+- All required source files are tracked.
+- All required projects are present.
+- All project references resolve.
+- No local-only source files are required.
+- No development-machine-specific paths are required.
+- The Release build succeeds.
 
-- Provision or locate the required embedding runtime.
-- Provision or locate the configured embedding model.
-- Start the required embedding service.
-- Verify service readiness.
-- Execute all external embedding tests.
-- Report actual test results.
-- Fail when an executed external embedding test fails.
-- Clean up test processes and temporary resources.
+Ensure that the GitHub Actions release workflow checks out the intended commit.
 
-Use the existing supported LlamaPure runtime and model configuration.
+Do not move or overwrite existing release tags without authorization.
 
-Do not introduce unnecessary runtime dependencies.
+## 8. Investigate Dependency Security Warnings
 
-If required components cannot be provisioned, report the external test environment as unavailable.
+The build log also reports NU1902 and NU1903 warnings for SixLabors.ImageSharp version 2.1.11.
 
-Do not report unexecuted tests as passed.
+Reported advisories:
 
-The external embedding workflow must not be a mandatory dependency of the standard release workflow.
+- GHSA-gwg2-r3hj-4w44
+- GHSA-j3p4-wp97-rph4
+- GHSA-j9gm-c75j-xc9q
+- GHSA-jjfr-hcj7-qf5w
+- GHSA-wmxv-xphr-5c9g
 
-## 7. Verify Operation Without Embedding
+Determine whether ImageSharp is a direct or transitive dependency.
 
-The standard Lantern package must operate correctly when embedding components have not been installed.
+Inspect the current vulnerability advisories and identify a compatible patched version.
 
-Add or update mandatory tests verifying:
+Consider:
 
-- Successful application startup.
-- Successful Meilisearch startup.
-- Successful initial crawling.
-- Successful incremental crawling.
-- Successful document indexing.
-- Functional Keyword Search.
-- Duplicate-free search results.
-- Accurate embedding availability status.
-- Appropriate Hybrid Search availability or unavailable-state behavior.
-- Functional Document Preview where supported.
-- Functional Native MCP search where supported.
+- API compatibility.
+- Target framework compatibility.
+- Dependency compatibility.
+- Licensing implications for Lantern distribution.
+- Existing image extraction and preview behavior.
 
-Do not fabricate embedding vectors to make an unavailable embedding service appear operational.
+Address security vulnerabilities in a separate, reviewable change where practical.
 
-Do not silently present Keyword Search as successfully executed Hybrid Search.
+Do not suppress vulnerability warnings to conceal the issue.
 
-If an optional embedding feature is unavailable, communicate that state accurately.
+Run the dependency vulnerability audit again after any dependency update.
 
-Preserve existing documented fallback behavior where applicable.
+## 9. Execute Mandatory Tests
 
-## 8. Release Packaging Requirements
+After the entire Release build succeeds, execute all mandatory test suites defined by RS-1.
 
-Preserve the existing distribution policy.
+Preserve the previously established external embedding test separation.
 
-Do not include external embedding components merely to satisfy tests.
+Tests requiring an actual external embedding runtime or model are not mandatory for the standard release.
 
-In particular, do not add:
+However:
 
-- Embedding runtime binaries.
-- GGUF model files.
-- Model caches.
-- GPU-specific runtime dependencies.
-- Test-only embedding components.
+- Embedding unit tests remain mandatory.
+- Mock embedding tests remain mandatory.
+- Embedding configuration tests remain mandatory.
+- Search and indexing tests remain mandatory.
+- All other applicable integration tests remain mandatory.
 
-The standard package must remain usable without these components.
+Do not exclude tests unrelated to external embedding dependencies.
 
-Ensure `appsettings.example.json` contains accurate configuration for the supported optional embedding setup.
+Do not disable projects from the solution to bypass compilation failures.
 
-Do not remove existing embedding configuration options.
+## 10. Verify GitHub Actions Release
 
-## 9. Package Smoke Tests
+Inspect the existing release workflow.
 
-Build the actual standard release package.
+Verify that:
 
-Extract it into a clean installation directory without an installed embedding runtime or model.
+- The correct Git commit is checked out.
+- The supported .NET SDK is installed.
+- Restore succeeds.
+- Release build succeeds.
+- All mandatory tests pass.
+- The external embedding test exclusion is correctly applied.
+- Publish succeeds.
+- Distribution archives are generated.
+- Required archives exist before upload.
+- Package smoke tests pass.
+- Release assets are successfully uploaded.
 
-Verify:
+Do not add continue-on-error to required jobs.
 
-1. Start-Lantern.ps1 generates appsettings.json when necessary.
-2. Lantern starts successfully.
-3. Required managed services become available.
-4. Embedding availability is reported accurately.
-5. The production crawler indexes real document fixtures.
-6. Keyword Search returns the expected documents.
-7. Repeated crawling does not create duplicate results.
-8. Supported document previews remain functional.
-9. Lantern shuts down and restarts correctly.
+Do not bypass compilation or mandatory test gates.
 
-The smoke test must not fail solely because optional embedding components are absent.
-
-Any unexpected failure of mandatory functionality must fail the release verification.
-
-## 10. Documentation
-
-Update the relevant English and Japanese documentation.
-
-Explain:
-
-- Embedding is an optional external dependency.
-- The standard release package does not include the embedding runtime or model.
-- How to execute mandatory tests.
-- How to provision the external embedding test environment.
-- How to execute external embedding tests.
-- How Lantern behaves when embedding is unavailable.
-- How test execution profiles differ.
+Preserve the standard release policy that excludes external embedding runtime binaries and model files.
 
 ## 11. Scope Restrictions
 
-- Do not modify the distribution policy to include embedding components.
-- Do not delete embedding tests.
-- Do not weaken embedding test assertions.
-- Do not exclude unrelated failing tests.
-- Do not disable mandatory integration tests.
-- Do not modify search relevance algorithms unnecessarily.
-- Do not modify document identity or indexing behavior unnecessarily.
-- Do not introduce unrelated features.
+Do not modify unrelated functionality, including:
+
+- Crawling architecture.
+- Meilisearch task lifecycle.
+- Document identity.
+- Search aggregation.
+- Hybrid Search ranking.
+- MCP credential management.
+- Document Preview architecture.
+- Startup configuration architecture.
+
+Limit production changes to demonstrated build failures and necessary dependency security corrections.
 
 ## 12. Acceptance Criteria
 
-This amendment is complete when:
+The task is complete when:
 
-- All mandatory tests pass without external embedding components.
-- Standard GitHub Actions CI succeeds without external embedding components.
-- The standard release workflow succeeds without external embedding components.
-- External embedding tests remain available.
-- External embedding tests execute in a properly provisioned environment.
-- Missing external embedding dependencies do not cause unrelated mandatory functionality to fail.
-- The release package does not contain the external embedding runtime or model.
-- Package smoke tests pass in a clean environment without embedding components.
-- Documentation clearly describes both test profiles.
+- All six unresolved Search Assistance type-reference errors are corrected.
+- The numeric conversion error in SimilarDocumentService.cs is corrected.
+- The entire solution builds successfully in Release configuration.
+- A clean Git checkout builds successfully without untracked files.
+- All mandatory tests pass.
+- External embedding dependencies remain optional.
+- GitHub Actions CI succeeds.
+- The GitHub Actions release workflow succeeds.
+- All expected release assets are uploaded.
+
+If actual GitHub Actions execution or release publication is unavailable, report that limitation explicitly.
 
 ## 13. Required Verification Report
 
-Report:
+Provide:
 
-- Mandatory test inventory.
-- External embedding test inventory.
-- Test categorization changes.
-- Actual test execution commands.
-- Mandatory test results.
-- External embedding test results, if executed.
-- Tests not executed and their reasons.
-- Modified GitHub Actions workflows.
-- Release package contents.
-- Package smoke test results.
-- Actual GitHub Actions run URLs, where available.
-- Remaining limitations.
+1. Root cause of the missing Search Assistance types.
+2. Root cause of the numeric conversion error.
+3. Missing or untracked source files discovered.
+4. Modified source files.
+5. Modified project files, if applicable.
+6. Clean Release build results.
+7. Clean-checkout Release build results.
+8. Mandatory test results.
+9. External embedding test exclusion details.
+10. Dependency vulnerability audit results.
+11. GitHub Actions run URL and results.
+12. Generated release archive names.
+13. Release asset upload results.
+14. Remaining limitations.
 
-Distinguish between tests that passed, tests that failed, and tests that were intentionally not executed under the standard release profile.
+Do not report completion solely because the local development environment builds successfully.
 
-Do not report that the complete embedding test suite passed unless it was actually executed successfully.
-
-The standard release is considered verified when all mandatory tests and package smoke tests pass and all required release assets are successfully uploaded.
+The release candidate must be reproducible from committed repository contents.
