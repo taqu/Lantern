@@ -15,7 +15,9 @@ cd lantern
 ```
 
 Set `version` to the release version. The startup script requires Bash, Python 3,
-and curl. Run it as an account with write access to the extracted directory.
+and curl. The glibc-based Linux package needs the distribution's .NET runtime
+dependencies, including ICU and OpenSSL. Run it as an account with write access
+to the extracted directory.
 The first start copies `config/appsettings.example.json` to
 `config/appsettings.json`, creates the local Meilisearch credentials, and
 prompts for the initial administrator. Edit `config/appsettings.json` to change
@@ -105,10 +107,9 @@ You are prompted for a username and password:
 
 ```
   Administrator Setup
-  Create the initial Lantern administrator account.
 
     Username (1-80 characters): admin
-    Password (14-128 characters): ****
+    Password (5-128 characters): ****
     Confirm password: ****
 ```
 
@@ -117,8 +118,7 @@ You are prompted for a username and password:
 - Must not contain control characters
 
 **Password requirements:**
-- 14–128 characters
-- At least 14 characters is enforced by the application
+- 5–128 characters. Choose a strong, unique password.
 
 Setup reads the credentials interactively and stores the password hash in SQLite.
 
@@ -169,17 +169,12 @@ background without a logged-in user):
 
 ### Install the service
 
-```powershell
-# From the Lantern installation directory
-.\scripts\Install-LanternService.ps1
-```
-
-If the installation does not include this script, install the service manually:
+From the Lantern installation directory, in elevated PowerShell:
 
 ```powershell
 $exe = (Resolve-Path '.\app\Lantern.Web.exe').Path
 $serviceAccount = Get-Credential
-New-Service -Name 'Lantern' -BinaryPathName $exe -DisplayName 'Lantern' -StartupType Automatic -Credential $serviceAccount
+New-Service -Name 'Lantern' -BinaryPathName ('"{0}" --portable' -f $exe) -DisplayName 'Lantern' -StartupType Automatic -Credential $serviceAccount
 Start-Service -Name 'Lantern'
 ```
 
@@ -198,7 +193,7 @@ Lantern writes structured logs to the Windows Event Log and to
 
 ```powershell
 Stop-Service -Name Lantern -Force
-Remove-Service -Name Lantern
+sc.exe delete Lantern
 ```
 
 Application data in the installation directory is not removed by uninstalling the service.
@@ -221,7 +216,7 @@ Changes require a service restart:
 Restart-Service -Name Lantern
 ```
 
-See the full configuration reference in `docs\administration.md`.
+See the [configuration reference](configuration.md) and [administration guide](administration.md).
 
 Release builds normally run in `Production`. `Security:RequireHttps` controls
 transport independently of the environment. Leave it `false` for the default
@@ -246,53 +241,53 @@ Keep the release environment in `Production` when troubleshooting sign-in.
 
 ## Administrator Password Recovery
 
-If you lose access to the administrator account, use `reset-admin.ps1`:
+If you lose access to the administrator account, stop Lantern and run the recovery command
+under the Lantern account.
 
 ```powershell
 # Run from the Lantern installation directory
 .\reset-admin.ps1
 ```
 
-This script:
-1. Stops the Windows Service if it is running.
-2. Prompts for a new password (input is hidden).
-3. Updates the administrator record in SQLite using Lantern's own password hasher.
-4. Invalidates all existing sessions (you must log in again after the reset).
-5. Offers to restart the Windows Service.
+On Linux, run `./Lantern.Web admin reset-password --portable` from the installation's
+`app/` directory. The command prompts for a password and invalidates existing sessions.
+Restart Lantern using the regular launcher or service after it succeeds.
 
 **All other application data is preserved** — crawlers, search categories, job history,
 schedules, and Meilisearch indexes are not affected.
 
-For development password resets, see `docs/development.md`.
+For source development password resets, see `docs/development.md` in the repository.
 
 ---
 
 ## Upgrade
 
-1. Extract the new release ZIP to a new directory (or overwrite the existing one).
-2. Stop the Windows Service if running: `Stop-Service Lantern -Force`
-3. Replace the installation files.
-4. Start the service: `Start-Service Lantern`
+1. Create and verify a [backup](backup-recovery.md) with the old release while it is stopped.
+2. Extract the new release to a temporary directory and verify its checksum. Leave it uninitialized.
+3. With Lantern stopped, move the existing `app/` and `bin/` aside. Put the new ones in
+   the same installation root. Copy the new launchers, scripts, documents, `VERSION`, manifest
+   and `config/appsettings.example.json` into place. Preserve `config/appsettings.json`,
+   `config/deployment.json`, models, and all persistent data paths. Review the Meilisearch
+   version before replacing its binaries and follow its migration procedure if required.
+4. Restart under the same account. EF Core applies database migrations at startup.
+   Confirm login, check system status, and run a search. For rollback after a schema or
+   search-storage update, restore the pre-upgrade backup with the previous release.
 
-Application data in the installation directory is preserved automatically.
-EF Core migrations are applied automatically at startup.
-You do not need to reprovision the administrator account after an upgrade.
+For a legacy installation, preview migration from the new installation root with
+`Migrate-Lantern.ps1` on Windows or `migrate-lantern.sh` on Linux. See the migration
+guidance in the [operations guide](operations.md#legacy-layout-migration).
 
 ---
 
 ## Backup
 
-```powershell
-.\scripts\Backup-Lantern.ps1
-```
-
-This creates a timestamped ZIP containing the SQLite database, Meilisearch data,
-configuration, and secrets. See `docs/backup-recovery.md` for restore procedures.
+Use the [backup and recovery guide](backup-recovery.md) for Windows and Linux commands
+and the procedure for restoring to a fresh release directory.
 
 ---
 
 ## Uninstallation
 
-1. Stop and remove the service (see above).
-2. Delete the installation directory (contains both the application and persistent data).
-   **This permanently deletes the database, indexes, and configuration.**
+1. Stop Lantern. For a service, remove its registration with the service manager.
+2. Preserve your backup and any external storage you need before removing the installation
+   directory. Removing it deletes all data and configuration stored inside it.

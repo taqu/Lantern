@@ -33,7 +33,7 @@
 .EXAMPLE
     .\Migrate-Lantern.ps1 -LegacyRoot C:\OldLantern -Confirm
 #>
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding()]
 param(
     [string]$LegacyRoot = '',
     [string]$DestinationRoot = '',
@@ -104,6 +104,14 @@ if (-not $Confirm) {
 
 # ── Perform migration ─────────────────────────────────────────────────────────
 
+if (Test-Path -LiteralPath "$LegacyDb-wal") {
+    Fail "The legacy SQLite WAL is present. Start and cleanly stop the legacy installation before retrying."
+}
+foreach ($path in @($DestSecrets, $DestDb, $DestMeili, $DestKeys)) {
+    if (Test-Path -LiteralPath $path) {
+        Fail "The migration destination already contains data. Use a fresh extraction."
+    }
+}
 Write-Step "Migrating..."
 
 function Copy-Item-Safe([string]$src, [string]$dst) {
@@ -121,9 +129,6 @@ function Copy-Dir-Safe([string]$src, [string]$dst) {
     Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
     Write-OK "Copied directory: $(Split-Path $src -Leaf)"
 }
-
-# Configuration
-Copy-Item-Safe $LegacyConfig $DestConfig
 
 # Secrets (master key and API keys)
 Copy-Dir-Safe $LegacySecrets $DestSecrets
@@ -147,6 +152,9 @@ if (Test-Path $LegacyBackups) {
     Copy-Dir-Safe $LegacyBackups $DestBackups
 }
 
+# Publish the configuration only after copying data.
+Copy-Item-Safe $LegacyConfig $DestConfig
+
 # ── Post-migration guidance ───────────────────────────────────────────────────
 
 Write-Host ""
@@ -154,7 +162,7 @@ Write-Step "Migration complete."
 Write-OK "Data copied to: $DestinationRoot"
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
-Write-Host "  1. Start Lantern with: .\start-lantern.ps1" -ForegroundColor White
+Write-Host "  1. Review the paths in the copied configuration before starting Lantern from the destination." -ForegroundColor White
 Write-Host "  2. Verify that existing search results, crawlers, and admin login work." -ForegroundColor White
 Write-Host "  3. After verification, the original data at $LegacyRoot can be removed manually." -ForegroundColor White
 Write-Host ""

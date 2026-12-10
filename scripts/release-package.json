@@ -1,0 +1,95 @@
+{
+  "content": {
+    "common": [
+      "LICENSE",
+      "docs/README.md",
+      "docs/INSTALL.md",
+      "docs/deployment.ja.md",
+      "docs/administration.md",
+      "docs/operations.md",
+      "docs/backup-recovery.md",
+      "docs/backup-recovery.ja.md",
+      "docs/security.md",
+      "docs/dependencies.md",
+      "docs/configuration.md",
+      "docs/configuration.ja.md",
+      "docs/document-preview.md",
+      "docs/document-preview.ja.md",
+      "docs/matching-passages.md",
+      "docs/matching-passages.ja.md",
+      "docs/passage-retrieval.md",
+      "docs/passage-retrieval.ja.md",
+      "docs/source-location-model.md",
+      "docs/source-location-model.ja.md",
+      "docs/source-locations.md",
+      "docs/source-locations.ja.md"
+    ],
+    "win-x64": [
+      "start-lantern.ps1",
+      "reset-admin.ps1",
+      "Migrate-Lantern.ps1",
+      "scripts/Backup-Lantern.ps1",
+      "scripts/Restore-Lantern.ps1"
+    ],
+    "linux-x64": [
+      "start-lantern.sh",
+      "migrate-lantern.sh"
+    ]
+  },
+  "required": {
+    "common": [
+      "VERSION",
+      "manifest.json",
+      "licenses/THIRD-PARTY.md",
+      "config/appsettings.example.json",
+      "app/Lantern.Web.dll",
+      "app/Lantern.Web.runtimeconfig.json",
+      "app/Lantern.Web.deps.json",
+      "app/wwwroot/app.css",
+      "app/LlamaPure.dll"
+    ],
+    "win-x64": [
+      "app/Lantern.Web.exe",
+      "app/hostfxr.dll",
+      "app/llama.dll",
+      "app/ggml.dll"
+    ],
+    "linux-x64": [
+      "app/libhostfxr.so",
+      "app/libllama.so",
+      "app/libggml.so",
+      "app/libggml.so.1",
+      "app/libggml-base.so.1",
+      "app/libggml-cpu.so.1"
+    ]
+  },
+  "optional": {
+    "win-x64": {
+      "meilisearch": "bin/meilisearch/meilisearch.exe",
+      "embeddingModel": "models/*.gguf"
+    },
+    "linux-x64": {
+      "meilisearch": "bin/meilisearch/meilisearch",
+      "embeddingModel": "models/*.gguf"
+    }
+  },
+  "executable": {
+    "linux-x64": [
+      "app/Lantern.Web",
+      "bin/meilisearch/meilisearch",
+      "start-lantern.sh",
+      "migrate-lantern.sh"
+    ]
+  },
+  "documentation": [
+    "docs/README.md",
+    "docs/INSTALL.md",
+    "docs/deployment.ja.md",
+    "docs/administration.md",
+    "docs/operations.md",
+    "docs/backup-recovery.md",
+    "docs/backup-recovery.ja.md",
+    "docs/configuration.md",
+    "docs/configuration.ja.md"
+  ]
+}

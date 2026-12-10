@@ -122,9 +122,12 @@ fi
 
 # ── Perform migration ─────────────────────────────────────────────────────────
 
+[[ ! -e "$LEGACY_DB-wal" ]] || fail "The legacy SQLite WAL is present. Start and cleanly stop the legacy installation before retrying."
+for path in "$DEST_SECRETS" "$DEST_DB" "$DEST_MEILI" "$DEST_KEYS"; do
+    [[ ! -e "$path" ]] || fail "The migration destination already contains data. Use a fresh extraction."
+done
 step "Migrating..."
 
-copy_file "$LEGACY_CONFIG" "$DEST_CONFIG"
 copy_dir  "$LEGACY_SECRETS" "$DEST_SECRETS"
 copy_dir  "$LEGACY_KEYS" "$DEST_KEYS"
 copy_file "$LEGACY_DB" "$DEST_DB"
@@ -135,6 +138,7 @@ copy_dir  "$LEGACY_MEILI" "$DEST_MEILI"
 # Restore restrictive permissions on secrets
 fix_permissions "$DEST_SECRETS"
 fix_permissions "$DEST_KEYS"
+copy_file "$LEGACY_CONFIG" "$DEST_CONFIG"
 
 # ── Post-migration guidance ───────────────────────────────────────────────────
 
@@ -143,10 +147,8 @@ step "Migration complete."
 ok "Data copied to: $DEST_ROOT"
 echo
 echo "Next steps:"
-echo "  1. Start Lantern with: ./start-lantern.sh"
+echo "  1. Review the paths in the copied configuration before starting Lantern from the destination."
 echo "  2. Verify that existing search results, crawlers, and admin login work."
-echo "  3. After verification, the original data can be removed manually:"
-echo "       sudo rm -rf $LEGACY_ETC  $LEGACY_VAR"
 echo
 warn "The original legacy data has been preserved at $LEGACY_ETC and $LEGACY_VAR."
 warn "Do not delete it until the new installation has been verified."

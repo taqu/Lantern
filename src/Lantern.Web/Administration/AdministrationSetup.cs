@@ -11,7 +11,7 @@ namespace Lantern.Web.Administration;
 
 public static class AdministrationSetup
 {
-    public static void AddLanternAdministration(this WebApplicationBuilder builder, bool requireHttps)
+    internal static (string Database, string Keys) ResolveStorage(this WebApplicationBuilder builder)
     {
         string root = builder.Environment.IsDevelopment()
             ? Path.Combine(builder.Environment.ContentRootPath, "AppData")
@@ -29,6 +29,12 @@ public static class AdministrationSetup
         foreach (string? path in new[] { dbPath, keyPath })
             if (path.Equals(webRoot, StringComparison.OrdinalIgnoreCase) || path.StartsWith(webRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Database and authentication keys must be stored outside the web root.");
+        return (dbPath, keyPath);
+    }
+
+    public static void AddLanternAdministration(this WebApplicationBuilder builder, bool requireHttps)
+    {
+        var (dbPath, keyPath) = builder.ResolveStorage();
         Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
         Directory.CreateDirectory(keyPath);
         SqliteConnectionStringBuilder connection = new SqliteConnectionStringBuilder { DataSource = dbPath, ForeignKeys = true };

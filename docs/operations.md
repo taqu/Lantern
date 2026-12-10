@@ -12,7 +12,9 @@ Lantern requires the following services before it is fully functional:
 
 Lantern starts the bundled Meilisearch when `MeilisearchProcess:Managed` is `true`. For an external Meilisearch, start it before Lantern. Lantern also starts its embedding server when `Embedding:Enabled` is `true`.
 
-Run first-run setup before starting a fresh installation. For an isolated extracted package, run `Lantern.Web setup --portable` and then `Lantern.Web --portable` from the package's `app` directory. Portable setup writes `config/appsettings.json` and uses the package's `data` directory by default. Pass `--data-dir` to setup to store the database, key ring and secrets elsewhere.
+Follow the [installation guide](INSTALL.md) for the startup commands. The
+[configuration reference](configuration.md) covers data roots, precedence and
+validation. Run direct executable commands from the package's `app/` directory.
 
 On Windows, run setup and Lantern under the same Windows account. The Meilisearch master key and cached API keys use user-scoped DPAPI. To upgrade an installation that has plaintext key files, stop Lantern and run `Lantern.Web.exe setup --migrate-windows-secrets` under the Lantern account. Include `--portable` for a portable installation and reuse its `--data-dir` if configured. Migration preserves the key values. On Linux, secret files use mode `0600` inside the `0700` secrets directory created by setup.
 
@@ -33,7 +35,7 @@ Managed startup retries transient failures within `MeilisearchProcess:MaxRestart
 - Running crawler jobs that are interrupted by a controlled or uncontrolled shutdown are marked as interrupted on the next startup by `JobRecoveryService`.
 - Pending jobs remain eligible and are resumed automatically.
 - SQLite data persists correctly across restarts when `Storage:DataProtectionKeysPath` is configured.
-- Authentication sessions survive restarts when Data Protection keys are persisted (see `Security.md`).
+- Authentication sessions survive restarts when Data Protection keys are persisted (see [security](security.md)).
 
 ### Refreshing existing search records after upgrade
 
@@ -56,47 +58,17 @@ Use `/api/health` for the overall status and per-component results. For manual v
 1. **Lantern**: Load `https://<host>/search` — the page must render.
 2. **Meilisearch**: Load `http://127.0.0.1:7700/health` — should return `{"status":"available"}`.
 3. **Embedding server**: Load `http://127.0.0.1:<port>/health` — should return HTTP 200 (when `Embedding:Enabled = true`).
-4. **SQLite**: Run `sqlite3 lantern.db "PRAGMA integrity_check;"` and verify output is `ok`.
+4. **SQLite**: If the SQLite CLI is installed, pass the absolute database path from
+   `Storage:DatabasePath` or the resolved deployment layout to
+   `sqlite3 <database-path> "PRAGMA integrity_check;"`. Expect `ok`.
 5. **Crawler jobs**: In the admin UI → Jobs, check for stuck `Running` jobs older than 24 hours.
 
 ---
 
-## Resource Limits
+## Resource limits and search
 
-### File crawler
-
-| Limit | Configuration | Default |
-|-------|--------------|---------|
-| Maximum file size | `MaxFileSizeMB` per crawler | 100 MB |
-| Crawl concurrency | `ConcurrencyLimit` in `FileCrawlerOptions` | 4 |
-| Extraction per file | Enforced by `DocumentExtractor` | ~10 MB extracted text |
-
-### Web crawler
-
-| Limit | Configuration | Default |
-|-------|--------------|---------|
-| Maximum pages | `MaxPageCount` per crawler | 1000 |
-| Maximum crawl depth | `MaxDepth` per crawler | 5 |
-| Response size | `MaxResponseSizeBytes` | 10 MB |
-| Request timeout | `RequestTimeoutSeconds` | 30 s |
-| Redirects per request | `MaxRedirects` | 5 |
-| Crawl concurrency | `ConcurrencyLimit` | 4 |
-| Per-host rate limit | `RequestsPerSecond` | 1 req/s |
-
-### Embedding
-
-| Limit | Configuration | Default |
-|-------|--------------|---------|
-| Input token limit | `Embedding:MaxTokens` | 512 |
-| Queue capacity | `Embedding:MaxQueueDepth` | 64 |
-| Inference concurrency | Single worker | 1 |
-
-### Search
-
-| Limit | Value |
-|-------|-------|
-| Query max length | 500 characters |
-| Results per page | 10 for Keyword, 20 for Hybrid |
+Use the [configuration reference](configuration.md) for extraction, job, crawler
+and embedding resource settings. Set per-crawler limits in the administration UI.
 
 Hybrid search groups the ranked chunks by `documentId` in Meilisearch. Lantern
 shows how many documents are on the current page and uses one additional
@@ -207,22 +179,23 @@ Add to `appsettings.json`:
 ### Check migration state
 
 ```powershell
-sqlite3 .\data\lantern.db "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId;"
+sqlite3 'D:\Lantern data\data\lantern\lantern.db' "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId;"
 ```
 
-Expected output includes all 6 migrations up through Phase 9.
+Replace the database path with its effective absolute path. The output lists the
+migrations applied to that database.
 
 ### Verify Meilisearch index attributes
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:7700/indexes/lantern-docs/settings/filterable-attributes" `
+Invoke-RestMethod -Uri "http://127.0.0.1:7700/indexes/lantern-documents/settings/filterable-attributes" `
     -Headers @{ "Authorization" = "Bearer $env:MEILI_MASTER_KEY" }
 ```
 
 ### Check search index document count
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:7700/indexes/lantern-docs/stats" `
+Invoke-RestMethod -Uri "http://127.0.0.1:7700/indexes/lantern-documents/stats" `
     -Headers @{ "Authorization" = "Bearer $env:MEILI_MASTER_KEY" }
 ```
 
@@ -238,4 +211,30 @@ For production deployments:
 - Grant **read/write** access to the Meilisearch data directory if Meilisearch runs under the same account.
 - The account does **not** require write access to crawler source directories — read-only is sufficient for indexing.
 
-Windows service packaging and installation are planned for Phase 12.
+Use the [Windows service installation steps](INSTALL.md#windows-service-installation)
+for service setup and the [backup guide](backup-recovery.md) before upgrades.
+
+## Legacy layout migration
+
+Stop both Lantern and Meilisearch and back up the legacy data before copying it.
+Work under the Lantern service identity to preserve access to secrets. From a new
+release installation directory, preview the copy plan before adding the confirmation flag.
+
+```powershell
+.\Migrate-Lantern.ps1
+# After checking the plan
+.\Migrate-Lantern.ps1 -Confirm
+```
+
+```bash
+./migrate-lantern.sh
+# After checking the plan
+./migrate-lantern.sh --confirm
+```
+
+These scripts copy from the historical layout and preserve the original. For a
+custom legacy layout, check the scripts' source/destination arguments and compare
+the plan with your stored configuration. Before starting the new installation,
+edit all stored absolute paths that still point at the old installation, including
+the database, key ring, model, secrets and Meilisearch paths. Confirm login, crawler
+profiles and search on the new installation before retiring the old one.

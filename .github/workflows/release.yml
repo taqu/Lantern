@@ -170,15 +170,15 @@ jobs:
           sudo apt-get install -y patchelf
           bash scripts/Build-Release.sh "$RELEASE_VERSION" source artifacts/release
 
-      - name: Validate package and checksum
+      - name: Validate package, documentation and checksum
         run: >-
           python scripts/validate_release.py --version "${{ env.RELEASE_VERSION }}"
-          --runtime "${{ matrix.runtime }}" --commit "${{ env.RELEASE_COMMIT }}"
+          --runtime "${{ matrix.runtime }}" --commit "${{ env.RELEASE_COMMIT }}" --source source
 
       - name: Smoke test the extracted Production release
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           mkdir -p artifacts/release-smoke
           archive="artifacts/release/Lantern-${RELEASE_VERSION}-${{ matrix.runtime }}.${{ matrix.extension }}"
           case "${{ matrix.extension }}" in
@@ -196,6 +196,8 @@ jobs:
             tls=(--cert "$tls_dir/transport-cert.pem" --cert-key "$tls_dir/transport-key.pem")
           fi
           mkdir -p artifacts/smoke-diagnostics
+          python -X utf8 -B source/scripts/smoke_backup.py artifacts/release-smoke \
+            --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/recovery.log
           python -B source/scripts/smoke_release.py artifacts/release-smoke "${tls[@]}" \
             --diagnostics-dir artifacts/smoke-diagnostics 2>&1 | tee artifacts/smoke-diagnostics/summary.log
 

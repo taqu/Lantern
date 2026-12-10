@@ -25,14 +25,16 @@ mode with a self-contained .NET 10 runtime for the target and stage the
 application, Meilisearch, configuration template, launch scripts, and installation
 guide. The CI packages omit the optional GGUF model.
 
-On Windows x64 with .NET 10 and PowerShell, after qualification:
+On Windows x64 with .NET 10, PowerShell and Python 3.11 or newer, after qualification.
+Run the following from the repository root.
 
 ```powershell
 .\scripts\Build-Release.ps1 -Version 0.1.0 -SkipModel -SkipTests
 python scripts/validate_release.py --version 0.1.0 --runtime win-x64
 ```
 
-Use .NET 10, Bash, `curl`, `jq`, `patchelf`, and Debian's `dpkg-deb` to build on Linux x64.
+Use .NET 10, Bash, Python 3.11 or newer, `curl`, `jq`, `patchelf`, and Debian's
+`dpkg-deb` to build on Linux x64. Run the following from the repository root.
 
 ```bash
 bash scripts/Build-Release.sh 0.1.0
@@ -49,7 +51,8 @@ still uses distribution libraries such as ICU and OpenSSL. See Microsoft's
 
 ## GitHub artifacts and draft releases
 
-Each packaging job uploads its own artifact to the Actions run. The release job
+Each packaging job checks the final archive and exercises the extracted package
+with production startup and an isolated backup/restore before uploading it. The release job
 downloads both artifacts, validates them again, attaches all four files to the
 draft for the exact tag, and checks their names and sizes using the GitHub API.
 The workflow uses the built-in token with `contents: read` for build jobs and

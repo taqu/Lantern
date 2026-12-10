@@ -51,12 +51,8 @@ fi
 dpkg-deb -x "$meili_deb" "$work_dir/meili"
 install -m 755 "$work_dir/meili/usr/bin/meilisearch" "$stage/bin/meilisearch/meilisearch"
 cp "$tool_root/licenses/meilisearch-MIT.txt" "$stage/bin/meilisearch/LICENSE"
-install -m 755 "$tool_root/start-lantern.sh" "$stage/start-lantern.sh"
 cp "$source_root/config/appsettings.example.json" "$stage/config/"
-cp "$source_root/LICENSE" "$stage/"
-for doc in INSTALL.md administration.md operations.md backup-recovery.md security.md dependencies.md deployment.ja.md; do
-    cp "$source_root/docs/$doc" "$stage/docs/"
-done
+python3 "$tool_root/scripts/stage_release.py" "$source_root" "$stage" linux-x64
 printf '%s\n' "$version" > "$stage/VERSION"
 
 meili_hash=$(sha256sum < "$stage/bin/meilisearch/meilisearch")

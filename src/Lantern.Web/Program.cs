@@ -46,6 +46,22 @@ if (args.Contains("--help") || args.Contains("-h"))
     return 0;
 }
 
+string? backupArchive = null;
+if (subcommand is "backup" or "restore")
+{
+    if (!portable || webArgs.Length != 2 || webArgs[0] != "--stopped")
+    {
+        Console.Error.WriteLine("Usage: Lantern.Web backup|restore --portable --stopped <archive.zip>");
+        return 2;
+    }
+    // Paths normally resolve from the app working directory used by the launchers.
+    backupArchive = Path.GetFullPath(webArgs[1]);
+    Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+    if (subcommand == "restore")
+        return OfflineBackup.Run(() => OfflineBackup.Restore(portableConfig!, backupArchive));
+    webArgs = [];
+}
+
 // ── Setup Phase 1 (pre-host): directories, secrets, config file ──────────────
 string? setupDataRoot = null;
 if (subcommand == "setup")
@@ -138,6 +154,13 @@ if (usePackageConfig)
         Path.Combine(paths.SecretsDirectory, "meili-master-key.txt");
     builder.Configuration["SecretStore:Directory"] ??= paths.SecretsDirectory;
 }
+
+if (subcommand == "backup")
+    return OfflineBackup.Run(() => OfflineBackup.Create(builder, portableConfig!, backupArchive!));
+
+using var installationLock = usePackageConfig && !isCommandMode
+    ? OfflineBackup.Lock(builder.ResolveStorage().Database)
+    : null;
 
 bool requireHttps = builder.Configuration.GetValue<bool>("Security:RequireHttps");
 var forwarding = isCommandMode ? null : TransportSecurity.Configure(builder, requireHttps);
@@ -394,6 +417,8 @@ static void PrintHelp()
           Lantern.Web setup [options]              Initialize or validate the installation
           Lantern.Web status                       Report health of Lantern and dependencies
           Lantern.Web admin reset-password         Reset the administrator password
+          Lantern.Web backup --portable --stopped <archive.zip>
+          Lantern.Web restore --portable --stopped <archive.zip>
           Lantern.Web --help                       Show this help
 
         Package option:

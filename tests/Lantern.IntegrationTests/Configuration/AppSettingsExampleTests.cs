@@ -316,7 +316,7 @@ public sealed class AppSettingsExampleTests
         Assert.Equal(McpAccessMode.Disabled, opts.AccessMode);
         Assert.True(opts.ExposeConnectionInfo);
         Assert.False(opts.AllowAnonymousKeyDisclosure);
-        Assert.Empty(opts.AllowedIndexes);
+        Assert.Equal(["lantern-documents"], opts.AllowedIndexes);
         Assert.True(opts.AllowDocumentRead);
         Assert.Equal("", opts.ExternalBaseUrl);
         Assert.True(opts.Security.RequireHttpsForRemoteClients);

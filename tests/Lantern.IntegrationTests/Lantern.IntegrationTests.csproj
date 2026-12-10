@@ -39,6 +39,9 @@
     <None Include="../../config/appsettings.example.json"
           Link="config/appsettings.example.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/configuration.md;../../docs/configuration.ja.md"
+          Link="docs/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

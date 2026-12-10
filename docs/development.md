@@ -351,16 +351,16 @@ All services use structured logging with named categories (e.g., `Lantern.Web.Me
 
 | Aspect | Development | Production |
 |---|---|---|
-| Data directory | `src\Lantern.Web\AppData\` | `C:\ProgramData\Lantern\` |
-| Database | `AppData\database\lantern.db` | `ProgramData\Lantern\database\lantern.db` |
-| Meilisearch port | 7702 | 7700 |
+| Data directory | `src\Lantern.Web\AppData\` | Installation directory by default |
+| Database | `AppData\database\lantern.db` | `data/lantern/lantern.db` under the storage root |
+| Meilisearch port | Configured by the development setup script | 7700 |
 | Meilisearch index | `lantern-dev-documents` | `lantern-documents` |
-| Meilisearch management | Managed (auto-start) | Managed (via service) |
-| Admin provisioning | User Secrets (`DevAdmin:*`) | Env vars / `Initialize-Lantern.ps1` |
-| Configuration | `appsettings.Development.json` + User Secrets + `appsettings.Development.Local.json` | `C:\ProgramData\Lantern\config\appsettings.json` |
+| Meilisearch management | Managed (auto-start) | Managed by Lantern with the release template |
+| Admin provisioning | User Secrets (`DevAdmin:*`) | Interactive release setup or first-run environment variables |
+| Configuration | `appsettings.Development.json` + User Secrets + `appsettings.Development.Local.json` | `config/appsettings.json` in the portable release |
 | Developer exception page | Enabled | Disabled |
-| HTTPS redirect | Active | Active |
-| Windows Service | Not registered | Registered as "Lantern" |
+| HTTPS policy | `Security:RequireHttps` | `Security:RequireHttps`, false in the package template |
+| Windows Service | Run from the IDE or CLI | Optional service registration |
 
 ---
 

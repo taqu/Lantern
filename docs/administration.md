@@ -24,15 +24,15 @@ See [`docs/INSTALL.md`](INSTALL.md) for the complete first-run workflow.
 
 ### Development environment
 
-For development, `scripts/setup-dev.ps1` generates a random password and stores
+For source development, `scripts/setup-dev.ps1` generates a random password and stores <!-- source -->
 credentials in User Secrets (`DevAdmin:Username` / `DevAdmin:Password`). These are read
 at startup via `IConfiguration` and used to provision the administrator on first launch.
 
-```powershell
+```powershell source
 .\scripts\setup-dev.ps1
 ```
 
-See [`docs/development.md`](development.md) for the complete development workflow.
+See `docs/development.md` in the source repository for the complete development workflow.
 
 ### Provisioning rules
 
@@ -206,35 +206,28 @@ safe to repeat. Details: [source-locations.md](source-locations.md#upgrading-exi
 
 ## Password Recovery
 
-Use `reset-admin.ps1` (at the root of the release package) to reset the administrator
-password without affecting any other application data:
+Stop Lantern before resetting the password. Run the command under the Lantern account
+from the installation root on Windows:
 
 ```powershell
 .\reset-admin.ps1
 ```
 
-The script:
-1. Stops the Windows Service if running.
-2. Prompts for a new password twice (input is hidden).
-3. Passes the password via a process environment variable to `Lantern.Web.exe --admin-reset`.
-4. Lantern hashes the new password with its own `PasswordHasher` implementation and updates SQLite.
-5. Rotates the session stamp, invalidating all active browser sessions.
-6. Offers to restart the Windows Service.
-
-**Data preserved during reset:** crawler configurations, search categories, job history,
-schedules, Meilisearch indexes, and all other SQLite records are unaffected.
-
-If the installation uses a custom data root (not the default installation directory), specify it explicitly:
+For a custom deployment root, use the same storage environment as normal startup, or pass
+it explicitly on Windows:
 
 ```powershell
-.\reset-admin.ps1 -DataRoot D:\YourDataPath
+.\reset-admin.ps1 -DataRoot 'D:\Lantern Data'
 ```
 
-The Windows Service must be stopped before running the reset to prevent concurrent
-database writes. The script handles this automatically; run it from an elevated
-PowerShell prompt if the service requires elevation to stop.
+On Linux, run `./Lantern.Web admin reset-password --portable` from the `app/` directory.
+The command prompts for the new password and rotates the session stamp. Restart Lantern
+using the same service or launcher and sign in again.
 
-For development password reset, see `docs/development.md` section 16.
+For source development password reset, see `docs/development.md` in the repository.
+
+See the [configuration reference](configuration.md) for configuration keys and the
+[backup and recovery guide](backup-recovery.md) for recovery from data loss.
 
 ## Running Tests
 

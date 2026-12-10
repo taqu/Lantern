@@ -45,7 +45,9 @@ template updates leave your saved settings intact.
 Release packages run in `Production` by default. The default loopback HTTP
 listener is for local use. Configure HTTPS before opening network access.
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service setup, and advanced configuration.
+On Linux, verify and extract the tarball, then run `./start-lantern.sh` from the
+extracted directory. See the [installation guide](docs/INSTALL.md) for both platforms
+and service setup. The [release documentation index](docs/README.md) is included in the archive.
 [日本語のクイックスタートと運用ガイド](docs/deployment.ja.md)
 
 ---
@@ -58,7 +60,8 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service
 | [development.md](docs/development.md) | Developer guide |
 | [administration.md](docs/administration.md) | Administrator reference |
 | [operations.md](docs/operations.md) | Operations reference |
-| [backup-recovery.md](docs/backup-recovery.md) | Backup and restore |
+| [Backup and recovery](docs/backup-recovery.md) / [日本語](docs/backup-recovery.ja.md) | Backup and restore |
+| [Configuration](docs/configuration.md) / [日本語](docs/configuration.ja.md) | Settings, precedence and deployment examples |
 | [security.md](docs/security.md) | Security model |
 | [Document preview](docs/document-preview.md) / [日本語](docs/document-preview.ja.md) | Previewing search results, access requirements, configuration |
 | [Source locations](docs/source-locations.md) / [日本語](docs/source-locations.ja.md) | Pages, slides, worksheet ranges, lines and sections of search results; refreshing older indexes |
@@ -88,8 +91,8 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Linux installation, Windows Service
 | Component | Version | License |
 |-----------|---------|---------|
 | .NET | 10 (self-contained) | MIT |
-| Meilisearch Community Edition | 1.59.0 | MIT |
+| Meilisearch Community Edition | 1.57.0 | MIT |
 | LlamaPure | 1.0.7 | MIT |
 | IBM Granite Embedding 97M | R2 | Apache 2.0 |
 
-See [dependencies.md](release/docs/dependencies.md) for full component versions and license information.
+See [dependencies.md](docs/dependencies.md) for full component versions and license information.

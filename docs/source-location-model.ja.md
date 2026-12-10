@@ -122,7 +122,7 @@ upsert 時に埋め込みテンプレートを再描画し、描画結果が変�
 ## MCP
 
 Meilisearch のネイティブ MCP ゲートウェイは表示属性のフィールドを返すため、許可された MCP
-クライアントは `Mcp:AllowedIndexes` のインデックスについて `sourceLocation`、
+クライアントは上流の Meilisearch 認証情報で許可されたインデックスについて `sourceLocation`、
 `sourceLocationVersion`、`sourceSpans` を、既に公開されていた `content`、`uri`、旧形式の位置
 フィールドと共に受け取ります。これらのフィールドにファイルシステムのパスは含まれません。
 Lantern は MCP の応答を加工しない（独自の MCP ツールなし）ため、`sourceSpans` をプレビュー用の

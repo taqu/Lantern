@@ -123,7 +123,7 @@ Tampered spans or positions are discarded. Native PDF previews use
 
 The native Meilisearch MCP gateway returns displayed chunk fields, so authorized MCP clients
 receive `sourceLocation`, `sourceLocationVersion` and `sourceSpans` for indexes in
-`Mcp:AllowedIndexes`, alongside `content`, `uri` and the flat location fields that were already
+the upstream Meilisearch credential's scope, alongside `content`, `uri` and the flat location fields that were already
 exposed. These fields contain no filesystem paths. Lantern does not reshape MCP responses
 (no custom MCP tools), so `sourceSpans` cannot be hidden from MCP without also hiding it from
 the preview store.

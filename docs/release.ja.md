@@ -26,14 +26,16 @@ Linux の Meilisearch 結合テストがすべて成功すると、パッケー�
 Meilisearch、設定テンプレート、起動スクリプト、インストール手順をまとめます。
 CI のパッケージではオプションの GGUF モデルは別途入手してください。
 
-Windows x64 では .NET 10 と PowerShell を用意し、リリース判定が完了したら実行します。
+Windows x64 では .NET 10、PowerShell と Python 3.11 以降を用意し、リリース判定の
+完了後にリポジトリのルートから実行します。
 
 ```powershell
 .\scripts\Build-Release.ps1 -Version 0.1.0 -SkipModel -SkipTests
 python scripts/validate_release.py --version 0.1.0 --runtime win-x64
 ```
 
-Linux x64 では .NET 10、Bash、`curl`、`jq`、`patchelf`、`dpkg-deb` を用意します。
+Linux x64 では .NET 10、Bash、Python 3.11 以降、`curl`、`jq`、`patchelf`、
+`dpkg-deb` を用意し、リポジトリのルートから実行します。
 
 ```bash
 bash scripts/Build-Release.sh 0.1.0
@@ -50,7 +52,8 @@ ICU や OpenSSL などのシステムライブラリを使用します。
 
 ## ワークフローの成果物と GitHub Release
 
-各プラットフォームのジョブは Actions の実行結果に成果物をアップロードします。
+各プラットフォームのジョブは最終アーカイブを検証し、展開したパッケージで
+本番環境の起動と隔離環境でのバックアップ・復旧を確認してからアップロードします。
 リリースジョブは両方をダウンロードして再検証し、対象タグの下書きに 4 ファイルを
 添付します。続けて GitHub API で添付ファイルの名前とサイズを確認します。
 組み込みトークンの権限はビルドジョブが `contents: read`、

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from validate_release import COMMON_FILES, EXTENSIONS, PLATFORM_FILES, sha256, validate_github_release, validate_package
+from validate_release import COMMON_FILES, EXTENSIONS, MANIFEST, PLATFORM_FILES, sha256, validate_github_release, validate_package
 
 
 class ReleaseValidationTests(unittest.TestCase):
@@ -18,16 +18,23 @@ class ReleaseValidationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
 
-    def make_package(self, runtime="win-x64", *, remove=(), add=(), mode=0o755, version=None):
+    def make_package(self, runtime="win-x64", *, remove=(), add=(), mode=0o755, version=None, docs=None):
         version = version or self.version
         archive = self.directory / f"Lantern-{version}-{runtime}{EXTENSIONS[runtime]}"
-        files = dict.fromkeys((COMMON_FILES | PLATFORM_FILES[runtime] | set(add)) - set(remove), b"content")
+        meilisearch = MANIFEST["optional"][runtime]["meilisearch"]
+        required = COMMON_FILES | PLATFORM_FILES[runtime] | {meilisearch, "bin/meilisearch/LICENSE"}
+        files = dict.fromkeys((required | set(add)) - set(remove), b"content")
+        if docs:
+            files["docs/INSTALL.md"] = docs.encode("utf-8")
         files["VERSION"] = self.version.encode()
         if "config/appsettings.example.json" in files:
             files["config/appsettings.example.json"] = b"{}"
         files["manifest.json"] = json.dumps({
             "product": "Lantern", "version": self.version, "runtime": runtime,
-            "commit": "abcdef0", "deployment": "self-contained",
+            "commit": "abcdef0", "deployment": "self-contained", "buildTime": "2026-12-11T00:00:00Z",
+            "components": {"dotnet": "10", "meilisearch": "1.57.0", "llamapure": "1.0.7", "embeddingModel": "granite.gguf"},
+            "checksums": {"meilisearch": "ed7002b439e9ac845f22357d822bac1444730fbdb6016d3ec9432297b9ec9f73",
+                          "embeddingModel": "not-included"},
         }).encode()
         if runtime == "win-x64":
             with zipfile.ZipFile(archive, "w") as package:
@@ -83,6 +90,28 @@ class ReleaseValidationTests(unittest.TestCase):
         self.make_package("linux-x64", mode=0o644)
         with self.assertRaisesRegex(ValueError, "Missing executable permission"):
             self.validate("linux-x64")
+
+    def test_documented_script_paths_and_casing(self):
+        for command in ("./start-Lantern.sh", "./scripts/start-lantern.sh", "./missing.sh", "./reset-admin.ps1"):
+            with self.subTest(command=command):
+                self.make_package("linux-x64", docs=f"```bash\n{command}\n```")
+                with self.assertRaisesRegex(ValueError, "unsupported or missing release script"):
+                    self.validate("linux-x64")
+
+    def test_development_examples_are_not_release_requirements(self):
+        self.make_package(docs="Source checkout: `scripts/setup-dev.ps1` <!-- source -->\n"
+                               "```powershell source\n.\\scripts\\setup-dev.ps1\n```")
+        self.validate()
+
+    def test_missing_documented_script(self):
+        self.make_package(remove={"scripts/Backup-Lantern.ps1"})
+        with self.assertRaisesRegex(ValueError, "scripts/Backup-Lantern.ps1"):
+            self.validate()
+
+    def test_missing_bundled_search_license(self):
+        self.make_package(remove={"bin/meilisearch/LICENSE"})
+        with self.assertRaisesRegex(ValueError, "Missing Meilisearch license"):
+            self.validate()
 
     def test_missing_versioned_linux_dependency(self):
         self.make_package("linux-x64", remove={"app/libggml-cpu.so.1"})

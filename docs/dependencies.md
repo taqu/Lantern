@@ -3,7 +3,9 @@
 This document describes the direct and notable transitive dependencies of Lantern,
 including their licenses and redistribution considerations.
 
-This is a technical assessment only. It is not a substitute for legal advice.
+In a release archive, `licenses/THIRD-PARTY.md` lists the published NuGet and runtime
+dependencies and links to the license and notice files supplied with their packages.
+The bundled search engine's license is included at `bin/meilisearch/LICENSE`.
 
 ## Phase 3 additions
 
@@ -24,8 +26,8 @@ Package records: [EF SQLite](https://www.nuget.org/packages/Microsoft.EntityFram
 | Property | Value |
 |----------|-------|
 | Project | https://github.com/meilisearch/meilisearch |
-| Bundled version | [1.59.0](https://github.com/meilisearch/meilisearch/releases/tag/v1.59.0) |
-| License | [MIT](https://github.com/meilisearch/meilisearch/blob/v1.59.0/LICENSE-MIT) |
+| Bundled version | 1.57.0 (recorded in the archive's manifest) |
+| License | MIT (included at `bin/meilisearch/LICENSE`) |
 | Windows x64 | Official `meilisearch-windows-amd64.exe` |
 | Linux x64 | Official executable extracted from `meilisearch.deb` |
 | Docker required | No |

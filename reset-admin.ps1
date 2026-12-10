@@ -13,7 +13,7 @@
     and is not written to any file or shown on the console.
 
 .PARAMETER DataRoot
-    Override the persistent data directory.  Defaults to %ProgramData%\Lantern.
+    Override the deployment storage root. Legacy installs default to %ProgramData%\Lantern.
 
 .EXAMPLE
     .\reset-admin.ps1
@@ -40,6 +40,20 @@ $AppExe      = Join-Path $InstallRoot 'app\Lantern.Web.exe'
 
 if (-not (Test-Path $AppExe)) {
     Fail "Lantern executable not found: $AppExe"
+}
+
+$portableConfig = Join-Path $InstallRoot 'config\appsettings.json'
+if (Test-Path -LiteralPath $portableConfig -PathType Leaf) {
+    $previousRoot = $env:LANTERN_STORAGE_ROOT
+    Push-Location -LiteralPath (Join-Path $InstallRoot 'app')
+    try {
+        if ($DataRoot) { $env:LANTERN_STORAGE_ROOT = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot) }
+        & $AppExe admin reset-password --portable
+        exit $LASTEXITCODE
+    } finally {
+        Pop-Location
+        $env:LANTERN_STORAGE_ROOT = $previousRoot
+    }
 }
 
 if (-not $DataRoot) { $DataRoot = Join-Path $env:ProgramData 'Lantern' }

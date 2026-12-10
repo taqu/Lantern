@@ -215,51 +215,8 @@ $exampleSrc = Join-Path $RepoRoot 'config\appsettings.example.json'
 Copy-Item -LiteralPath $exampleSrc -Destination $cfgDir
 Write-OK "config/appsettings.example.json"
 
-# start-lantern.ps1 (root-level entry point)
-$startScript = Join-Path $RepoRoot 'start-lantern.ps1'
-if (Test-Path $startScript) {
-    Copy-Item $startScript (Join-Path $stagingDir 'start-lantern.ps1')
-    Write-OK "start-lantern.ps1"
-} else {
-    Write-Fail "start-lantern.ps1 not found at $startScript"
-}
-
-# reset-admin.ps1 (root-level recovery script)
-$resetScript = Join-Path $RepoRoot 'reset-admin.ps1'
-if (Test-Path $resetScript) {
-    Copy-Item $resetScript (Join-Path $stagingDir 'reset-admin.ps1')
-    Write-OK "reset-admin.ps1"
-} else {
-    Write-Fail "reset-admin.ps1 not found at $resetScript"
-}
-
-# scripts/ — from release\scripts if present, otherwise skip
-$scriptsDir  = Join-Path $stagingDir 'scripts'
-$releaseScripts = Join-Path $RepoRoot 'release\scripts'
-if (Test-Path $releaseScripts) {
-    Copy-Item $releaseScripts $scriptsDir -Recurse
-    Write-OK "scripts/"
-} else {
-    New-Item -ItemType Directory -Path $scriptsDir | Out-Null
-    Write-Host "    [WARN] release\scripts not found — scripts/ directory will be empty" -ForegroundColor Yellow
-}
-
-# docs/ — copy from repo docs/ (accessible on GitHub and in the release package)
-$docsDir   = Join-Path $stagingDir 'docs'
-$repoDocs  = Join-Path $RepoRoot 'docs'
-$docFiles  = @('INSTALL.md', 'administration.md', 'operations.md', 'backup-recovery.md', 'security.md', 'dependencies.md', 'deployment.ja.md')
-New-Item -ItemType Directory -Path $docsDir | Out-Null
-foreach ($f in $docFiles) {
-    $src = Join-Path $repoDocs $f
-    if (Test-Path $src) {
-        Copy-Item $src (Join-Path $docsDir $f)
-    } else {
-        Write-Host "    [WARN] docs/$f not found in repo docs/" -ForegroundColor Yellow
-    }
-}
-Write-OK "docs/"
-
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'LICENSE') -Destination $stagingDir
+& python (Join-Path $ToolRoot 'scripts\stage_release.py') $RepoRoot $stagingDir 'win-x64'
+if ($LASTEXITCODE -ne 0) { Write-Fail "Required distribution files could not be staged." }
 $Version | Set-Content -LiteralPath (Join-Path $stagingDir 'VERSION') -Encoding ASCII
 
 # ── Generate manifest ─────────────────────────────────────────────────────────
