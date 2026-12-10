@@ -1,238 +1,293 @@
-# Lantern — Fix GitHub Actions Meilisearch Integration Test Failures
+# Hotfix — Environment-Independent Meilisearch Startup Timeout Test
 
-## Objective
+## 1. Objective
 
-Fix integration tests failing on GitHub Actions because no Meilisearch server is listening at `127.0.0.1:17700`.
+Correct the platform-dependent failure in the Meilisearch process manager integration test.
 
-Preserve meaningful Meilisearch integration coverage while ensuring that ordinary CI tests do not require external services.
+Preserve all previously successful application functionality, tests, GitHub Actions jobs, and release publication behavior.
 
-## Confirmed Evidence
+This is a narrowly scoped corrective task.
 
-Affected tests include:
+Do not perform general CI stabilization or architectural refactoring.
 
-- `IndexingIntegrationTests.EnsureIndexAsync_ExistingIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError`
-- `MeilisearchIntegrationTest.Meilisearch_IsHealthy`
-- `SearchServiceIntegrationTest.SearchPageAsync_ValidQuery_ReturnsResults`
+## 2. Reported Failure
 
-The connection error is:
+Failing test:
 
-```text
-HttpRequestException:
-No connection could be made because the target machine
-actively refused it. (127.0.0.1:17700)
-```
+`Lantern.IntegrationTests.MeilisearchProcessManagerTests.HealthRequestTimeoutsRetryWithinEachBoundedStartupAttempt`
 
-A secondary exception occurs during cleanup:
+File:
 
-```text
-SearchServiceIntegrationTest.DisposeAsync()
-  -> MeilisearchTestSettings.DeleteTestIndexAsync()
-  -> MeilisearchClient.GetIndexAsync()
-  -> CommunicationError
-```
+`tests/Lantern.IntegrationTests/MeilisearchProcessManagerTests.cs`
 
-The primary failure is an unavailable Meilisearch endpoint.
+Reported line: 73.
 
-The individual incompatible-primary-key test must be re-evaluated after connectivity is restored.
-
-## Phase 1 — Audit Test Prerequisites
-
-Inspect:
-
-- `Lantern.IntegrationTests.csproj`
-- `MeilisearchTestSettings.cs`
-- `MeilisearchIntegrationTest.cs`
-- `IndexingIntegrationTests.cs`
-- `SearchServiceIntegrationTest.cs`
-- Existing test traits and fixtures
-- GitHub Actions workflows
-
-Determine why the tests use port `17700`.
-
-Identify whether the test suite assumes:
-
-- An existing local Meilisearch instance.
-- A CI-managed process.
-- An environment-variable-provided endpoint.
-- An automatically provisioned fixture.
-
-Do not assume a developer's local Meilisearch server exists in GitHub Actions.
-
-## Phase 2 — Separate Default and External-Service Tests
-
-Classify all tests requiring real Meilisearch as `MeilisearchIntegration`, or use a consistent equivalent supported by the existing test framework.
-
-Exclude them from ordinary unit/component test jobs.
-
-Run them in a dedicated, required integration job that provisions Meilisearch.
-
-Do not silently skip the tests inside that dedicated job.
-
-Keep extraction tests that do not require external infrastructure in the normal CI suite.
-
-## Phase 3 — Provision Meilisearch in CI
-
-Prefer a Linux integration job using a GitHub Actions Meilisearch Service Container.
-
-Use a pinned, compatible Meilisearch image version.
-
-Expose the required container port to the job.
-
-Ensure that the port provided to tests matches the actual mapped host port.
-
-Use isolated test credentials.
-
-Do not use production secrets.
-
-Add a bounded readiness check before executing integration tests.
-
-A failed readiness check must fail the job with useful diagnostics.
-
-Do not run tests against an arbitrary Meilisearch instance already listening on the same port.
-
-## Phase 4 — Make Test Configuration Explicit
-
-Refactor `MeilisearchTestSettings` so integration tests can receive:
-
-- Meilisearch base URL.
-- Test API key.
-- Optional test index prefix.
-- Timeout settings.
-
-Read these from dedicated test configuration supplied by the integration job.
-
-Keep configuration names consistent between tests and CI.
-
-Do not require all Lantern application environment variables.
-
-Tests must not require administrator credentials for Lantern itself.
-
-Avoid hardcoding `127.0.0.1:17700` throughout individual test classes.
-
-## Phase 5 — Fix Cleanup Exceptions
-
-Review:
+Observed error:
 
 ```text
-MeilisearchTestSettings.DeleteTestIndexAsync()
-SearchServiceIntegrationTest.DisposeAsync()
+Assert.Contains() Failure: Sub-string not found
+
+Actual:
+"The operation has timed out."
+
+Expected substring:
+"health timed out after 5 seconds"
 ```
 
-Current cleanup can throw another connection exception after setup has already failed.
+The test fails after approximately 20 seconds on the Windows GitHub Actions runner.
 
-Track resources actually created and owned by the test.
+The Unix-specific SecretStore permission test is correctly skipped on Windows.
 
-Cleanup must:
+All 234 DesktopHelper tests pass.
 
-- Avoid deleting indexes that were not created by the test.
-- Avoid deleting shared or existing indexes.
-- Handle a known missing index as already cleaned up.
-- Preserve unexpected cleanup errors.
-- Avoid masking the original test failure.
-- Respect cancellation and bounded timeouts.
+Do not modify these successful or intentionally skipped tests.
 
-If setup failed before creating an index, do not attempt unnecessary remote cleanup.
+## 3. Authorized Change Scope
 
-If cleanup fails after a successful test setup, report that failure instead of silently swallowing it.
+Initially restrict investigation and modifications to:
 
-## Phase 6 — Isolate Test Indexes
+- The failing test in MeilisearchProcessManagerTests.cs.
+- The production MeilisearchProcessManager timeout handling directly responsible for the failure.
 
-Use unique test index UIDs for independent tests.
+Locate the actual production source file before editing.
 
-Requirements:
+Prefer a test-only correction if runtime evidence demonstrates that production timeout handling is already correct.
 
-- No collisions between concurrent tests.
-- No collisions between CI jobs.
-- No production or development index names.
-- Correct primary keys.
-- Explicit asynchronous task completion checks.
-- Safe cleanup.
+Modify production code only when a genuine production defect has been demonstrated.
 
-If existing test behavior assumes shared indexes, use a serialized collection or another appropriate isolation mechanism.
+Do not modify other files without establishing their necessity.
 
-Do not use global test-order dependencies.
+## 4. Identify the Actual Root Cause
 
-## Phase 7 — Verify Async Meilisearch Operations
+Inspect the complete failing test and corresponding production implementation.
 
-Ensure integration tests handle the asynchronous task model correctly.
+Determine the actual source of the following message:
 
-For index creation, document upserts, settings changes, and deletion:
+```text
+The operation has timed out.
+```
 
-1. Submit the operation.
-2. Capture the task UID.
-3. Wait for a terminal status within a bounded deadline.
-4. Check whether the task succeeded.
-5. Report actual task failure details.
+Capture:
 
-Do not assume HTTP 202 means index creation or document ingestion has completed.
+- Exception type.
+- Exception stack trace.
+- Inner exceptions.
+- Cancellation token state.
+- HTTP request timeout.
+- Health request timeout.
+- Startup attempt deadline.
+- Overall startup deadline.
+- Number of health requests.
+- Number of retries.
+- Number of startup attempts.
 
-Avoid arbitrary sleep-based synchronization.
+Determine whether the failure originates from:
 
-## Phase 8 — Verify Windows and Linux Support
+- HttpClient.Timeout.
+- Task.WaitAsync.
+- TimeoutException.
+- TaskCanceledException.
+- OperationCanceledException.
+- A linked CancellationTokenSource.
+- The startup attempt deadline.
+- The overall startup deadline.
+- Timing assumptions in the test.
 
-Default unit/component/extraction tests must run on Windows and Linux without external services.
+Do not assume that all timeout exceptions represent the same operation.
 
-For real Meilisearch integration tests, use the dedicated Linux CI job.
+## 5. Investigate Competing Deadlines
 
-If Windows-specific Meilisearch integration coverage is required, add a separate job that downloads and starts a pinned Windows-compatible Meilisearch executable, or use an appropriately provisioned Windows runner.
+Inspect whether multiple timeout mechanisms can expire at approximately the same time.
 
-Do not attempt to use Docker service containers directly in a Windows-hosted GitHub Actions job.
+Determine whether Windows and Linux can observe different exception paths depending on scheduling order.
 
-## Phase 9 — Regression Verification
+Distinguish:
 
-Run and report:
+- Individual health request timeout.
+- Startup attempt timeout.
+- Overall startup timeout.
+- Explicit caller cancellation.
+- Application shutdown.
 
-- `Meilisearch_IsHealthy`
-- `EnsureIndexAsync_ExistingIndexWithIncompatiblePrimaryKey_ThrowsIncompatibilityError`
-- `SearchPageAsync_ValidQuery_ReturnsResults`
-- All other tests classified as Meilisearch integration tests
+Preserve their existing intended semantics.
 
-Also verify:
+If the health request timeout occurs, preserve the intended retry behavior and diagnostic information.
 
-- Clean CI startup.
-- Consistent endpoint configuration.
-- Service readiness failure diagnostics.
-- Failed test setup.
-- Safe teardown.
-- Parallel test isolation.
-- Repeated test execution.
-- No dependency on local developer services.
+Do not incorrectly classify explicit caller cancellation as a retryable health request timeout.
 
-## Acceptance Criteria
+## 6. Preserve Production Behavior
 
-- Meilisearch is provisioned before integration tests start.
-- `127.0.0.1:17700` is reachable when configured.
-- Default CI does not require Meilisearch.
-- Integration tests run in a dedicated CI job.
-- No tests are removed merely to hide connectivity failures.
-- Cleanup does not mask setup errors.
-- Indexes are isolated.
-- Test results are deterministic and reproducible.
-- Windows and Linux default tests pass.
-- Real Meilisearch integration tests pass on the provisioned CI runner.
+The process manager must continue to provide:
 
-## Required Completion Report
+- Bounded startup attempts.
+- Bounded individual health requests.
+- Appropriate retries.
+- Correct cancellation handling.
+- Accurate error reporting.
+- Reliable process cleanup.
 
-Report:
+Do not increase production timeout values merely to make the test pass.
 
-1. Root cause of the missing Meilisearch service.
-2. Actual test endpoint configuration.
-3. GitHub Actions changes.
-4. Test classification changes.
-5. Test setup and cleanup corrections.
-6. Meilisearch version used.
-7. Test execution commands.
-8. Actual pass/fail/skip results.
-9. Remaining platform limitations.
+Do not remove retry limits.
 
-## Final Instructions
+Do not swallow exceptions indiscriminately.
 
-Fix the CI environment and test harness rather than deleting the integration tests.
+Do not change Meilisearch startup behavior unrelated to the demonstrated defect.
 
-Ensure the required Meilisearch process is running and healthy before executing integration tests.
+## 7. Make the Failing Test Deterministic
 
-Correct test isolation, task waiting, and cleanup behavior.
+Determine whether the existing test depends on real elapsed time and competing timeout deadlines.
 
-Preserve the behavioral assertions of the existing tests.
+If so, replace those dependencies with a controlled test mechanism where practical.
 
-**Success means reliable integration testing against a real Meilisearch instance in CI, without requiring external services for ordinary unit and component tests.**
+Prefer existing test infrastructure.
+
+Acceptable approaches include:
+
+- A controllable HTTP message handler.
+- Explicitly generated timeout exceptions.
+- A controlled time provider.
+- Deterministic cancellation signals.
+- Explicit synchronization between the test and simulated health requests.
+
+Do not introduce a new application-wide timing abstraction solely for this test unless it is demonstrably necessary.
+
+Do not introduce new NuGet dependencies unnecessarily.
+
+The test must continue to verify that:
+
+1. Health request timeouts are handled correctly.
+2. Health requests are retried within each startup attempt.
+3. Startup attempt limits are respected.
+4. The operation terminates within its intended bounds.
+5. The final error accurately describes the actual failure.
+
+Avoid relying on an exact operating-system scheduling order.
+
+## 8. Preserve Meaningful Assertions
+
+Do not resolve the failure by simply:
+
+- Removing Assert.Contains.
+- Accepting any timeout message.
+- Catching every exception.
+- Increasing test timeouts arbitrarily.
+- Adding unconditional test retries.
+- Skipping the test on Windows.
+- Skipping the test on Linux.
+
+If the expected message is part of Lantern's intended diagnostic contract, preserve that assertion and correct the responsible exception handling.
+
+If the existing assertion incorrectly depends on framework-specific exception text, replace it with an equivalent behavioral assertion supported by the actual contract.
+
+Explain why any assertion change preserves the original test objective.
+
+## 9. Targeted Verification
+
+Run the failing test independently:
+
+```powershell
+dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj `
+    --configuration Release `
+    --filter "FullyQualifiedName~HealthRequestTimeoutsRetryWithinEachBoundedStartupAttempt"
+```
+
+Run the complete Meilisearch process manager test class:
+
+```powershell
+dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj `
+    --configuration Release `
+    --filter "FullyQualifiedName~MeilisearchProcessManagerTests"
+```
+
+Verify that all existing tests in the class pass.
+
+Execute the previously failing test repeatedly to confirm that the result does not depend on timing or scheduling luck.
+
+Report every failed repetition.
+
+Do not use retries to conceal failures.
+
+Verify Windows and Linux where the environments are available.
+
+## 10. Strictly Prohibited Changes
+
+Do not modify:
+
+- release.yml.
+- ci.yml.
+- Browser Test workflows.
+- Browser Tests.
+- Visual baselines.
+- External Embedding Tests.
+- Component Tests.
+- DesktopHelper Tests.
+- SecretStore Tests.
+- Startup scripts.
+- Package generation.
+- Release asset publication.
+- Release asset verification.
+- Meilisearch versions.
+- .NET SDK versions.
+- Runner versions.
+- Existing test filters.
+- Unrelated search or indexing code.
+- MCP functionality.
+- Document Preview functionality.
+
+Do not perform unrelated refactoring or formatting cleanup.
+
+Do not restore Browser Tests as mandatory release gates.
+
+Do not change previously successful jobs or steps.
+
+## 11. Final Diff Verification
+
+Execute:
+
+```powershell
+git diff --check
+git diff --stat
+git diff
+```
+
+Confirm that all modifications are directly related to the reported timeout test failure.
+
+Preserve unrelated existing working-tree changes.
+
+Reject any unnecessary modification outside the authorized scope.
+
+## 12. Required Completion Report
+
+Provide:
+
+1. Exact exception type responsible for the failure.
+2. Actual root cause.
+3. Explanation of the environment-dependent behavior.
+4. Whether the defect was in production code or test design.
+5. Modified files.
+6. Minimal patch.
+7. Targeted test results.
+8. Complete process manager test results.
+9. Repeated test execution results.
+10. Windows and Linux verification results.
+11. Final Git diff summary.
+12. Remaining limitations.
+
+Explicitly confirm that no previously successful CI, release, packaging, or unrelated test configuration was modified.
+
+## 13. Definition of Done
+
+The correction is complete when:
+
+- The reported timeout test passes reliably.
+- Existing Meilisearch process manager tests remain successful.
+- Retry and timeout behavior remain correctly verified.
+- The test no longer depends on uncontrolled platform-specific timing.
+- No tests are skipped or weakened to conceal the failure.
+- Previously successful functionality remains unchanged.
+- Existing GitHub Actions and release configurations remain unchanged.
+
+Do not claim cross-platform verification unless both platforms were actually tested.
+
+Fix only the reported failure. Do not make unrelated improvements.

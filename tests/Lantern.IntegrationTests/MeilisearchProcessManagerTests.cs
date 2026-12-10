@@ -13,6 +13,8 @@ namespace Lantern.IntegrationTests;
 [Trait("Category", "Component")]
 public sealed class MeilisearchProcessManagerTests : IDisposable
 {
+    private const int StartupTimeoutSeconds = 5;
+
     private readonly string _root = Directory.CreateTempSubdirectory("lantern-meili-test-").FullName;
     private readonly TestLifetime _lifetime = new();
     private readonly TestLogger _logger = new();
@@ -66,15 +68,38 @@ public sealed class MeilisearchProcessManagerTests : IDisposable
     [Fact]
     public async Task HealthRequestTimeoutsRetryWithinEachBoundedStartupAttempt()
     {
-        using var manager = Manager("stall");
+        const int maxRetries = 1;
+        // Each attempt can also spend 3 seconds closing the child, 5 waiting for exit, and 5 draining output.
+        const int cleanupBudgetSeconds = 3 + 5 + 5;
+        const int schedulingMarginSeconds = 5;
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(
+            (maxRetries + 1) * (StartupTimeoutSeconds + cleanupBudgetSeconds) + schedulingMarginSeconds));
+        using var manager = Manager("stall", maxRetries: maxRetries);
+        Task startup = manager.StartAsync(watchdog.Token);
 
-        var error = await Assert.ThrowsAnyAsync<Exception>(() => manager.StartAsync(default).WaitAsync(TimeSpan.FromSeconds(20)));
+        var error = await Record.ExceptionAsync(() => startup.WaitAsync(watchdog.Token));
 
+        Assert.NotNull(error);
+        Assert.Equal("Lantern.Web.MeilisearchStartupException", error.GetType().FullName);
         Assert.Contains("health timed out after 5 seconds", error.Message);
-        Assert.Equal(2, _key.Reads);
-        Assert.Equal(2, _logger.Messages.Count(message => message.Contains("health request timed out")));
-        Assert.True(_logger.Messages.Count(message => message.Contains("Health request received")) >= 4);
+        Assert.Equal(error.Message, manager.LastFailure);
+        Assert.Equal(maxRetries + 1, _key.Reads);
+        string[] messages = _logger.Messages.ToArray();
+        int[] launches = messages.Select((message, index) => (message, index))
+            .Where(entry => entry.message.Contains("child started"))
+            .Select(entry => entry.index)
+            .ToArray();
+        Assert.Equal(2, launches.Length);
+        AssertAttempt(messages[launches[0]..launches[1]]);
+        AssertAttempt(messages[launches[1]..]);
         Assert.False(manager.IsRunning);
+
+        static void AssertAttempt(string[] messages)
+        {
+            Assert.Single(messages, message => message.Contains("health request timed out"));
+            Assert.True(messages.Count(message => message.Contains("Health request received")) >= 2,
+                $"Expected a retry after the first health request timed out.{Environment.NewLine}{string.Join(Environment.NewLine, messages)}");
+        }
     }
 
     [Fact]
@@ -132,7 +157,7 @@ public sealed class MeilisearchProcessManagerTests : IDisposable
             ExecutablePath = Path.Combine(AppContext.BaseDirectory, executable),
             DataDirectory = Path.Combine(_root, mode),
             Port = port.Value,
-            StartupTimeoutSeconds = 5,
+            StartupTimeoutSeconds = StartupTimeoutSeconds,
             MaxRestartAttempts = maxRetries,
             RestartDelaySeconds = retryDelay
         }), _key, _lifetime, _logger);
