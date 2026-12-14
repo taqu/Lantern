@@ -96,10 +96,10 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
         try
         {
             TaskResource task = await client.GetTaskAsync(uid, ct);
-            string? expectedIndex = file.IndexingStage switch
+            string? expectedIndex = FileIndexingStage.IsPassageTask(file.IndexingStage) switch
             {
-                FileIndexingStage.Parent => _options.IndexName,
-                FileIndexingStage.Prune or FileIndexingStage.Passages => _chunkIndex,
+                false => _options.IndexName,
+                true => _chunkIndex,
                 _ => null
             };
             if (expectedIndex != null && task.IndexUid != expectedIndex)
@@ -111,8 +111,7 @@ public sealed class MeilisearchTaskReconciliationService : BackgroundService
 
             CrawlSyncStatus? status = task.Status switch
             {
-                TaskInfoStatus.Succeeded when file.IndexingStage is FileIndexingStage.Parent or FileIndexingStage.Prune => CrawlSyncStatus.ParentIndexed,
-                TaskInfoStatus.Succeeded => CrawlSyncStatus.Indexed,
+                TaskInfoStatus.Succeeded => FileIndexingStage.ConfirmedStatus(file.IndexingStage),
                 TaskInfoStatus.Failed => CrawlSyncStatus.Failed,
                 TaskInfoStatus.Canceled => CrawlSyncStatus.IndexingCanceled,
                 _ => null

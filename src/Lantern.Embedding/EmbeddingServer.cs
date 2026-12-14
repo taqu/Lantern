@@ -100,23 +100,29 @@ public sealed class EmbeddingServer : BackgroundService
         }
 
         TaskCompletionSource<float[]> tcs = new TaskCompletionSource<float[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        cts.CancelAfter(TimeSpan.FromSeconds(_options.RequestTimeoutSeconds));
-
-        EmbeddingRequestItem item = new EmbeddingRequestItem(request.Text, tcs, cts.Token);
+        EmbeddingRequestItem item = new EmbeddingRequestItem(request.Text, tcs, context.RequestAborted);
         try
         {
-            if (!await _queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(5), cts.Token))
-            {
-                _logger.LogWarning("Embedding queue full for request {TraceId}", context.TraceIdentifier);
-                return Results.StatusCode(503);
-            }
-            float[] vector = await tcs.Task.WaitAsync(cts.Token);
+            long queuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            await _queue.EnqueueAsync(item, context.RequestAborted);
+            await Task.WhenAny(item.Started.Task, tcs.Task).WaitAsync(context.RequestAborted);
+            _logger.LogDebug("Embedding request {TraceId} waited {QueueMs} ms for inference",
+                context.TraceIdentifier, System.Diagnostics.Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
+            float[] vector = await tcs.Task.WaitAsync(
+                TimeSpan.FromSeconds(_options.RequestTimeoutSeconds), context.RequestAborted);
             return Results.Ok(new EmbedResponse(vector));
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("Embedding inference {TraceId} exceeded {Seconds}s", context.TraceIdentifier, _options.RequestTimeoutSeconds);
+            return Results.StatusCode(503);
         }
         catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
         {
-            _logger.LogWarning("Embedding request {TraceId} exceeded {Seconds}s", context.TraceIdentifier, _options.RequestTimeoutSeconds);
+            return Results.StatusCode(503);
+        }
+        catch (System.Threading.Channels.ChannelClosedException)
+        {
             return Results.StatusCode(503);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

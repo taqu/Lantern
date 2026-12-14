@@ -91,6 +91,7 @@ public sealed class InferenceWorker : BackgroundService
                     long reqId = Interlocked.Increment(ref _requestCounter);
                     _logger.LogDebug("Inference request {ReqId} received, TextLen: {TextLen}", reqId, request.Text.Length);
 
+                    request.Started.TrySetResult();
                     Stopwatch sw = Stopwatch.StartNew();
                     List<float[]> embeddings = client.GetEmbedding(request.Text, overlap: 0);
                     sw.Stop();
@@ -122,6 +123,9 @@ public sealed class InferenceWorker : BackgroundService
         finally
         {
             _status.SetStopping();
+            _queue.Complete();
+            while (_queue.Reader.TryRead(out EmbeddingRequestItem? pending))
+                pending.Result.TrySetCanceled(stoppingToken);
             client?.Dispose();
         }
     }

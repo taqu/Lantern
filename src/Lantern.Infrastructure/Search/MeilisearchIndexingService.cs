@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Lantern.Core.Search;
 using Meilisearch;
+using Meilisearch.QueryParameters;
 using Microsoft.Extensions.Logging;
 
 namespace Lantern.Infrastructure.Search;
@@ -18,7 +20,8 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
         HybridSearchOptions? hybridOptions = null)
     {
         if (string.IsNullOrWhiteSpace(options.IndexName) || options.MaxDocumentsPerBatch <= 0 ||
-            options.MaxPayloadBytesPerBatch < 2 || options.TaskTimeoutSeconds <= 0)
+            options.MaxPayloadBytesPerBatch < 2 || options.TaskTimeoutSeconds <= 0 ||
+            options.CrawlTaskNoProgressTimeoutSeconds <= 0)
         {
             throw new ArgumentException("Invalid Meilisearch indexing options.", nameof(options));
         }
@@ -54,37 +57,102 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     {
         MeilisearchClient client = _clientFactory.GetIndexingClient();
         string? expectedIndex = passageTask switch { true => _chunkIndex, false => _options.IndexName, _ => null };
+        TimeSpan noProgress = TimeSpan.FromSeconds(_options.CrawlTaskNoProgressTimeoutSeconds);
+        TimeSpan pollInterval = TimeSpan.FromMilliseconds(Math.Max(100, _options.TaskPollIntervalMilliseconds));
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(_options.TaskTimeoutSeconds));
+        deadline.CancelAfter(noProgress);
+        string? lastStatus = null;
+        int? previousFinishedUid = null;
+        long lastQueueCheck = 0;
+        int consecutiveErrors = 0;
+        int totalRetries = 0;
         try
         {
             while (true)
             {
-                TaskResource result = await client.GetTaskAsync(taskUid, deadline.Token);
-                if (expectedIndex != null && result.IndexUid != expectedIndex)
-                    throw new IndexingTaskOutcomeUnknownException(
-                        $"Meilisearch task {taskUid} belongs to a different index. Verify the configured endpoint and restored task history.");
-                if (result.Status == TaskInfoStatus.Succeeded)
-                    return;
-                if (result.Status is TaskInfoStatus.Failed or TaskInfoStatus.Canceled)
-                    throw new IndexingTaskTerminalException(
-                        $"Meilisearch {operation}, task {taskUid}: {result.Status}. {DescribeCrawlTaskError(result)}",
-                        result.Status == TaskInfoStatus.Canceled);
+                TimeSpan delay = pollInterval;
+                try
+                {
+                    TaskResource result = await client.GetTaskAsync(taskUid, deadline.Token);
+                    if (expectedIndex != null && result.IndexUid != expectedIndex)
+                        throw new IndexingTaskOutcomeUnknownException(
+                            $"index_task_mismatch: Meilisearch task {taskUid} belongs to a different index.");
+                    if (result.Status == TaskInfoStatus.Succeeded)
+                    {
+                        _logger.LogDebug("Meilisearch task {TaskUid} confirmed. Queue duration {RemoteQueueTime}, execution {RemoteExecutionTime}, observation retries {Retries}",
+                            taskUid, result.StartedAt - result.EnqueuedAt, result.Duration, totalRetries);
+                        return;
+                    }
+                    if (result.Status is TaskInfoStatus.Failed or TaskInfoStatus.Canceled)
+                        throw new IndexingTaskTerminalException(
+                            $"Meilisearch {operation}, task {taskUid}: {result.Status}. {DescribeCrawlTaskError(result)}",
+                            result.Status == TaskInfoStatus.Canceled);
 
-                await observeStatus(result.Status.ToString());
-                await Task.Delay(Math.Max(100, _options.TaskPollIntervalMilliseconds), deadline.Token);
+                    string status = result.Status.ToString();
+                    if (status != lastStatus)
+                    {
+                        lastStatus = status;
+                        deadline.CancelAfter(noProgress);
+                        await observeStatus(status);
+                    }
+                    if (result.Status == TaskInfoStatus.Enqueued &&
+                        Stopwatch.GetElapsedTime(lastQueueCheck) >= TimeSpan.FromSeconds(Math.Min(5, noProgress.TotalSeconds / 4)))
+                    {
+                        var finished = await client.GetTasksAsync(new TasksQuery
+                        {
+                            From = taskUid,
+                            Limit = 1,
+                            Statuses = [TaskInfoStatus.Succeeded, TaskInfoStatus.Failed, TaskInfoStatus.Canceled]
+                        }, deadline.Token);
+                        lastQueueCheck = Stopwatch.GetTimestamp();
+                        TaskResource? latest = finished.Results.FirstOrDefault();
+                        if (latest is not null && (previousFinishedUid is null || latest.Uid > previousFinishedUid))
+                        {
+                            if (previousFinishedUid is not null || latest.FinishedAt >= result.EnqueuedAt)
+                                deadline.CancelAfter(noProgress);
+                            previousFinishedUid = latest.Uid;
+                        }
+                    }
+                    if (consecutiveErrors != 0)
+                        await observeStatus(status);
+                    consecutiveErrors = 0;
+                }
+                catch (Exception ex) when (!deadline.IsCancellationRequested && IsTransientObservationError(ex))
+                {
+                    consecutiveErrors = Math.Min(consecutiveErrors + 1, 10);
+                    totalRetries++;
+                    string reason = ex is MeilisearchApiError api ? api.Code : ex.GetType().Name;
+                    await observeStatus($"temporarily unknown ({reason})");
+                    double maximumDelay = Math.Min(15_000, pollInterval.TotalMilliseconds * (1 << consecutiveErrors));
+                    delay = TimeSpan.FromMilliseconds(maximumDelay * (0.5 + Random.Shared.NextDouble() / 2));
+                    if (ex is MeilisearchPollingException { RetryAfter: { } retryAfter } && retryAfter > delay)
+                        delay = retryAfter > noProgress ? noProgress : retryAfter;
+                    _logger.LogDebug("Retrying observation of Meilisearch task {TaskUid} after {Reason} in {DelayMs} ms",
+                        taskUid, reason, delay.TotalMilliseconds);
+                }
+                await Task.Delay(delay, deadline.Token);
             }
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new IndexingTaskOutcomeUnknownException($"Meilisearch {operation}, task {taskUid}: the {_options.TaskTimeoutSeconds}-second observation window expired.", ex);
+            throw new IndexingTaskOutcomeUnknownException(
+                $"index_task_no_progress: Meilisearch {operation}, task {taskUid}, last status {lastStatus ?? "unknown"}. " +
+                $"No observable progress for {noProgress.TotalSeconds} seconds.", ex);
         }
         catch (Exception ex) when (ex is MeilisearchTimeoutError or HttpRequestException or MeilisearchApiError or IOException or System.Text.Json.JsonException)
         {
             string reason = ex is MeilisearchApiError api ? api.Code : ex.GetType().Name;
-            throw new IndexingTaskOutcomeUnknownException($"Meilisearch {operation}, task {taskUid}: outcome unknown ({reason}).", ex);
+            throw new IndexingTaskOutcomeUnknownException($"index_task_unreachable: Meilisearch {operation}, task {taskUid}: outcome unknown ({reason}).", ex);
         }
     }
+
+    private static bool IsTransientObservationError(Exception error) => error switch
+    {
+        OperationCanceledException or MeilisearchTimeoutError or IOException => true,
+        HttpRequestException http => http.StatusCode is null || (int)http.StatusCode is 408 or 429 or >= 500,
+        MeilisearchApiError api => api.Code is "task_not_found" or "too_many_requests" or "internal" or "service_unavailable",
+        _ => false
+    };
 
     internal static string DescribeCrawlTaskError(TaskResource task)
     {
@@ -433,6 +501,13 @@ public sealed class MeilisearchIndexingService : IDocumentIndexingService
     }
 
     public Task DeleteAsync(string documentId, CancellationToken cancellationToken = default) => DeleteBatchAsync(new[] { documentId }, cancellationToken);
+
+    public async Task DeleteAsync(string documentId, Func<int, Task> observe, CancellationToken cancellationToken)
+    {
+        await EnsureIndexAsync(cancellationToken);
+        TaskInfo task = await _client!.Index(_options.IndexName).DeleteOneDocumentAsync(documentId, cancellationToken);
+        await observe(task.TaskUid);
+    }
 
     public async Task DeleteBatchAsync(IEnumerable<string> documentIds, CancellationToken cancellationToken = default)
     {

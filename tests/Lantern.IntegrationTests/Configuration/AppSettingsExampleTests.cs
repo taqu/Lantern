@@ -83,6 +83,7 @@ public sealed class AppSettingsExampleTests
         Assert.Equal(100, opts.MaxDocumentsPerBatch);
         Assert.Equal(4 * 1024 * 1024, opts.MaxPayloadBytesPerBatch);
         Assert.Equal(60, opts.TaskTimeoutSeconds);
+        Assert.Equal(900, opts.CrawlTaskNoProgressTimeoutSeconds);
         Assert.Equal("", opts.ApiKeyFile);
     }
 

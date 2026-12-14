@@ -75,12 +75,32 @@ An oversized individual item raises an explicit error. Only one bounded batch pl
 lookahead item is buffered, rather than an entire corpus. Ordinary batches are not
 transactional: earlier completed batches remain if later input or indexing fails.
 
-Every mutation awaits the official SDK task poller with a 100 ms polling interval,
-checks terminal status and reports the task UID, operation and server failure details.
-A linked cancellation deadline bounds waiting, including a stalled status request.
-Timeout and cancellation do not confirm success: a submitted server operation may still
-complete. No automatic retries occur. Callers should reconcile uncertain outcomes before
-retrying. Upsert and delete are idempotent.
+Synchronous indexing and maintenance operations use the SDK task poller and
+`Meilisearch:TaskTimeoutSeconds`. A submitted operation can still complete after
+the caller stops waiting.
+
+File crawls keep at most one outstanding indexing task per file worker. The
+worker records each accepted task UID in SQLite before polling. It confirms the
+parent document, obsolete passage removals, and all passage writes before the
+file can count as indexed. Passage writes use the Meilisearch batch limits for
+document count and serialized payload size. Stable passage IDs preserve vectors
+when the text supplied to the embedder stays the same.
+
+The observation limit uses `Meilisearch:CrawlTaskNoProgressTimeoutSeconds`.
+A task state change or an earlier completion while the task is enqueued resets
+the limit. Temporary status-request failures trigger backoff on the same UID.
+Each status request has its own HTTP deadline. Cancellation ends local polling.
+An interrupted job can resume its recorded tasks after restart. An unresolved
+job retains its UIDs for background reconciliation and can be retried from the
+job page. If a submission response is lost before Lantern receives a UID, use
+Meilisearch task history and the reported document ID to investigate the write.
+
+Meilisearch calls the configured REST embedder from within passage tasks. The
+Lantern-hosted embedder applies backpressure through its bounded inference
+channel. The inference response deadline begins when the native worker starts.
+Callers can cancel queueing independently by closing their HTTP requests. The
+file queue is also bounded and consumes no embedding or indexing deadline while
+a file is waiting for a worker.
 
 ## Rebuild and concurrency
 

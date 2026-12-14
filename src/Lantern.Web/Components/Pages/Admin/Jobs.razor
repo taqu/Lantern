@@ -152,9 +152,10 @@ else
     private static string FormatResult(CrawlerJob job) => job.Status switch
     {
         JobStatus.Pending => "—",
-        JobStatus.Running => $"{job.Progress.ProcessedFiles} processed",
+        JobStatus.Running => CrawlerJobService.DetectCrawlerType(job.ConfigurationSnapshot) == "file"
+            ? $"{job.Progress.CompletedFiles} completed" : $"{job.Progress.ProcessedFiles} processed",
         JobStatus.Completed => job.Progress.FailedFiles > 0 ? "Completed with errors" : "Completed",
-        JobStatus.Failed => "Failed",
+        JobStatus.Failed => job.IsIndexingUnresolved ? "Indexing unresolved" : "Failed",
         JobStatus.Canceled => "Canceled",
         _ => "—"
     };

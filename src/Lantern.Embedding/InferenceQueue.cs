@@ -5,7 +5,10 @@ namespace Lantern.Embedding;
 public sealed record EmbeddingRequestItem(
     string Text,
     TaskCompletionSource<float[]> Result,
-    CancellationToken CancellationToken);
+    CancellationToken CancellationToken)
+{
+    internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
 
 public sealed class InferenceQueue
 {
@@ -23,20 +26,8 @@ public sealed class InferenceQueue
 
     public ChannelReader<EmbeddingRequestItem> Reader => _channel.Reader;
 
-    public async ValueTask<bool> TryEnqueueAsync(EmbeddingRequestItem item, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(timeout);
-        try
-        {
-            await _channel.Writer.WriteAsync(item, cts.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return false; // timeout
-        }
-    }
+    public ValueTask EnqueueAsync(EmbeddingRequestItem item, CancellationToken cancellationToken) =>
+        _channel.Writer.WriteAsync(item, cancellationToken);
 
     public void Complete() => _channel.Writer.Complete();
 }

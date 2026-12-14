@@ -5,5 +5,6 @@ public enum CrawlStatus
     Completed,
     CompletedWithErrors,
     Failed,
-    Canceled
+    Canceled,
+    IndexingUnresolved
 }

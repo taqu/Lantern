@@ -163,10 +163,11 @@ public sealed class JobDispatcherService : BackgroundService
                     await FailJobAsync(job.Id, "Invalid or missing configuration snapshot", linkedCts.Token);
                     return;
                 }
-                config.ConfirmIndexing = true;
                 config.IndexingJobId = job.Id;
-                result = await _fileCrawler.CrawlAsync(config, linkedCts.Token);
+                result = await _fileCrawler.CrawlAsync(config, linkedCts.Token,
+                    (progress, ct) => _jobs.UpdateProgressAsync(job.Id, progress, ct));
             }
+            stoppingToken.ThrowIfCancellationRequested();
 
             JobStatus status = result.Status switch
             {
@@ -174,6 +175,7 @@ public sealed class JobDispatcherService : BackgroundService
                 CrawlStatus.CompletedWithErrors => JobStatus.Completed,
                 CrawlStatus.Failed => JobStatus.Failed,
                 CrawlStatus.Canceled => JobStatus.Canceled,
+                CrawlStatus.IndexingUnresolved => JobStatus.Failed,
                 _ => JobStatus.Failed
             };
 
@@ -182,6 +184,8 @@ public sealed class JobDispatcherService : BackgroundService
                 : null;
             if (result.Status == CrawlStatus.CompletedWithErrors && errorMessage != null)
                 errorMessage = $"Completed with errors: {errorMessage}";
+            if (result.Status == CrawlStatus.IndexingUnresolved)
+                errorMessage = CrawlerJob.UnresolvedIndexingPrefix + errorMessage;
 
             JobProgress progress = new()
             {
@@ -191,6 +195,7 @@ public sealed class JobDispatcherService : BackgroundService
                 UnchangedFiles = result.UnchangedFiles,
                 SkippedFiles = result.SkippedFiles,
                 FailedFiles = result.FailedFiles,
+                CanceledFiles = result.CanceledFiles,
                 DeletedFiles = result.DeletedFiles
             };
 

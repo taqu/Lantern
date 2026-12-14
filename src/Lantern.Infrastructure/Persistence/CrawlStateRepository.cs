@@ -19,7 +19,9 @@ public sealed class CrawlStateRepository(IDbContextFactory<LanternDbContext> fac
         await using LanternDbContext db = await factory.CreateDbContextAsync(cancellationToken);
         List<CrawledFileState> entities = await db.CrawledFileStates
             .Where(e => e.CrawlerId == crawlerId && e.LastSeenScanId != scanId &&
-                (e.SyncStatus == nameof(CrawlSyncStatus.Indexed) || e.SyncStatus == nameof(CrawlSyncStatus.ParentIndexed)))
+                (e.SyncStatus == nameof(CrawlSyncStatus.Indexed) || e.LastIndexedAt != null || e.PendingMeilisearchTaskUid != null ||
+                 e.SyncStatus == nameof(CrawlSyncStatus.ParentIndexed) || e.SyncStatus == nameof(CrawlSyncStatus.Deleting) ||
+                 e.IndexingStage == FileIndexingStage.DeletePassages || e.IndexingStage == FileIndexingStage.DeleteParent))
             .ToListAsync(cancellationToken);
         return entities.ConvertAll(ToDto);
     }

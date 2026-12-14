@@ -86,10 +86,11 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
     }
 
     private HttpClient CreateHttpClient(MeilisearchCredentialRole role) =>
-        new(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds))
-        })))
+        new(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(
+            new TaskPollingResponseHandler(new SocketsHttpHandler
+            {
+                ConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds))
+            }))))
         {
             BaseAddress = new Uri(_options.Url),
             Timeout = TimeSpan.FromSeconds(Math.Max(1, _options.HttpRequestTimeoutSeconds))
@@ -109,4 +110,30 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
             return base.SendAsync(request, cancellationToken);
         }
     }
+
+    private sealed class TaskPollingResponseHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            HttpResponseMessage response = await base.SendAsync(request, ct);
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && (path.EndsWith("/tasks", StringComparison.Ordinal) ||
+                path.Contains("/tasks/", StringComparison.Ordinal)) && (int)response.StatusCode is 408 or 429 or >= 500)
+            {
+                using (response)
+                {
+                    var header = response.Headers.RetryAfter;
+                    TimeSpan? delay = header?.Delta ?? (header?.Date - DateTimeOffset.UtcNow);
+                    throw new MeilisearchPollingException(response.StatusCode, delay);
+                }
+            }
+            return response;
+        }
+    }
+}
+
+internal sealed class MeilisearchPollingException(System.Net.HttpStatusCode statusCode, TimeSpan? retryAfter)
+    : HttpRequestException($"Meilisearch task polling returned HTTP {(int)statusCode}.", null, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

@@ -13,5 +13,7 @@ public enum CrawlSyncStatus
     // scan re-processes this file once HybridSearchReadiness becomes Ready.
     WaitingForEmbeddingReadiness,
     ParentIndexed,
-    IndexingCanceled
+    IndexingCanceled,
+    Deleting,
+    Skipped
 }

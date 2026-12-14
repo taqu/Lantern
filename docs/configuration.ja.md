@@ -155,7 +155,8 @@ Meilisearch のランキングルールは検索エンジン側の設定です�
 | `Meilisearch:IndexName` | string | `"lantern-documents"` | 文書インデックスの UID | インデックス UID | — | `"lantern-documents"` |
 | `Meilisearch:MaxDocumentsPerBatch` | int | `100` | 索引登録バッチあたりの文書数上限 | 正の値を推奨 | — | `100` |
 | `Meilisearch:MaxPayloadBytesPerBatch` | int | `4194304` | 索引登録バッチのペイロード上限 | 正の値を推奨 | バイト | `4194304` |
-| `Meilisearch:TaskTimeoutSeconds` | int | `60` | 索引登録タスクの完了待ち時間 | 正の値を推奨 | 秒 | `60` |
+| `Meilisearch:TaskTimeoutSeconds` | int | `60` | インデックスの初期設定や同期メンテナンスタスクの完了待ち時間 | > 0 | 秒 | `60` |
+| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `900` | ファイルクロールで、タスクの状態変化または先行タスクの進行を最後に確認してから待機する時間。結果が未確定の場合は照合用のタスク UID を保持 | > 0 | 秒 | `900` |
 | `Meilisearch:TaskPollIntervalMilliseconds` | int | `500` | タスク状態を問い合わせる間隔 | 正の値を推奨 | ms | `500` |
 | `Meilisearch:TaskReconciliationIntervalSeconds` | int | `30` | 保留中の索引登録タスクを再確認する間隔 | 正の値を推奨 | 秒 | `30` |
 | `Meilisearch:HttpRequestTimeoutSeconds` | int | `100` | 検索クライアントの HTTP タイムアウト | 正の値を推奨 | 秒 | `100` |
@@ -189,7 +190,7 @@ Meilisearch のランキングルールは検索エンジン側の設定です�
 | `Embedding:Threads` | int | `4` | ネイティブ推論のスレッド数 | > 0 | — | `4` |
 | `Embedding:InferenceWorkers` | int | `1` | ワーカー数の予約項目。実際には 1 ワーカーで動作 | 正の整数 | — | `1` |
 | `Embedding:QueueCapacity` | int | `32` | 推論待ちリクエスト数の上限 | > 0 | — | `32` |
-| `Embedding:RequestTimeoutSeconds` | int | `60` | 埋め込みリクエストの制限時間 | > 0 | 秒 | `60` |
+| `Embedding:RequestTimeoutSeconds` | int | `60` | ネイティブ推論の開始から応答までの制限時間。キューへの登録と順番待ちは呼び出し元の HTTP 接続に従う | > 0 | 秒 | `60` |
 
 ### チャンク分割
 
@@ -322,6 +323,7 @@ Meilisearch のランキングルールは検索エンジン側の設定です�
 | キー | 型 | 既定値 | 用途 | 値の形式・範囲 | 単位 | 例 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `FileCrawling:QueueCapacity` | int | `32` | ファイルクローラーの処理待ちキュー容量 | 正の値を推奨 | — | `32` |
+| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | 未準備の埋め込みサービスが最初に必要になった時点からのクロール単位の待機時間。結果が未確定のジョブは登録済みの親文書から再開可能 | > 0 | 秒 | `90` |
 | `FileCrawling:FollowDirectoryLinks` | bool | `false` | リンク探索の予約項目。ディレクトリ列挙は既存のリンクポリシーに従う | true, false | — | `true` |
 
 ### Web クロール

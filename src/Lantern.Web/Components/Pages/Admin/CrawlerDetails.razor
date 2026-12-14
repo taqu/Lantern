@@ -188,11 +188,18 @@ else if (_item != null)
             <dl class="row">
                 <dt class="col-sm-3">Last Run</dt>
                 <dd class="col-sm-9">
-                    <a href="/admin/jobs/@_activeJob.Id">@FormatStatus(_activeJob.Status)</a>
+                    <a href="/admin/jobs/@_activeJob.Id">@(_activeJob.IsIndexingUnresolved ? "Indexing unresolved" : FormatStatus(_activeJob.Status))</a>
                     <span class="text-muted small ms-2">@((_activeJob.StartedAt ?? _activeJob.CreatedAt).ToLocalTime().ToString("g"))</span>
                 </dd>
                 <dt class="col-sm-3">Discovered</dt>
                 <dd class="col-sm-9">@_activeJob.Progress.DiscoveredFiles</dd>
+                @if (!isWeb)
+                {
+                    <dt class="col-sm-3">Completed</dt>
+                    <dd class="col-sm-9">@_activeJob.Progress.CompletedFiles</dd>
+                    <dt class="col-sm-3">Canceled</dt>
+                    <dd class="col-sm-9">@_activeJob.Progress.CanceledFiles</dd>
+                }
                 <dt class="col-sm-3">Indexed / Updated</dt>
                 <dd class="col-sm-9">@_activeJob.Progress.ProcessedFiles (@_activeJob.Progress.IndexedFiles new)</dd>
                 <dt class="col-sm-3">Unchanged</dt>

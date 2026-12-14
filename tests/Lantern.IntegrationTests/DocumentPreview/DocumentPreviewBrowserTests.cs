@@ -334,6 +334,9 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
         File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.ppt"), site.PathOf("crawlerlegacy.ppt"));
         File.Copy(Path.Combine(AppContext.BaseDirectory, "data", "テスト.xls"), site.PathOf("crawlerlegacy.xls"));
         WritePreviewImage(site.PathOf("crawlerdiagram.png"));
+        for (int i = 0; i < 9; i++)
+            await File.WriteAllTextAsync(site.PathOf($"crawl-regression-{i}.txt"),
+                $"Regression fixture {i}. Each file has a distinct passage for indexing verification.");
         await File.WriteAllTextAsync(Path.Combine(site.BlockedRoot, "crawlerblocked.txt"), "crawlerblocked content");
         string? actualPpt = hybrid ? null : Environment.GetEnvironmentVariable("LANTERN_UX5_ACTUAL_PPT");
         if (actualPpt != null)
@@ -374,11 +377,23 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
             Assert.Equal(0, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
             if (hybrid)
                 Assert.Equal(0, (await chunkIndex.GetStatsAsync()).NumberOfDocuments);
-            int initialFiles = actualPpt is null ? 10 : 11;
+            int initialFiles = actualPpt is null ? 19 : 20;
             CrawlerJob initial = await RunCrawlerAsync(page, site, site.AllowedCrawler, initialFiles, deadline.Token);
             Assert.Equal(initialFiles, initial.Progress.ProcessedFiles);
             Assert.Equal(initialFiles, initial.Progress.DiscoveredFiles);
+            Assert.Equal(initialFiles, initial.Progress.CompletedFiles);
+            Assert.Equal(0, initial.Progress.SkippedFiles);
             Assert.Equal(initialFiles, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
+            for (int i = 0; i < 9; i++)
+            {
+                string path = site.PathOf($"crawl-regression-{i}.txt");
+                string distinctId = DocumentIdentity.Generate("file", site.AllowedCrawler.ToString(), path);
+                SearchDocument stored = await parentIndex.GetDocumentAsync<SearchDocument>(distinctId, cancellationToken: deadline.Token);
+                Assert.Contains($"Regression fixture {i}.", stored.Content);
+                if (hybrid)
+                    Assert.Contains($"Regression fixture {i}.",
+                        Assert.Single(await GetDocumentChunksAsync(chunkIndex, distinctId, deadline.Token)).Content);
+            }
             long initialChunkCount = hybrid ? (await chunkIndex.GetStatsAsync()).NumberOfDocuments : 0;
             string id = DocumentIdentity.Generate("file", site.AllowedCrawler.ToString(), textPath);
             var original = await parentIndex.GetDocumentAsync<SearchDocument>(id, cancellationToken: deadline.Token);
@@ -400,6 +415,8 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
 
             CrawlerJob repeated = await RunCrawlerAsync(page, site, site.AllowedCrawler, 0, deadline.Token);
             Assert.Equal(initialFiles, repeated.Progress.UnchangedFiles);
+            Assert.Equal(initialFiles, repeated.Progress.CompletedFiles);
+            Assert.Equal(0, repeated.Progress.ProcessedFiles);
             Assert.Equal(initialFiles, (await parentIndex.GetStatsAsync()).NumberOfDocuments);
             if (hybrid)
                 Assert.Equal(initialChunkCount, (await chunkIndex.GetStatsAsync()).NumberOfDocuments);

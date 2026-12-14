@@ -84,7 +84,7 @@ internal sealed class EmbedderSetupService : BackgroundService
             _logger.LogInformation("Embedding server preflight passed: {Dims}-dimensional vector returned from {Url}.", dims, embedUrl);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex,
                 "Embedding server at {Url} is unreachable. Confirm the server is running and the address is correct. Embedder not configured.",

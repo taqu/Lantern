@@ -89,7 +89,7 @@ public sealed class DocumentProcessingService : IDocumentProcessingService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Extraction failed for {FileName}", input.FileName ?? input.FilePath);
+                _logger.LogError("Extraction failed for document {DocumentId}: {ExceptionType}", documentId, ex.GetType().Name);
                 return Failure(ExtractionFailureCategory.ExtractionFailed, $"Extraction failed: {ex.Message}");
             }
 
@@ -133,7 +133,7 @@ public sealed class DocumentProcessingService : IDocumentProcessingService
             IReadOnlyList<SearchChunk> chunks = _chunker.Chunk(
                 documentId, title, uri, input.Extension, sourceId, sourceType, extracted.Blocks);
 
-            _logger.LogInformation("Processed {FileName}: {Blocks} blocks -> {Chunks} chunks",
+            _logger.LogDebug("Processed {FileName}: {Blocks} blocks -> {Chunks} chunks",
                 input.FileName ?? input.FilePath, extracted.Blocks.Count, chunks.Count);
 
             return new DocumentProcessingResult

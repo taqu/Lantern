@@ -12,6 +12,8 @@ public interface IDocumentIndexingService
         WaitAsync(taskUid, operation, cancellationToken);
     Task UpsertBatchAsync(IEnumerable<SearchDocument> documents, CancellationToken cancellationToken = default);
     Task DeleteAsync(string documentId, CancellationToken cancellationToken = default);
+    Task DeleteAsync(string documentId, Func<int, Task> observe, CancellationToken cancellationToken) =>
+        DeleteAsync(documentId, cancellationToken);
     Task DeleteBatchAsync(IEnumerable<string> documentIds, CancellationToken cancellationToken = default);
     Task RebuildAsync(IEnumerable<SearchDocument> documents, CancellationToken cancellationToken = default);
 }
