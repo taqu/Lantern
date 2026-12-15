@@ -62,6 +62,9 @@ public sealed class CrawlerJobRepository(IDbContextFactory<LanternDbContext> fac
                 .SetProperty(j => j.UnchangedFiles, progress.UnchangedFiles)
                 .SetProperty(j => j.SkippedFiles, progress.SkippedFiles)
                 .SetProperty(j => j.FailedFiles, progress.FailedFiles)
+                .SetProperty(j => j.CanceledFiles, progress.CanceledFiles)
+                .SetProperty(j => j.QueuedFiles, progress.QueuedFiles)
+                .SetProperty(j => j.ActiveFiles, progress.ActiveFiles)
                 .SetProperty(j => j.DeletedFiles, progress.DeletedFiles),
                 ct);
     }
@@ -83,6 +86,9 @@ public sealed class CrawlerJobRepository(IDbContextFactory<LanternDbContext> fac
                 .SetProperty(j => j.UnchangedFiles, progress.UnchangedFiles)
                 .SetProperty(j => j.SkippedFiles, progress.SkippedFiles)
                 .SetProperty(j => j.FailedFiles, progress.FailedFiles)
+                .SetProperty(j => j.CanceledFiles, progress.CanceledFiles)
+                .SetProperty(j => j.QueuedFiles, progress.QueuedFiles)
+                .SetProperty(j => j.ActiveFiles, progress.ActiveFiles)
                 .SetProperty(j => j.DeletedFiles, progress.DeletedFiles),
                 ct);
     }

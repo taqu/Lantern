@@ -36,6 +36,40 @@ public sealed class ChunkIndexingIntegrationTests : IAsyncLifetime
     public Task DisposeAsync() => _session.DisposeAsync().AsTask();
 
     [Fact]
+    public async Task BoundedReplacementRemovesPreviouslyIndexedPassagesThatBecomeIneligible()
+    {
+        var service = new MeilisearchChunkIndexingService(new TestMeilisearchClientFactory(Client),
+            Options.Create(new MeilisearchOptions
+            {
+                MaxDocumentsPerBatch = 2,
+                TaskTimeoutSeconds = _session.Settings.TimeoutSeconds
+            }),
+            Options.Create(new HybridSearchOptions { Enabled = true, ChunkIndexName = _chunkIndex, MinChunkContentCharacters = 8 }),
+            NullLogger<MeilisearchChunkIndexingService>.Instance);
+        const string documentId = "changed-document";
+        int partialUpserts = 0;
+        async Task ConfirmAsync(int uid)
+        {
+            TaskResource result = await Client.WaitForTaskAsync(uid, timeoutMs: _session.Settings.TimeoutSeconds * 1000);
+            Assert.Equal(TaskInfoStatus.Succeeded, result.Status);
+        }
+        int? final = await service.ReplaceDocumentChunksAsync(documentId,
+            [LocatedChunk(documentId, 0, "Enough original text"), LocatedChunk(documentId, 1, "Remaining eligible passage"),
+                LocatedChunk(documentId, 2, "A third passage to split the batch")], ConfirmAsync, async uid =>
+            {
+                partialUpserts++;
+                await ConfirmAsync(uid);
+            }, default);
+        await ConfirmAsync(Assert.IsType<int>(final));
+        Assert.Equal(1, partialUpserts);
+        Assert.Equal(3, (await Client.Index(_chunkIndex).GetStatsAsync()).NumberOfDocuments);
+
+        int? replacement = await service.ReplaceDocumentChunksAsync(documentId, [LocatedChunk(documentId, 0, "short")]);
+        Assert.Null(replacement);
+        Assert.Equal(0, (await Client.Index(_chunkIndex).GetStatsAsync()).NumberOfDocuments);
+    }
+
+    [Fact]
     public async Task EnsureIndexAsync_CreatesIndex()
     {
         await _service.EnsureIndexAsync();

@@ -11,6 +11,7 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
 
     public MeilisearchTestSettings Settings { get; }
     public MeilisearchClient Client { get; }
+    public HttpClient Http => _http;
 
     public MeilisearchTestSession() : this(MeilisearchTestSettings.Load(), new HttpClientHandler()) { }
 

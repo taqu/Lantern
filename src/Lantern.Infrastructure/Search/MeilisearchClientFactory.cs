@@ -22,6 +22,7 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
     private readonly IMeilisearchCredentialManager _credentialManager;
     private readonly object _gate = new();
     private readonly Dictionary<MeilisearchCredentialRole, MeilisearchClient> _clients = new();
+    private HttpClient? _indexingHttp;
 
     public MeilisearchClientFactory(
         MeilisearchOptions options,
@@ -42,7 +43,6 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
                     continue;
                 }
 
-                HttpClient http = CreateHttpClient(role);
                 MeilisearchCredential credential;
                 try
                 {
@@ -52,9 +52,9 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
                 {
                     // Optional roles (MCP, Preview) may be absent when keys were loaded from the
                     // local secret store without a master key. Requests on that role fail later.
-                    http.Dispose();
                     continue;
                 }
+                HttpClient http = role == MeilisearchCredentialRole.Indexing ? GetIndexingHttpClient() : CreateHttpClient(role);
                 MeilisearchClient client = new MeilisearchClient(http, credential.KeyValue);
                 _clients[role] = client;
             }
@@ -64,6 +64,12 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
     public MeilisearchClient GetSearchClient() => Get(MeilisearchCredentialRole.Search);
 
     public MeilisearchClient GetIndexingClient() => Get(MeilisearchCredentialRole.Indexing);
+
+    public HttpClient GetIndexingHttpClient()
+    {
+        lock (_gate)
+            return _indexingHttp ??= CreateHttpClient(MeilisearchCredentialRole.Indexing);
+    }
 
     public MeilisearchClient GetAdminClient() => Get(MeilisearchCredentialRole.Admin);
 
@@ -78,7 +84,7 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
             if (_clients.TryGetValue(role, out MeilisearchClient? existing))
                 return existing;
 
-            HttpClient http = CreateHttpClient(role);
+            HttpClient http = role == MeilisearchCredentialRole.Indexing ? GetIndexingHttpClient() : CreateHttpClient(role);
             MeilisearchClient client = new MeilisearchClient(http, "");
             _clients[role] = client;
             return client;
@@ -86,10 +92,11 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
     }
 
     private HttpClient CreateHttpClient(MeilisearchCredentialRole role) =>
-        new(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds))
-        })))
+        new(new CredentialHandler(_credentialManager, role, new MeilisearchMessageHandler(
+            new TaskPollingResponseHandler(new SocketsHttpHandler
+            {
+                ConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds))
+            }))))
         {
             BaseAddress = new Uri(_options.Url),
             Timeout = TimeSpan.FromSeconds(Math.Max(1, _options.HttpRequestTimeoutSeconds))
@@ -109,4 +116,30 @@ public sealed class MeilisearchClientFactory : IMeilisearchClientFactory
             return base.SendAsync(request, cancellationToken);
         }
     }
+
+    private sealed class TaskPollingResponseHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            HttpResponseMessage response = await base.SendAsync(request, ct);
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && (path.EndsWith("/tasks", StringComparison.Ordinal) ||
+                path.Contains("/tasks/", StringComparison.Ordinal)) && (int)response.StatusCode is 408 or 429 or >= 500)
+            {
+                using (response)
+                {
+                    var header = response.Headers.RetryAfter;
+                    TimeSpan? delay = header?.Delta ?? (header?.Date - DateTimeOffset.UtcNow);
+                    throw new MeilisearchPollingException(response.StatusCode, delay);
+                }
+            }
+            return response;
+        }
+    }
+}
+
+internal sealed class MeilisearchPollingException(System.Net.HttpStatusCode statusCode, TimeSpan? retryAfter)
+    : HttpRequestException($"Meilisearch task polling returned HTTP {(int)statusCode}.", null, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Lantern.Core.Search;
 using Meilisearch;
@@ -243,43 +244,41 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
     }
 
     public async Task UpsertChunksAsync(IEnumerable<SearchChunk> chunks, CancellationToken cancellationToken = default)
-        => await SubmitChunkUpsertAsync(chunks, cancellationToken);
+    {
+        if (!_hybridOptions.Enabled) return;
+        await SubmitChunkUpsertAsync(EligibleChunks(chunks), uid => WaitAsync(uid, cancellationToken), cancellationToken);
+    }
 
     // Submits the chunk upsert task and returns its UID (or null when disabled/empty).
     // Meilisearch generates embeddings inside this task via REST calls to the embedding server;
     // it can take many minutes for large batches and can fail if the embedder URL is misconfigured.
-    private async Task<int?> SubmitChunkUpsertAsync(IEnumerable<SearchChunk> chunks, CancellationToken cancellationToken)
+    private async Task<int?> SubmitChunkUpsertAsync(IReadOnlyList<SearchChunk> batch, Func<int, Task> observePartialUpsert,
+        CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
-        if (_readiness?.IsReady == false)
-            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder verification");
+        if (_readiness?.IsIndexingConfigured == false)
+            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder configuration");
         await EnsureIndexAsync(cancellationToken);
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
-        List<SearchChunk> batch = chunks.ToList();
-
-        int minLen = _hybridOptions.MinChunkContentCharacters;
-        if (minLen > 0)
-        {
-            int before = batch.Count;
-            batch = batch.Where(c => CountNonWhitespace(c.Content) >= minLen).ToList();
-            int skipped = before - batch.Count;
-            if (skipped > 0)
-                _logger.LogWarning(
-                    "Skipped {SkippedCount} chunk(s) with fewer than {MinLen} non-whitespace characters " +
-                    "(HybridSearch:MinChunkContentCharacters={MinLen}). " +
-                    "These chunks may produce unreliable embedding scores. " +
-                    "Use the search diagnostics endpoint to verify before adjusting this threshold.",
-                    skipped, minLen, minLen);
-        }
-
         if (batch.Count == 0) return null;
 
         try
         {
-            TaskInfo task = await index.AddDocumentsAsync(batch, primaryKey: "id");
-            _logger.LogInformation("Submitted chunk upsert task {TaskUid} for {Count} chunks (embedding generation pending)",
-                task.TaskUid, batch.Count);
-            return task.TaskUid;
+            int? previousUid = null;
+            var payloads = DocumentBatcher.Split(batch, _documentOptions.MaxDocumentsPerBatch,
+                _documentOptions.MaxPayloadBytesPerBatch).ToList();
+            for (int i = 0; i < payloads.Count; i++)
+            {
+                IReadOnlyList<SearchChunk> payload = payloads[i];
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                TaskInfo task = await index.AddDocumentsAsync(payload, primaryKey: "id", cancellationToken: cancellationToken);
+                previousUid = task.TaskUid;
+                _logger.LogDebug("Submitted passage upsert task {TaskUid} with batch size {BatchSize} in {SubmissionMs} ms",
+                    task.TaskUid, payload.Count, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                if (i < payloads.Count - 1)
+                    await observePartialUpsert(task.TaskUid);
+            }
+            return previousUid;
         }
         catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
         {
@@ -287,31 +286,47 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         }
     }
 
-    public async Task DeleteChunksByDocumentAsync(string documentId, CancellationToken cancellationToken = default)
+    public Task DeleteChunksByDocumentAsync(string documentId, CancellationToken cancellationToken = default) =>
+        DeleteChunksByDocumentAsync(documentId, _ => Task.CompletedTask, cancellationToken);
+
+    public async Task DeleteChunksByDocumentAsync(string documentId, Func<int, Task> observe, CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return;
         await EnsureIndexAsync(cancellationToken);
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         DeleteDocumentsQuery query = new Meilisearch.QueryParameters.DeleteDocumentsQuery { Filter = $"documentId = \"{documentId}\"" };
         TaskInfo task = await index.DeleteDocumentsAsync(query, cancellationToken);
-        // Submit and return; Meilisearch processes this before any subsequently submitted upsert
-        // task due to FIFO ordering within the index.
         _logger.LogDebug("Submitted chunk delete task {TaskUid} for document {DocumentId}", task.TaskUid, documentId);
+        await observe(task.TaskUid);
     }
 
     public Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks, CancellationToken cancellationToken = default) =>
         ReplaceDocumentChunksAsync(documentId, newChunks, uid => WaitAsync(uid, cancellationToken), cancellationToken);
 
+    public Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
+        Func<int, Task> observeRemoval, CancellationToken cancellationToken) =>
+        ReplaceDocumentChunksAsync(documentId, newChunks, observeRemoval, uid => WaitAsync(uid, cancellationToken), cancellationToken);
+
     public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
-        Func<int, Task> observeRemoval, CancellationToken cancellationToken)
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
+        await ReplaceAsync(documentId, newChunks, observeRemoval, observePartialUpsert, repairVectors: false, cancellationToken);
+
+    public bool CanVerifyCrawlChunks => _hybridOptions.Enabled && _clientFactory.GetIndexingHttpClient() is not null;
+
+    public Task<int?> ReplaceCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks,
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
+        ReplaceAsync(documentId, chunks, observeRemoval, observePartialUpsert, CanVerifyCrawlChunks, cancellationToken);
+
+    private async Task<int?> ReplaceAsync(string documentId, IEnumerable<SearchChunk> newChunks,
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, bool repairVectors, CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
-        if (_readiness?.IsReady == false)
-            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder verification");
+        if (_readiness?.IsIndexingConfigured == false)
+            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder configuration");
         await EnsureIndexAsync(cancellationToken);
-        List<SearchChunk> chunkList = newChunks.ToList();
+        List<SearchChunk> chunkList = EligibleChunks(newChunks);
 
-        // UX-6: upsert in place, then delete only the chunks the document no longer produces.
+        // Upsert retained passages in place and delete only IDs absent from the eligible replacement.
         // Meilisearch re-renders the embedder document template on upsert and only calls the
         // embedder when the rendered text changed (verified against Meilisearch 1.57.0), so
         // passages whose title, section title and content are unchanged keep their vectors —
@@ -319,9 +334,20 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         // releases did, discarded every vector of the document and re-embedded all of it.
         // Confirm stale removals independently. The subsequent upsert can succeed even if a
         // removal failed, and a replacement with no passages has no upsert to wait for.
-        IReadOnlyList<string> existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
         HashSet<string> keep = chunkList.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        List<string> stale = existingIds.Where(id => !keep.Contains(id)).ToList();
+        List<string> stale;
+        if (repairVectors)
+        {
+            var stored = await ReadCrawlChunksAsync(documentId, cancellationToken);
+            // Replacing an identical template can retain an explicitly empty vector.
+            // Remove only the obsolete passages and those whose vectors need repair.
+            stale = stored.Where(c => !keep.Contains(c.Key) || !c.Value.ValidVector).Select(c => c.Key).ToList();
+        }
+        else
+        {
+            var existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
+            stale = existingIds.Where(id => !keep.Contains(id)).ToList();
+        }
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         foreach (string[] batch in stale.Chunk(1000))
         {
@@ -329,7 +355,84 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
             _logger.LogDebug("Submitted stale chunk delete task {TaskUid} ({Count} chunks) for document {DocumentId}", task.TaskUid, batch.Length, documentId);
             await observeRemoval(task.TaskUid);
         }
-        return chunkList.Count > 0 ? await SubmitChunkUpsertAsync(chunkList, cancellationToken) : null;
+        return await SubmitChunkUpsertAsync(chunkList, observePartialUpsert, cancellationToken);
+    }
+
+    public async Task<bool> VerifyCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks, CancellationToken cancellationToken)
+    {
+        if (!CanVerifyCrawlChunks) return true;
+        var expected = EligibleChunks(chunks);
+        var stored = await ReadCrawlChunksAsync(documentId, cancellationToken);
+        int confirmed = 0, vectors = 0, matching = 0;
+        foreach (SearchChunk chunk in expected)
+        {
+            if (!stored.TryGetValue(chunk.Id, out var found)) continue;
+            confirmed++;
+            if (found.ValidVector) vectors++;
+            if (found.Title == chunk.Title && found.SectionTitle == chunk.SectionTitle && found.Content == chunk.Content)
+                matching++;
+        }
+        bool ready = confirmed == expected.Count && matching == expected.Count && vectors == expected.Count && stored.Count == expected.Count;
+        _logger.LogDebug("Document {DocumentId} chunk readiness {Ready}. Expected {ExpectedChunks} chunks and {ExpectedEmbeddings} embeddings for {Embedder}; found {IndexedChunks} chunks, {MatchingChunks} with matching content, {ValidEmbeddings} valid embeddings and {StaleChunks} obsolete chunks",
+            documentId, ready, expected.Count, expected.Count, _hybridOptions.EmbedderName, confirmed, matching, vectors, stored.Count - confirmed);
+        return ready;
+    }
+
+    private async Task<Dictionary<string, StoredCrawlChunk>> ReadCrawlChunksAsync(string documentId, CancellationToken ct)
+    {
+        HttpClient http = _clientFactory.GetIndexingHttpClient()!;
+        string index = Uri.EscapeDataString(_hybridOptions.ChunkIndexName);
+        string filter = Uri.EscapeDataString($"documentId = {JsonSerializer.Serialize(documentId)}");
+        const int pageSize = 100;
+        var stored = new Dictionary<string, StoredCrawlChunk>(StringComparer.Ordinal);
+        for (int offset = 0; ; offset += pageSize)
+        {
+            using HttpResponseMessage response = await http.GetAsync(
+                $"indexes/{index}/documents?filter={filter}&limit={pageSize}&offset={offset}&fields=id,title,sectionTitle,content&retrieveVectors=true", ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return stored;
+            response.EnsureSuccessStatusCode();
+            JsonElement page = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            JsonElement results = page.GetProperty("results");
+            foreach (JsonElement chunk in results.EnumerateArray())
+            {
+                string id = chunk.GetProperty("id").GetString()!;
+                stored[id] = new StoredCrawlChunk(ReadText(chunk, "title"), ReadText(chunk, "sectionTitle"),
+                    ReadText(chunk, "content"), HasValidVector(chunk, _hybridOptions.EmbedderName));
+            }
+            if (results.GetArrayLength() < pageSize) return stored;
+        }
+    }
+
+    private static string? ReadText(JsonElement chunk, string field) =>
+        chunk.TryGetProperty(field, out JsonElement value) ? value.GetString() : null;
+
+    internal static bool HasValidVector(JsonElement chunk, string embedder) =>
+        chunk.TryGetProperty("_vectors", out var vectors) && vectors.ValueKind == JsonValueKind.Object &&
+        vectors.TryGetProperty(embedder, out var vector) && vector.ValueKind == JsonValueKind.Object &&
+        vector.TryGetProperty("embeddings", out var embeddings) && embeddings.ValueKind == JsonValueKind.Array &&
+        embeddings.GetArrayLength() == 1 && embeddings[0].ValueKind == JsonValueKind.Array &&
+        embeddings[0].GetArrayLength() == EmbedderConfigurationService.EmbedderDimensions &&
+        embeddings[0].EnumerateArray().All(value => value.ValueKind == JsonValueKind.Number &&
+            value.TryGetSingle(out float component) && float.IsFinite(component));
+
+    private sealed record StoredCrawlChunk(string? Title, string? SectionTitle, string? Content, bool ValidVector);
+
+    private List<SearchChunk> EligibleChunks(IEnumerable<SearchChunk> chunks)
+    {
+        int minimum = _hybridOptions.MinChunkContentCharacters;
+        List<SearchChunk> eligible = [];
+        int omitted = 0;
+        foreach (SearchChunk chunk in chunks)
+        {
+            if (minimum > 0 && CountNonWhitespace(chunk.Content) < minimum)
+                omitted++;
+            else
+                eligible.Add(chunk);
+        }
+        if (omitted > 0)
+            _logger.LogDebug("Excluded {ChunkCount} passages below the {Minimum} non-whitespace character limit",
+                omitted, minimum);
+        return eligible;
     }
 
     // Lists the IDs of the chunks currently indexed for a document (paged, IDs only).

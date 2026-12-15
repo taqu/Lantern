@@ -14,7 +14,10 @@ public static class ServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<FileCrawlingOptions>(configuration.GetSection(FileCrawlingOptions.SectionName));
+        services.AddOptions<FileCrawlingOptions>()
+            .Bind(configuration.GetSection(FileCrawlingOptions.SectionName))
+            .Validate(options => options.QueueCapacity > 0 && options.HybridReadinessTimeoutSeconds > 0,
+                "FileCrawling queue capacity and hybrid readiness timeout must be positive.");
         services.Configure<JobOptions>(configuration.GetSection(JobOptions.SectionName));
         services.AddSingleton<DirectoryEnumerator>();
         services.AddSingleton<FileSynchronizationService>();

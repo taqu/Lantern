@@ -8,22 +8,27 @@ namespace Lantern.Infrastructure.Search;
 
 public sealed class EmbedderConfigurationService
 {
-    private IMeilisearchClientFactory _clientFactory;
+    private readonly IMeilisearchClientFactory _clientFactory;
     private MeilisearchClient _client = null!;
     private readonly HybridSearchOptions _options;
     private readonly MeilisearchOptions _documentOptions;
     private readonly ILogger<EmbedderConfigurationService> _logger;
+    private readonly IDocumentIndexingService _taskMonitor;
+    private int? _pendingTaskUid;
 
     public EmbedderConfigurationService(
         IMeilisearchClientFactory clientFactory,
         IOptions<HybridSearchOptions> options,
         IOptions<MeilisearchOptions> documentOptions,
-        ILogger<EmbedderConfigurationService> logger)
+        ILogger<EmbedderConfigurationService> logger,
+        IDocumentIndexingService? taskMonitor = null)
     {
         _clientFactory = clientFactory;
         _options = options.Value;
         _documentOptions = documentOptions.Value;
         _logger = logger;
+        _taskMonitor = taskMonitor ?? new MeilisearchIndexingService(clientFactory, _documentOptions,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<MeilisearchIndexingService>.Instance);
     }
 
     private void EnsureClient()
@@ -34,7 +39,7 @@ public sealed class EmbedderConfigurationService
         }
     }
     private const string EmbedderDocumentTemplate = "{{doc.title}}\n{{doc.sectionTitle}}\n{{doc.content}}";
-    private const int EmbedderDimensions = 384;
+    internal const int EmbedderDimensions = 384;
 
     private async Task<bool> IsAlreadyConfiguredAsync(Meilisearch.Index index, string embedderName, string embedUrl, CancellationToken cancellationToken)
     {
@@ -69,7 +74,8 @@ public sealed class EmbedderConfigurationService
         }
     }
 
-    public async Task ConfigureEmbedderAsync(string embedUrl, CancellationToken cancellationToken = default)
+    public async Task ConfigureEmbedderAsync(string embedUrl, CancellationToken cancellationToken = default,
+        Action<int, Task>? observeOperation = null)
     {
         string indexName = _options.ChunkIndexName;
         string embedderName = _options.EmbedderName;
@@ -79,7 +85,7 @@ public sealed class EmbedderConfigurationService
         EnsureClient();
         Meilisearch.Index index = _client.Index(indexName);
 
-        if (await IsAlreadyConfiguredAsync(index, embedderName, embedUrl, cancellationToken))
+        if (_pendingTaskUid is null && await IsAlreadyConfiguredAsync(index, embedderName, embedUrl, cancellationToken))
         {
             _logger.LogInformation(
                 "REST embedder '{EmbedderName}' on index '{IndexName}' is already configured with matching URL and dimensions; skipping update to avoid re-embedding.",
@@ -107,24 +113,17 @@ public sealed class EmbedderConfigurationService
 
         try
         {
-            TaskInfo task = await index.UpdateEmbeddersAsync(embedders, cancellationToken);
-            _logger.LogInformation("Waiting for embedder settings task {TaskUid}", task.TaskUid);
-            TaskResource result;
-            do
+            int uid = _pendingTaskUid ??= (await index.UpdateEmbeddersAsync(embedders, cancellationToken)).TaskUid;
+            _logger.LogInformation("Waiting for embedder settings task {TaskUid}", uid);
+            Task observation = _taskMonitor.WaitForCrawlTaskAsync(uid, "configure REST embedder", true, status =>
             {
-                result = await _client.GetTaskAsync(task.TaskUid, cancellationToken);
-                if (result.Status is TaskInfoStatus.Enqueued or TaskInfoStatus.Processing)
-                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-            } while (result.Status is TaskInfoStatus.Enqueued or TaskInfoStatus.Processing);
-            if (result.Status == TaskInfoStatus.Succeeded)
-            {
-                _logger.LogInformation("Embedder '{EmbedderName}' configured on index '{IndexName}'", embedderName, indexName);
-            }
-            else
-            {
-                throw new InvalidOperationException(
-                    $"Meilisearch embedder settings task {task.TaskUid} {result.Status}: {System.Text.Json.JsonSerializer.Serialize(result.Error)}");
-            }
+                _logger.LogDebug("Embedder settings task {TaskUid} is {Status}", uid, status);
+                return Task.CompletedTask;
+            }, cancellationToken);
+            observeOperation?.Invoke(uid, observation);
+            await observation;
+            _pendingTaskUid = null;
+            _logger.LogInformation("Embedder '{EmbedderName}' configured on index '{IndexName}'", embedderName, indexName);
         }
         catch (MeilisearchApiError ex) when (ex.Code is "missing_authorization_header" or "invalid_api_key")
         {
@@ -132,6 +131,8 @@ public sealed class EmbedderConfigurationService
         }
         catch (Exception ex)
         {
+            if (ex is IndexingTaskTerminalException)
+                _pendingTaskUid = null;
             _logger.LogError(ex, "Failed to configure embedder '{EmbedderName}' on index '{IndexName}'", embedderName, indexName);
             throw;
         }

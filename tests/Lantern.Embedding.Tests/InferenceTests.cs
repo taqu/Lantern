@@ -45,11 +45,15 @@ public sealed class InferenceTests
     {
         var queue = new InferenceQueue(1);
         var item = new EmbeddingRequestItem("first", new(), default);
-        Assert.True(await queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(1), default));
-        Assert.False(await queue.TryEnqueueAsync(item, TimeSpan.Zero, default));
+        await queue.EnqueueAsync(item, default);
+        var second = new EmbeddingRequestItem("second", new(), default);
+        Task waiting = queue.EnqueueAsync(second, default).AsTask();
+        Assert.False(waiting.IsCompleted);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(1), new CancellationToken(true)));
+            await queue.EnqueueAsync(item, new CancellationToken(true)));
         Assert.Same(item, await queue.Reader.ReadAsync());
+        await waiting;
+        Assert.Same(second, await queue.Reader.ReadAsync());
     }
 
     [Fact]
@@ -67,7 +71,7 @@ public sealed class InferenceTests
         await host.StartAsync(timeout.Token);
         var queue = host.Services.GetRequiredService<InferenceQueue>();
         var item = new EmbeddingRequestItem("test", new(TaskCreationOptions.RunContinuationsAsynchronously), default);
-        Assert.True(await queue.TryEnqueueAsync(item, TimeSpan.FromSeconds(1), timeout.Token));
+        await queue.EnqueueAsync(item, timeout.Token);
         await Assert.ThrowsAsync<InvalidOperationException>(() => item.Result.Task.WaitAsync(timeout.Token));
         Assert.Equal(ModelStatus.Failed, host.Services.GetRequiredService<EmbeddingServiceStatus>().Status);
         await host.StopAsync(timeout.Token);

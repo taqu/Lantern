@@ -199,9 +199,6 @@ if (!isCommandMode)
     if (builder.Configuration.GetValue<bool>("Embedding:Enabled"))
     {
         bool hybridEnabled = builder.Configuration.GetValue<bool>("HybridSearch:Enabled");
-        if (hybridEnabled)
-            builder.Services.AddSingleton<HybridSearchReadiness>();
-
         string? error;
         try
         {
@@ -218,6 +215,7 @@ if (!isCommandMode)
             builder.Services.AddLanternEmbedding(builder.Configuration);
             if (hybridEnabled)
             {
+                builder.Services.AddSingleton<HybridSearchReadiness>();
                 builder.Services.AddHostedService<EmbedderSetupService>();
                 // UX-7: one query embedding per search context for matching passage expansion.
                 builder.Services.AddSingleton<Lantern.Infrastructure.Search.IQueryEmbeddingProvider, Lantern.Web.Search.QueryEmbeddingClient>();
@@ -225,6 +223,12 @@ if (!isCommandMode)
         }
         else
         {
+            if (hybridEnabled)
+            {
+                var readiness = new HybridSearchReadiness();
+                readiness.ReportIndexingSetup("validating the embedding configuration", failure: "Invalid embedding configuration. Check Lantern startup logs.");
+                builder.Services.AddSingleton(readiness);
+            }
             var status = new EmbeddingServiceStatus();
             status.SetFailed(error);
             builder.Services.AddSingleton(status);

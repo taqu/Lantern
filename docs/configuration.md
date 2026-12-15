@@ -167,7 +167,8 @@ rules. Use the search engine's own settings for custom dictionaries.
 | `Meilisearch:IndexName` | string | `"lantern-documents"` | Primary document index UID | Index UID | — | `"lantern-documents"` |
 | `Meilisearch:MaxDocumentsPerBatch` | int | `100` | Largest indexing batch by document count | Positive recommended | — | `100` |
 | `Meilisearch:MaxPayloadBytesPerBatch` | int | `4194304` | Largest indexing batch payload | Positive recommended | bytes | `4194304` |
-| `Meilisearch:TaskTimeoutSeconds` | int | `60` | Deadline when waiting for indexing tasks | Positive recommended | seconds | `60` |
+| `Meilisearch:TaskTimeoutSeconds` | int | `60` | Deadline for index setup and synchronous maintenance tasks | > 0 | seconds | `60` |
+| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `6000` | File indexing observation limit since the last task state change or observed progress ahead of an enqueued task. An unresolved task UID is retained for reconciliation | > 0 | seconds | `900` |
 | `Meilisearch:TaskPollIntervalMilliseconds` | int | `500` | Delay between task status requests | Positive recommended | ms | `500` |
 | `Meilisearch:TaskReconciliationIntervalSeconds` | int | `30` | Delay between checks for pending indexing tasks | Positive recommended | seconds | `30` |
 | `Meilisearch:HttpRequestTimeoutSeconds` | int | `100` | Overall search client HTTP timeout | Positive recommended | seconds | `100` |
@@ -201,7 +202,7 @@ rules. Use the search engine's own settings for custom dictionaries.
 | `Embedding:Threads` | int | `4` | Native inference threads | > 0 | — | `4` |
 | `Embedding:InferenceWorkers` | int | `1` | Reserved worker-count setting. The host starts one worker | Positive count | — | `1` |
 | `Embedding:QueueCapacity` | int | `32` | Maximum waiting inference requests | > 0 | — | `32` |
-| `Embedding:RequestTimeoutSeconds` | int | `60` | Embedding request deadline | > 0 | seconds | `60` |
+| `Embedding:RequestTimeoutSeconds` | int | `60` | Response deadline once native inference starts. Queue admission and inference queue waiting are governed by the caller's HTTP connection | > 0 | seconds | `60` |
 
 ### Chunking
 
@@ -334,6 +335,7 @@ rules. Use the search engine's own settings for custom dictionaries.
 | Key | Type | Default | Purpose | Values | Unit | Example |
 | --- | --- | --- | --- | --- | --- | --- |
 | `FileCrawling:QueueCapacity` | int | `32` | Bounded file crawler work queue | Positive recommended | — | `32` |
+| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | No-progress window while waiting for local embedder setup. Submitted REST embedder settings and crawl indexing tasks use the Meilisearch task progress monitor | > 0 | seconds | `90` |
 | `FileCrawling:FollowDirectoryLinks` | bool | `false` | Reserved link traversal switch. Directory enumeration applies its existing link policy | true, false | — | `true` |
 
 ### WebCrawling

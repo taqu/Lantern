@@ -136,7 +136,9 @@ public sealed class MultilingualSearchIntegrationTests : IAsyncLifetime
             var outcome = await files.SyncAsync(new DiscoveredFile(path, file.Length, file.LastWriteTimeUtc), crawler, scan, default);
             Assert.Equal(path == bodyPath ? FileSyncOutcome.Updated : FileSyncOutcome.Indexed, outcome.Outcome);
             var state = await fileStates.FindAsync(crawler, path);
-            await documents.WaitAsync(state!.PendingMeilisearchTaskUid!.Value, "test document upsert");
+            Assert.NotNull(state);
+            Assert.Equal(CrawlSyncStatus.Indexed, state.SyncStatus);
+            Assert.Null(state.PendingMeilisearchTaskUid);
         }
 
         string html = $"<html><head><title>Global Illumination</title></head><body><p>{padding}</p><p>{RelatedText}</p><p>Latewebtoken</p></body></html>";

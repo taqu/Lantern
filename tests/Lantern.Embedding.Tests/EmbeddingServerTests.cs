@@ -11,13 +11,38 @@ public sealed class EmbeddingServerTests
     private readonly EmbeddingServiceStatus _state = new();
     private readonly InferenceQueue _queue = new(1);
 
-    private Task<IResult> Post(string json, CancellationToken ct = default)
+    private Task<IResult> Post(string json, CancellationToken ct = default, int timeoutSeconds = 60)
     {
-        var server = new EmbeddingServer(Options.Create(new EmbeddingOptions()), _queue, _state,
+        var server = new EmbeddingServer(Options.Create(new EmbeddingOptions { RequestTimeoutSeconds = timeoutSeconds }), _queue, _state,
             NullLogger<EmbeddingServer>.Instance);
         var context = new DefaultHttpContext { RequestAborted = ct };
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
         return server.HandleEmbedAsync(context);
+    }
+
+    [Fact]
+    public async Task InferenceDeadlineExcludesTimeWaitingForTheWorker()
+    {
+        _state.SetReady();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task<IResult> response = Post("""{"text":"queued"}""", deadline.Token, timeoutSeconds: 1);
+        EmbeddingRequestItem item = await _queue.Reader.ReadAsync(deadline.Token);
+        await Task.Delay(1200, deadline.Token);
+        Assert.False(response.IsCompleted);
+        item.Started.TrySetResult();
+        item.Result.TrySetResult(new float[384]);
+        Assert.Equal(200, ((IStatusCodeHttpResult)await response).StatusCode);
+    }
+
+    [Fact]
+    public async Task StalledInferenceReturnsUnavailableAfterExecutionDeadline()
+    {
+        _state.SetReady();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task<IResult> response = Post("""{"text":"stalled"}""", deadline.Token, timeoutSeconds: 1);
+        EmbeddingRequestItem item = await _queue.Reader.ReadAsync(deadline.Token);
+        item.Started.TrySetResult();
+        Assert.Equal(503, ((IStatusCodeHttpResult)await response).StatusCode);
     }
 
     [Theory]

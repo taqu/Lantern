@@ -6,8 +6,6 @@ namespace Lantern.Core.Crawling;
 public sealed class FileCrawlerConfiguration
 {
     [JsonIgnore]
-    public bool ConfirmIndexing { get; set; }
-    [JsonIgnore]
     public Guid? IndexingJobId { get; set; }
     public string CrawlerType { get; init; } = "file";
     public Guid CrawlerId { get; init; }

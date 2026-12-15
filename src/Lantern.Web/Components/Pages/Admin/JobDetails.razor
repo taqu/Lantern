@@ -30,7 +30,7 @@ else
         <div>
             <h1 class="mb-0 h3">@_job.CrawlerName</h1>
             <div class="mt-1">
-                <span class="badge @StatusBadgeClass(_job.Status)">@_job.Status</span>
+                <span class="badge @StatusBadgeClass(_job.Status)">@(_job.IsIndexingUnresolved ? "Indexing unresolved" : _job.Status.ToString())</span>
                 <span class="text-muted small ms-2">@_job.Trigger trigger · attempt #@_job.AttemptNumber</span>
             </div>
         </div>
@@ -40,7 +40,7 @@ else
             {
                 <button class="btn btn-sm btn-outline-warning" @onclick="CancelAsync" disabled="@_busy">Cancel</button>
             }
-            @if (_job.Status == JobStatus.Failed || _job.Status == JobStatus.Canceled)
+            @if (_job.Status is JobStatus.Failed or JobStatus.Canceled)
             {
                 <button class="btn btn-sm btn-outline-primary" @onclick="RetryAsync" disabled="@_busy">Retry</button>
             }
@@ -98,10 +98,29 @@ else
             <dl class="row">
                 <dt class="col-sm-6">Discovered</dt>
                 <dd class="col-sm-6">@_job.Progress.DiscoveredFiles</dd>
-                <dt class="col-sm-6">Processed</dt>
-                <dd class="col-sm-6">@_job.Progress.ProcessedFiles</dd>
+                @if (CrawlerJobService.DetectCrawlerType(_job.ConfigurationSnapshot) == "file")
+                {
+                    <dt class="col-sm-6">Completed</dt>
+                    <dd class="col-sm-6">@_job.Progress.CompletedFiles</dd>
+                    @if (_job.Status == JobStatus.Running)
+                    {
+                        <dt class="col-sm-6">Queued</dt>
+                        <dd class="col-sm-6">@_job.Progress.QueuedFiles</dd>
+                        <dt class="col-sm-6">Active</dt>
+                        <dd class="col-sm-6">@_job.Progress.ActiveFiles</dd>
+                        <dt class="col-sm-6">Awaiting index confirmation</dt>
+                        <dd class="col-sm-6">@PendingIndexingCount</dd>
+                    }
+                    <dt class="col-sm-6">Canceled</dt>
+                    <dd class="col-sm-6">@_job.Progress.CanceledFiles</dd>
+                }
+                else
+                {
+                    <dt class="col-sm-6">Processed</dt>
+                    <dd class="col-sm-6">@_job.Progress.ProcessedFiles</dd>
+                }
                 <dt class="col-sm-6">Indexed / Updated</dt>
-                <dd class="col-sm-6">@_job.Progress.IndexedFiles</dd>
+                <dd class="col-sm-6">@(CrawlerJobService.DetectCrawlerType(_job.ConfigurationSnapshot) == "file" ? _job.Progress.ProcessedFiles : _job.Progress.IndexedFiles)</dd>
                 <dt class="col-sm-6">Unchanged</dt>
                 <dd class="col-sm-6">@_job.Progress.UnchangedFiles</dd>
                 <dt class="col-sm-6">Skipped</dt>
@@ -134,7 +153,7 @@ else
                     {
                         <tr>
                             <td>@(file.PendingMeilisearchTaskUid?.ToString() ?? "—")</td>
-                            <td>@(file.IndexingStage == FileIndexingStage.Parent ? SearchOptions.Value.IndexName : HybridOptions.Value.ChunkIndexName)</td>
+                            <td>@(FileIndexingStage.IsPassageTask(file.IndexingStage) == false ? SearchOptions.Value.IndexName : HybridOptions.Value.ChunkIndexName)</td>
                             <td>@file.IndexingStage</td>
                             <td>@file.IndexingTaskSubmittedAt?.ToLocalTime().ToString("g")</td>
                             <td>@IndexingObservation(file)</td>
@@ -186,7 +205,8 @@ else
         CrawlSyncStatus.IndexingPending => file.LastError ?? "Submitted. Waiting for Meilisearch.",
         CrawlSyncStatus.IndexingCanceled => "Canceled by Meilisearch",
         CrawlSyncStatus.Failed => "Failed. See job error details.",
-        CrawlSyncStatus.ParentIndexed => "Document indexed. Crawl work remains.",
+        CrawlSyncStatus.ParentIndexed => file.LastError ?? "Document indexed. Crawl work remains.",
+        CrawlSyncStatus.Deleting => "Deletion in progress.",
         _ => "Succeeded"
     };
     private bool _loading = true;

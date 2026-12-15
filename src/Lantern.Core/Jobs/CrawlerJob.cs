@@ -2,6 +2,7 @@ namespace Lantern.Core.Jobs;
 
 public sealed class CrawlerJob
 {
+    public const string UnresolvedIndexingPrefix = "indexing_unresolved: ";
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CrawlerId { get; set; }
     public string CrawlerName { get; set; } = "";
@@ -19,6 +20,8 @@ public sealed class CrawlerJob
     public JobProgress Progress { get; set; } = JobProgress.Empty;
 
     public bool IsActive => Status is JobStatus.Pending or JobStatus.Running;
+    public bool IsIndexingUnresolved => Status == JobStatus.Failed &&
+        ErrorMessage?.StartsWith(UnresolvedIndexingPrefix, StringComparison.Ordinal) == true;
 
     public TimeSpan? Duration => FinishedAt.HasValue && StartedAt.HasValue
         ? FinishedAt.Value - StartedAt.Value

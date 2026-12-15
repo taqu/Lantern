@@ -24,6 +24,9 @@ public sealed class CrawlerJobRecord
     public long UnchangedFiles { get; set; }
     public long SkippedFiles { get; set; }
     public long FailedFiles { get; set; }
+    public long CanceledFiles { get; set; }
+    public long QueuedFiles { get; set; }
+    public long ActiveFiles { get; set; }
     public long DeletedFiles { get; set; }
 
     public CrawlerJob ToDomain() => new()
@@ -50,6 +53,9 @@ public sealed class CrawlerJobRecord
             UnchangedFiles = UnchangedFiles,
             SkippedFiles = SkippedFiles,
             FailedFiles = FailedFiles,
+            CanceledFiles = CanceledFiles,
+            QueuedFiles = QueuedFiles,
+            ActiveFiles = ActiveFiles,
             DeletedFiles = DeletedFiles
         }
     };
@@ -76,6 +82,9 @@ public sealed class CrawlerJobRecord
         UnchangedFiles = job.Progress.UnchangedFiles,
         SkippedFiles = job.Progress.SkippedFiles,
         FailedFiles = job.Progress.FailedFiles,
+        CanceledFiles = job.Progress.CanceledFiles,
+        QueuedFiles = job.Progress.QueuedFiles,
+        ActiveFiles = job.Progress.ActiveFiles,
         DeletedFiles = job.Progress.DeletedFiles
     };
 }

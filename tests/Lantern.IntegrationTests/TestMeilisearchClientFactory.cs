@@ -10,14 +10,20 @@ namespace Lantern.IntegrationTests;
 internal sealed class TestMeilisearchClientFactory : IMeilisearchClientFactory
 {
     private readonly MeilisearchClient _client;
+    private readonly HttpClient? _http;
 
-    public TestMeilisearchClientFactory(MeilisearchClient client) => _client = client;
+    public TestMeilisearchClientFactory(MeilisearchClient client, HttpClient? http = null)
+    {
+        _client = client;
+        _http = http;
+    }
 
     public Task EnsureClientsAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public MeilisearchClient GetSearchClient() => _client;
 
     public MeilisearchClient GetIndexingClient() => _client;
+    public HttpClient? GetIndexingHttpClient() => _http;
 
     public MeilisearchClient GetAdminClient() => _client;
 

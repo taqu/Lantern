@@ -251,7 +251,7 @@ else
             JobStatus.Pending => "Pending",
             JobStatus.Running => "—",
             JobStatus.Completed => job.Progress.FailedFiles > 0 ? "Completed with errors" : "Completed",
-            JobStatus.Failed => "Failed",
+            JobStatus.Failed => job.IsIndexingUnresolved ? "Indexing unresolved" : "Failed",
             JobStatus.Canceled => "Canceled",
             _ => "—"
         };

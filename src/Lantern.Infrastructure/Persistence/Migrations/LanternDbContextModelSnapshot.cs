@@ -270,7 +270,13 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("ActiveFiles")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("AttemptNumber")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CanceledFiles")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("CancellationRequested")
@@ -309,6 +315,9 @@ namespace Lantern.Infrastructure.Persistence.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("ProcessedFiles")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("QueuedFiles")
                         .HasColumnType("INTEGER");
 
                     b.Property<Guid?>("RetryOfJobId")
