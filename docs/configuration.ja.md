@@ -156,7 +156,9 @@ Meilisearch のランキングルールは検索エンジン側の設定です�
 | `Meilisearch:MaxDocumentsPerBatch` | int | `100` | 索引登録バッチあたりの文書数上限 | 正の値を推奨 | — | `100` |
 | `Meilisearch:MaxPayloadBytesPerBatch` | int | `4194304` | 索引登録バッチのペイロード上限 | 正の値を推奨 | バイト | `4194304` |
 | `Meilisearch:TaskTimeoutSeconds` | int | `60` | インデックスの初期設定や同期メンテナンスタスクの完了待ち時間 | > 0 | 秒 | `60` |
-| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `6000` | ファイルクロールで、タスクの状態変化または先行タスクの進行を最後に確認してから待機する時間。結果が未確定の場合は照合用のタスク UID を保持 | > 0 | 秒 | `900` |
+| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `6000` | 待機中のタスクがあるのにスケジューラーが稼働していない場合、またはバッチの処理段階とカウンターが変化しない場合の監視時間。照合用のタスク UID を保持 | > 0 | 秒 | `900` |
+| `Meilisearch:CrawlTaskUnobservableTimeoutSeconds` | int | `7200` | スケジューラーやバッチの進捗を確認できない場合の監視時間。埋め込みリクエストの応答待ちを含む | > 0 | 秒 | `1800` |
+| `Meilisearch:CrawlTaskOutageTimeoutSeconds` | int | `60` | クロールタスク API との通信障害が続いた場合の監視時間。結果が未確定のタスクは再照合可能 | > 0 | 秒 | `60` |
 | `Meilisearch:TaskPollIntervalMilliseconds` | int | `500` | タスク状態を問い合わせる間隔 | 正の値を推奨 | ms | `500` |
 | `Meilisearch:TaskReconciliationIntervalSeconds` | int | `30` | 保留中の索引登録タスクを再確認する間隔 | 正の値を推奨 | 秒 | `30` |
 | `Meilisearch:HttpRequestTimeoutSeconds` | int | `100` | 検索クライアントの HTTP タイムアウト | 正の値を推奨 | 秒 | `100` |

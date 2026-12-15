@@ -1,13 +1,18 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Meilisearch;
+using Meilisearch.QueryParameters;
 
 namespace Lantern.IntegrationTests;
 
 internal sealed class MeilisearchTestSession : IAsyncDisposable
 {
+    private static readonly ConcurrentDictionary<Uri, Exception> UnusableEndpoints = new();
     private readonly ConcurrentQueue<(string IndexUid, int TaskUid)> _creations = new();
     private readonly HttpClient _http;
+    private readonly HashSet<string> _generatedIndexes = new(StringComparer.Ordinal);
+    private readonly bool _reconcilePendingTasks;
+    private int _disposed;
 
     public MeilisearchTestSettings Settings { get; }
     public MeilisearchClient Client { get; }
@@ -15,9 +20,19 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
 
     public MeilisearchTestSession() : this(MeilisearchTestSettings.Load(), new HttpClientHandler()) { }
 
-    internal MeilisearchTestSession(MeilisearchTestSettings settings, HttpMessageHandler transport)
+    public MeilisearchTestSession(bool reconcilePendingTasks)
+        : this(MeilisearchTestSettings.Load(), new HttpClientHandler(), reconcilePendingTasks) { }
+
+    internal MeilisearchTestSession(MeilisearchTestSettings settings, HttpMessageHandler transport, bool reconcilePendingTasks = false)
     {
+        if (UnusableEndpoints.TryGetValue(settings.Endpoint, out Exception? failure))
+        {
+            transport.Dispose();
+            throw new InvalidOperationException(
+                "Fixture cleanup failed on this isolated Meilisearch endpoint. Use a fresh instance before continuing the integration suite.", failure);
+        }
         Settings = settings;
+        _reconcilePendingTasks = reconcilePendingTasks;
         _http = new HttpClient(new MeilisearchMessageHandler(new IndexCreationHandler(transport, _creations)))
         {
             BaseAddress = settings.Endpoint,
@@ -26,7 +41,13 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
         Client = new MeilisearchClient(_http, settings.ApiKey);
     }
 
-    public string NewIndexUid(string name) => $"{Settings.IndexPrefix}-{name}-{Guid.NewGuid():N}";
+    public string NewIndexUid(string name)
+    {
+        string uid = $"{Settings.IndexPrefix}-{name}-{Guid.NewGuid():N}";
+        lock (_generatedIndexes)
+            _generatedIndexes.Add(uid);
+        return uid;
+    }
 
     public async Task WaitForSuccessAsync(TaskInfo task, CancellationToken cancellationToken = default)
     {
@@ -36,10 +57,37 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         List<Exception> errors = [];
         using (_http)
         using (CancellationTokenSource deadline = new(TimeSpan.FromSeconds(Settings.TimeoutSeconds)))
         {
+            if (_reconcilePendingTasks && _generatedIndexes.Count != 0)
+            {
+                try
+                {
+                    await ReconcilePendingTasksAsync(deadline.Token);
+                    var creations = await Client.GetTasksAsync(new TasksQuery
+                    {
+                        IndexUids = [.. _generatedIndexes],
+                        Types = [TaskInfoType.IndexCreation],
+                        Statuses = [TaskInfoStatus.Succeeded],
+                        Limit = Math.Max(1, _generatedIndexes.Count)
+                    }, deadline.Token);
+                    foreach (TaskResource task in creations.Results)
+                    {
+                        if (_generatedIndexes.Contains(task.IndexUid) && !_creations.Contains((task.IndexUid, task.Uid)))
+                            _creations.Enqueue((task.IndexUid, task.Uid));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(new InvalidOperationException(
+                        "Could not clear outstanding fixture tasks. Replace the isolated Meilisearch instance before using it again.", ex));
+                }
+            }
             while (_creations.TryDequeue(out (string IndexUid, int TaskUid) entry))
             {
                 (string indexUid, int taskUid) = entry;
@@ -66,7 +114,46 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
         }
 
         if (errors.Count > 0)
-            throw new AggregateException("Meilisearch test cleanup failed.", errors);
+        {
+            var failure = new AggregateException("Meilisearch test cleanup failed.", errors);
+            if (_reconcilePendingTasks)
+                UnusableEndpoints.TryAdd(Settings.Endpoint, failure);
+            throw failure;
+        }
+    }
+
+    private async Task ReconcilePendingTasksAsync(CancellationToken ct)
+    {
+        List<string> indexes;
+        lock (_generatedIndexes)
+            indexes = [.. _generatedIndexes];
+        if (indexes.Count == 0)
+            return;
+
+        // Filter by exact fixture index names to find tasks even if the client lost
+        // the submission response. Cancel only the UIDs returned by that query.
+        List<TaskInfoStatus> unfinished = [TaskInfoStatus.Enqueued, TaskInfoStatus.Processing];
+        while (true)
+        {
+            var outstanding = await Client.GetTasksAsync(new TasksQuery
+            {
+                IndexUids = indexes, Statuses = unfinished, Limit = 100
+            }, ct);
+            List<int> uids = outstanding.Results.Select(task => task.Uid).ToList();
+            if (uids.Count == 0)
+                return;
+
+            var cancellation = await Client.CancelTasksAsync(new CancelTasksQuery
+            {
+                IndexUids = indexes, Uids = uids, Statuses = unfinished
+            }, ct);
+            await WaitForSuccessAsync(cancellation, ct);
+            foreach (int uid in uids)
+            {
+                TaskResource result = await WaitAsync(uid, ct);
+                Assert.Contains(result.Status, new[] { TaskInfoStatus.Succeeded, TaskInfoStatus.Failed, TaskInfoStatus.Canceled });
+            }
+        }
     }
 
     private async Task<TaskResource> WaitAsync(int taskUid, CancellationToken cancellationToken)

@@ -497,31 +497,32 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             int ms = (int)_elapsed.ElapsedMilliseconds;
+            bool processing = !advancing || ms >= 1600;
+            DateTimeOffset startedAt = processing ? _enqueued.AddMilliseconds(100) : _enqueued.AddMilliseconds(-100);
             if (request.RequestUri!.AbsolutePath == "/batches")
             {
-                object[] steps = [new { currentStep = "embedding", finished = advancing ? ms / 250 : 0, total = 20 }];
-                return Reply(new { results = new[] { new { uid = 12, progress = new { steps }, duration = ms } } });
+                object[] steps = [new { currentStep = "indexing", finished = advancing ? ms / 250 : 0, total = 20 }];
+                return Reply(new { results = new[] { new { uid = processing ? 12 : 11, startedAt, progress = new { steps }, duration = ms } } });
             }
-            if (request.RequestUri!.AbsolutePath == "/tasks")
+            Assert.Equal("/tasks", request.RequestUri.AbsolutePath);
+            if (request.RequestUri.Query.Contains("reverse=true", StringComparison.Ordinal))
             {
-                object[] results = advancing
-                    ? [new { uid = 1 + ms / 250, status = "succeeded", finishedAt = DateTimeOffset.UtcNow }]
-                    : [];
-                return Reply(new { results, limit = 1, from = 50, total = results.Length });
+                // Even if other tasks advance, the monitored processing batch must have progress of its own.
+                return Reply(new { total = 2, results = new[] { new { uid = 1 + ms / 250, startedAt } } });
             }
-            Assert.Equal("/tasks/50", request.RequestUri.AbsolutePath);
             if (++Polls == 2 && advancing)
                 throw new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests);
             string stage = advancing && ms >= 3200 ? "succeeded"
-                : advancing && ms >= 1600 ? "processing" : "enqueued";
-            return Reply(new
+                : processing ? "processing" : "enqueued";
+            return Reply(new { results = new[] { new
             {
                 uid = 50,
                 indexUid = "lantern-documents",
                 status = stage,
                 enqueuedAt = _enqueued,
+                startedAt = processing ? startedAt : (DateTimeOffset?)null,
                 type = "documentAdditionOrUpdate"
-            });
+            } } });
         }
 
         private static Task<HttpResponseMessage> Reply(object body) =>

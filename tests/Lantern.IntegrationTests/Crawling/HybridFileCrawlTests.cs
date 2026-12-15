@@ -15,29 +15,32 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Xunit.Abstractions;
 
 namespace Lantern.IntegrationTests.Crawling;
 
-// Slow inference occupies Meilisearch's shared task scheduler. Other collections use
-// shorter task deadlines and must run before these fixtures take the scheduler slot.
+// The fixture deliberately occupies the shared task scheduler while testing cancellation.
 [CollectionDefinition(nameof(HybridFileCrawlCollection), DisableParallelization = true)]
 public sealed class HybridFileCrawlCollection;
 
 [Collection(nameof(HybridFileCrawlCollection))]
 [Trait("Category", "MeilisearchIntegration")]
-public sealed class HybridFileCrawlTests : IAsyncLifetime
+public sealed class HybridFileCrawlTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Embedder = "controlled";
-    private readonly MeilisearchTestSession _session = new();
+    private readonly MeilisearchTestSession _session = new(reconcilePendingTasks: true);
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"lantern-hybrid-{Guid.NewGuid():N}");
     private readonly CancellationTokenSource _deadline = new(TimeSpan.FromMinutes(3));
     private readonly SemaphoreSlim _providerSlot = new(1);
     private readonly TaskCompletionSource _embeddingStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _queueBlockerStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _releaseQueueBlocker;
     private TaskCompletionSource? _releaseEmbedding;
     private WebApplication _provider = null!;
     private FileCrawlerConfiguration _crawlerConfig = null!;
     private string _parentIndex = null!, _chunkIndex = null!;
     private int _embeddingCalls;
+    private int _requestId;
     private int _embeddingDelayMilliseconds = 150;
     private CancellationToken Ct => _deadline.Token;
 
@@ -59,7 +62,7 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         _provider = builder.Build();
-        _provider.MapPost("/embed", (Delegate)EmbedAsync);
+        _provider.MapPost("/embed", EmbedAsync);
         await _provider.StartAsync(Ct);
 
         await using var services = CreateServices();
@@ -67,23 +70,40 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         await db.Database.MigrateAsync(Ct);
         await services.GetRequiredService<IDocumentIndexingService>().EnsureIndexAsync(Ct);
         await services.GetRequiredService<IChunkIndexingService>().EnsureIndexAsync(Ct);
-        await services.GetRequiredService<EmbedderConfigurationService>().ConfigureEmbedderAsync($"{_provider.Urls.Single()}/embed", Ct);
+        var embedder = services.GetRequiredService<EmbedderConfigurationService>();
+        string endpoint = $"{_provider.Urls.Single()}/embed";
+        await embedder.ConfigureEmbedderAsync(endpoint, Ct);
+        output.WriteLine($"REST embedder {Embedder} at {endpoint}, 384 dimensions, one provider worker.");
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        probe.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await embedder.VerifyConnectionAsync(probe.Token);
+            Assert.True(_requestId > 0, "Meilisearch did not contact the REST embedder during its semantic search probe.");
+        }
+        catch (Exception ex) when (ex is MeilisearchApiError or MeilisearchCommunicationError or OperationCanceledException)
+        {
+            throw new InvalidOperationException(
+                $"Meilisearch could not verify the fixture embedder at {endpoint}. The engine needs access to the runner's loopback; provider requests observed: {_requestId}.", ex);
+        }
     }
 
-    private ServiceProvider CreateServices()
+    private ServiceProvider CreateServices(int unobservableTimeoutSeconds = 120)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Meilisearch:IndexName"] = _parentIndex,
             ["Meilisearch:TaskPollIntervalMilliseconds"] = "100",
             ["Meilisearch:CrawlTaskNoProgressTimeoutSeconds"] = "10",
+            ["Meilisearch:CrawlTaskUnobservableTimeoutSeconds"] = unobservableTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["HybridSearch:Enabled"] = "true",
             ["HybridSearch:EmbedderName"] = Embedder,
             ["HybridSearch:ChunkIndexName"] = _chunkIndex,
             ["FileCrawling:QueueCapacity"] = "2",
             ["FileCrawling:HybridReadinessTimeoutSeconds"] = "1"
         }).Build();
-        return new ServiceCollection().AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning))
+        return new ServiceCollection().AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning)
+            .AddFilter(typeof(MeilisearchIndexingService).FullName, LogLevel.Debug))
             .AddDbContextFactory<LanternDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(_root, "crawl.db")};Pooling=False"))
             .AddLanternInfrastructure(config).AddLanternCrawling(config)
             .AddSingleton<IMeilisearchClientFactory>(new TestMeilisearchClientFactory(_session.Client, _session.Http))
@@ -95,27 +115,48 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
             }).BuildServiceProvider();
     }
 
-    private async Task<IResult> EmbedAsync(HttpContext context)
+    private async Task EmbedAsync(HttpContext context)
     {
-        using var body = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
-        string text = body.RootElement.GetProperty("text").GetString()!;
-        await _providerSlot.WaitAsync(context.RequestAborted);
+        int requestId = Interlocked.Increment(ref _requestId);
+        Stopwatch elapsed = Stopwatch.StartNew();
+        output.WriteLine($"Provider request {requestId} received at {DateTimeOffset.UtcNow:O}.");
         try
         {
-            if (text.Contains("fixtureproviderfailure", StringComparison.Ordinal))
-                return Results.BadRequest(new { error = "permanent fixture provider failure" });
-            if (text.Contains("fixtureindexedcontent", StringComparison.Ordinal))
+            using var body = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            string text = body.RootElement.GetProperty("text").GetString()!;
+            await _providerSlot.WaitAsync(context.RequestAborted);
+            try
             {
-                Interlocked.Increment(ref _embeddingCalls);
-                _embeddingStarted.TrySetResult();
-                if (_releaseEmbedding is { } release) await release.Task.WaitAsync(context.RequestAborted);
-                await Task.Delay(_embeddingDelayMilliseconds, context.RequestAborted);
+                output.WriteLine($"Provider request {requestId} acquired the worker after {elapsed.Elapsed}.");
+                if (text.Contains("fixtureproviderfailure", StringComparison.Ordinal))
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsJsonAsync(new { error = "permanent fixture provider failure" }, context.RequestAborted);
+                    return;
+                }
+                if (text.Contains("fixtureindexedcontent", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref _embeddingCalls);
+                    _embeddingStarted.TrySetResult();
+                    await Task.Delay(_embeddingDelayMilliseconds, context.RequestAborted);
+                    if (_releaseEmbedding is { } release) await release.Task.WaitAsync(context.RequestAborted);
+                }
+                if (text.Contains("fixturequeueblocker", StringComparison.Ordinal))
+                {
+                    _queueBlockerStarted.TrySetResult();
+                    await _releaseQueueBlocker!.Task.WaitAsync(context.RequestAborted);
+                }
+                float[] vector = new float[384];
+                vector[0] = 1;
+                await context.Response.WriteAsJsonAsync(new { embedding = vector }, context.RequestAborted);
+                await context.Response.CompleteAsync();
             }
-            float[] vector = new float[384];
-            vector[0] = 1;
-            return Results.Ok(new { embedding = vector });
+            finally { _providerSlot.Release(); }
         }
-        finally { _providerSlot.Release(); }
+        finally
+        {
+            output.WriteLine($"Provider request {requestId} finished after {elapsed.Elapsed}, status {context.Response.StatusCode}, aborted {context.RequestAborted.IsCancellationRequested}.");
+        }
     }
 
     private async Task<string> WriteFileAsync(int number, string content = "fixtureindexedcontent")
@@ -161,10 +202,48 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         await using var services = CreateServices();
         var crawler = services.GetRequiredService<IFileCrawler>();
         Stopwatch elapsed = Stopwatch.StartNew();
-        AssertCrawl(await crawler.CrawlAsync(_crawlerConfig, Ct), 19, 0);
+        var chunks = _session.Client.Index(_chunkIndex);
+        _releaseQueueBlocker = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskInfo blocker = await chunks.AddDocumentsAsync(
+            new[] { new SearchChunk { Id = "queue-blocker", DocumentId = "queue-blocker", Title = "Queue blocker", Content = "fixturequeueblocker" } },
+            cancellationToken: Ct);
+        await _queueBlockerStarted.Task.WaitAsync(Ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Task<FileCrawlResult> crawl = crawler.CrawlAsync(_crawlerConfig, cancel.Token);
+        try
+        {
+            while (true)
+            {
+                var queued = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
+                {
+                    IndexUids = [_parentIndex], Statuses = [TaskInfoStatus.Enqueued], Limit = 1
+                }, Ct);
+                if (queued.Results.Any())
+                    break;
+                Assert.False(crawl.IsCompleted, "The crawl ended before submitting parent work behind the blocker.");
+                await Task.Delay(100, Ct);
+            }
+            await Task.Delay(TimeSpan.FromSeconds(10.5), Ct);
+        }
+        catch
+        {
+            await cancel.CancelAsync();
+            await crawl;
+            throw;
+        }
+        finally { _releaseQueueBlocker.TrySetResult(); }
+        AssertCrawl(await crawl, 19, 0);
+        await _session.WaitForSuccessAsync(blocker, Ct);
+        await _session.WaitForSuccessAsync(await chunks.DeleteOneDocumentAsync("queue-blocker", Ct), Ct);
         Assert.True(elapsed.Elapsed > TimeSpan.FromSeconds(90));
         await AssertStoredAsync(paths);
         Assert.Equal(19, _embeddingCalls);
+        var tasks = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
+        {
+            IndexUids = [_parentIndex, _chunkIndex], Types = [TaskInfoType.DocumentAdditionOrUpdate], Limit = 100
+        }, Ct);
+        Assert.Contains(tasks.Results, task => task.IndexUid == _parentIndex &&
+            task.StartedAt - task.EnqueuedAt > TimeSpan.FromSeconds(10));
 
         var hybrid = await _session.Client.Index(_chunkIndex).SearchAsync<JsonElement>("hybrid lookup",
             new SearchQuery { Limit = 20, Hybrid = new HybridSearch { Embedder = Embedder, SemanticRatio = 1 } }, Ct);
@@ -278,8 +357,17 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         {
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
             Task<FileCrawlResult> crawl = before.GetRequiredService<IFileCrawler>().CrawlAsync(_crawlerConfig, cancel.Token);
-            await _embeddingStarted.Task.WaitAsync(Ct);
-            await cancel.CancelAsync();
+            try
+            {
+                Task first = await Task.WhenAny(_embeddingStarted.Task, crawl).WaitAsync(Ct);
+                if (first == crawl)
+                    Assert.Fail($"The crawl stopped before inference began. {string.Join(Environment.NewLine, (await crawl).Errors)}");
+            }
+            finally
+            {
+                await cancel.CancelAsync();
+                await crawl;
+            }
             var result = await crawl;
             Assert.Equal(CrawlStatus.Canceled, result.Status);
             Assert.Equal(1, result.CanceledFiles);
@@ -311,13 +399,76 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         Assert.Contains("vector_embedding_error", Assert.Single(result.Errors));
     }
 
+    [Fact]
+    public async Task HealthyInferenceCanRemainProcessingBeyondTenSeconds()
+    {
+        string path = await WriteFileAsync(0);
+        _embeddingDelayMilliseconds = 12_000;
+        _releaseEmbedding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var services = CreateServices();
+        Task<FileCrawlResult> crawl = services.GetRequiredService<IFileCrawler>().CrawlAsync(_crawlerConfig, Ct);
+        try
+        {
+            Assert.Same(_embeddingStarted.Task, await Task.WhenAny(_embeddingStarted.Task, crawl).WaitAsync(Ct));
+            await Task.Delay(TimeSpan.FromSeconds(10.5), Ct);
+            var active = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
+            {
+                IndexUids = [_chunkIndex], Statuses = [TaskInfoStatus.Processing]
+            }, Ct);
+            Assert.Single(active.Results);
+        }
+        finally
+        {
+            _releaseEmbedding.TrySetResult();
+            await crawl;
+        }
+        AssertCrawl(await crawl, 1, 0);
+        await AssertStoredAsync([path]);
+    }
+
+    [Fact]
+    public async Task StalledInferenceRetainsTaskAndCleanupLetsAnotherIndexStart()
+    {
+        string path = await WriteFileAsync(0);
+        _releaseEmbedding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var services = CreateServices(unobservableTimeoutSeconds: 3);
+        FileCrawlResult result = await services.GetRequiredService<IFileCrawler>().CrawlAsync(_crawlerConfig, Ct);
+        Assert.Contains("index_task_progress_unknown", Assert.Single(result.Errors));
+        var state = await services.GetRequiredService<ICrawlStateRepository>().FindAsync(_crawlerConfig.CrawlerId, path, Ct);
+        int uid = Assert.IsType<int>(state?.PendingMeilisearchTaskUid);
+        Assert.Equal(TaskInfoStatus.Processing, (await _session.Client.GetTaskAsync(uid, Ct)).Status);
+
+        await using var next = new MeilisearchTestSession();
+        string unrelated = next.NewIndexUid("queued-during-interruption");
+        TaskInfo queued = await next.Client.CreateIndexAsync(unrelated, "id", Ct);
+        Assert.Equal(TaskInfoStatus.Enqueued, (await next.Client.GetTaskAsync(queued.TaskUid, Ct)).Status);
+        await DisposeSessionAsync();
+        await next.WaitForSuccessAsync(queued, Ct);
+        Assert.Contains((await next.Client.GetTaskAsync(uid, Ct)).Status,
+            new[] { TaskInfoStatus.Succeeded, TaskInfoStatus.Canceled });
+        var missing = await Assert.ThrowsAsync<MeilisearchApiError>(() => next.Client.GetIndexAsync(_chunkIndex, Ct));
+        Assert.Equal("index_not_found", missing.Code);
+        string index = next.NewIndexUid("after-interruption");
+        await next.WaitForSuccessAsync(await next.Client.CreateIndexAsync(index, "id", Ct), Ct);
+    }
+
+    private ValueTask DisposeSessionAsync()
+    {
+        _releaseQueueBlocker?.TrySetResult();
+        _releaseEmbedding?.TrySetResult();
+        return _session.DisposeAsync();
+    }
+
     public async Task DisposeAsync()
     {
-        _releaseEmbedding?.TrySetResult();
-        if (_provider is not null) await _provider.DisposeAsync();
-        await _session.DisposeAsync();
-        _deadline.Dispose();
-        _providerSlot.Dispose();
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        await _deadline.CancelAsync();
+        try { await DisposeSessionAsync(); }
+        finally
+        {
+            if (_provider is not null) await _provider.DisposeAsync();
+            _deadline.Dispose();
+            _providerSlot.Dispose();
+            if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        }
     }
 }

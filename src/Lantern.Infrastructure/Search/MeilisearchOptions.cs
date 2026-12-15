@@ -19,6 +19,8 @@ public sealed class MeilisearchOptions
     public int MaxPayloadBytesPerBatch { get; set; } = 4 * 1024 * 1024;
     public int TaskTimeoutSeconds { get; set; } = 60;
     public int CrawlTaskNoProgressTimeoutSeconds { get; set; } = 900;
+    public int CrawlTaskUnobservableTimeoutSeconds { get; set; } = 1800;
+    public int CrawlTaskOutageTimeoutSeconds { get; set; } = 60;
     public int TaskPollIntervalMilliseconds { get; set; } = 500;
     public int TaskReconciliationIntervalSeconds { get; set; } = 30;
     public int HttpRequestTimeoutSeconds { get; set; } = 100;

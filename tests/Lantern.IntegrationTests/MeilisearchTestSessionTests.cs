@@ -73,6 +73,21 @@ public sealed class MeilisearchTestSessionTests
             transport.Requests);
     }
 
+    [Fact]
+    public async Task UnrecoverableCleanupFailsFastForTheNextSessionOnThatEndpoint()
+    {
+        var settings = new MeilisearchTestSettings(new Uri("http://unrecoverable.test:7700"), "test-key", "test", 5);
+        var transport = new ScriptedTransport(_ => throw new HttpRequestException("connection refused during cleanup"));
+        var session = new MeilisearchTestSession(settings, transport, reconcilePendingTasks: true);
+        session.NewIndexUid("stranded");
+
+        var cleanup = await Assert.ThrowsAsync<AggregateException>(() => session.DisposeAsync().AsTask());
+        using var next = new ScriptedTransport(_ => throw new InvalidOperationException("The endpoint is quarantined."));
+        var rejected = Assert.Throws<InvalidOperationException>(() => new MeilisearchTestSession(settings, next));
+        Assert.Same(cleanup, rejected.InnerException);
+        Assert.Empty(next.Requests);
+    }
+
     private static MeilisearchTestSession CreateSession(ScriptedTransport transport) =>
         new(new MeilisearchTestSettings(new Uri("http://localhost:7700"), "test-key", "test", 5), transport);
 

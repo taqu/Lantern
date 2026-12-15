@@ -20,16 +20,19 @@ jobs:
       LANTERN_TEST_MEILI_API_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-meilisearch-test
       LANTERN_TEST_MEILI_INDEX_PREFIX: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LANTERN_TEST_MEILI_TIMEOUT_SECONDS: 60
-    services:
-      meilisearch:
-        image: getmeili/meilisearch:v1.57.0
-        env:
-          MEILI_ENV: production
-          MEILI_NO_ANALYTICS: 'true'
-          MEILI_MASTER_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-meilisearch-test
-        ports:
-          - '17700:7700'
     steps:
+      - name: Start loopback Meilisearch for integration tests
+        shell: bash
+        run: |
+          # Hybrid tests start REST embedders on the runner's loopback.
+          docker run --detach --name lantern-integration-meilisearch --network host \
+            --env MEILI_HTTP_ADDR=127.0.0.1:17700 \
+            --env MEILI_ENV=production \
+            --env MEILI_NO_ANALYTICS=true \
+            --env MEILI_MASTER_KEY="$LANTERN_TEST_MEILI_API_KEY" \
+            --env MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS=127.0.0.1/32 \
+            getmeili/meilisearch:v1.57.0
+
       - name: Wait for authenticated Meilisearch readiness
         shell: bash
         run: |
@@ -79,9 +82,7 @@ jobs:
 
       - name: Print Meilisearch logs on failure
         if: failure()
-        env:
-          CONTAINER_ID: ${{ job.services.meilisearch.id }}
-        run: docker logs "$CONTAINER_ID"
+        run: docker logs lantern-integration-meilisearch
 
       - name: Upload integration test results
         if: always()

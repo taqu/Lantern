@@ -168,7 +168,9 @@ rules. Use the search engine's own settings for custom dictionaries.
 | `Meilisearch:MaxDocumentsPerBatch` | int | `100` | Largest indexing batch by document count | Positive recommended | — | `100` |
 | `Meilisearch:MaxPayloadBytesPerBatch` | int | `4194304` | Largest indexing batch payload | Positive recommended | bytes | `4194304` |
 | `Meilisearch:TaskTimeoutSeconds` | int | `60` | Deadline for index setup and synchronous maintenance tasks | > 0 | seconds | `60` |
-| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `6000` | File indexing observation limit since the last task state change or observed progress ahead of an enqueued task. An unresolved task UID is retained for reconciliation | > 0 | seconds | `900` |
+| `Meilisearch:CrawlTaskNoProgressTimeoutSeconds` | int | `6000` | Observation limit for an idle scheduler with pending work or an active indexing batch whose stage and counters stay unchanged. The task UID is retained for reconciliation | > 0 | seconds | `900` |
+| `Meilisearch:CrawlTaskUnobservableTimeoutSeconds` | int | `7200` | Observation limit when the relevant scheduler or batch cannot show progress, including when Meilisearch is waiting on embedding requests | > 0 | seconds | `1800` |
+| `Meilisearch:CrawlTaskOutageTimeoutSeconds` | int | `60` | Limit for consecutive crawl task API communication failures. A task whose outcome is unknown remains recoverable | > 0 | seconds | `60` |
 | `Meilisearch:TaskPollIntervalMilliseconds` | int | `500` | Delay between task status requests | Positive recommended | ms | `500` |
 | `Meilisearch:TaskReconciliationIntervalSeconds` | int | `30` | Delay between checks for pending indexing tasks | Positive recommended | seconds | `30` |
 | `Meilisearch:HttpRequestTimeoutSeconds` | int | `100` | Overall search client HTTP timeout | Positive recommended | seconds | `100` |
