@@ -323,7 +323,7 @@ Meilisearch のランキングルールは検索エンジン側の設定です�
 | キー | 型 | 既定値 | 用途 | 値の形式・範囲 | 単位 | 例 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `FileCrawling:QueueCapacity` | int | `32` | ファイルクローラーの処理待ちキュー容量 | 正の値を推奨 | — | `32` |
-| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | 未準備の埋め込みサービスが最初に必要になった時点からのクロール単位の待機時間。結果が未確定のジョブは登録済みの親文書から再開可能 | > 0 | 秒 | `90` |
+| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | ローカルの埋め込みサービスのセットアップに進展がない場合の待機時間。送信済みの REST エンベッダー設定タスクとクロールのインデックス作成タスクは Meilisearch のタスク進捗監視を使用 | > 0 | 秒 | `90` |
 | `FileCrawling:FollowDirectoryLinks` | bool | `false` | リンク探索の予約項目。ディレクトリ列挙は既存のリンクポリシーに従う | true, false | — | `true` |
 
 ### Web クロール

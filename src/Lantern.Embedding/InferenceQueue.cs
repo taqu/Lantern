@@ -8,6 +8,7 @@ public sealed record EmbeddingRequestItem(
     CancellationToken CancellationToken)
 {
     internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal string? TraceId { get; init; }
 }
 
 public sealed class InferenceQueue

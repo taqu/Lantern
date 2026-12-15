@@ -89,19 +89,17 @@ public sealed class InferenceWorker : BackgroundService
                 try
                 {
                     long reqId = Interlocked.Increment(ref _requestCounter);
-                    _logger.LogDebug("Inference request {ReqId} received, TextLen: {TextLen}", reqId, request.Text.Length);
+                    _logger.LogDebug("Inference request {ReqId} ({TraceId}) started at {StartedAt}", reqId, request.TraceId, DateTimeOffset.UtcNow);
 
                     request.Started.TrySetResult();
                     Stopwatch sw = Stopwatch.StartNew();
                     List<float[]> embeddings = client.GetEmbedding(request.Text, overlap: 0);
                     sw.Stop();
 
-                    _logger.LogDebug("Inference request {ReqId} completed in {ElapsedMs}ms, results: {Count}",
-                        reqId, sw.ElapsedMilliseconds, embeddings.Count);
-
                     float[] vector = ValidateSingleEmbedding(embeddings);
 
-                    _logger.LogDebug("Inference request {ReqId} validated: {Dims} dimensions", reqId, vector.Length);
+                    _logger.LogDebug("Inference request {ReqId} ({TraceId}) completed at {FinishedAt} in {ElapsedMs} ms with {Dims} valid dimensions",
+                        reqId, request.TraceId, DateTimeOffset.UtcNow, sw.ElapsedMilliseconds, vector.Length);
                     request.Result.TrySetResult(vector);
                 }
                 catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
@@ -110,7 +108,7 @@ public sealed class InferenceWorker : BackgroundService
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Inference failed for request");
+                    _logger.LogError("Inference request {TraceId} failed with {ErrorType}", request.TraceId, ex.GetType().Name);
                     request.Result.TrySetException(ex);
                     // Continue processing - don't terminate the worker on a single failure
                 }

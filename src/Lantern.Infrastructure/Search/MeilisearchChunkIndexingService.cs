@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Lantern.Core.Search;
 using Meilisearch;
@@ -255,8 +256,8 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
-        if (_readiness?.IsReady == false)
-            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder verification");
+        if (_readiness?.IsIndexingConfigured == false)
+            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder configuration");
         await EnsureIndexAsync(cancellationToken);
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         if (batch.Count == 0) return null;
@@ -307,11 +308,21 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         ReplaceDocumentChunksAsync(documentId, newChunks, observeRemoval, uid => WaitAsync(uid, cancellationToken), cancellationToken);
 
     public async Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
-        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken)
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
+        await ReplaceAsync(documentId, newChunks, observeRemoval, observePartialUpsert, repairVectors: false, cancellationToken);
+
+    public bool CanVerifyCrawlChunks => _hybridOptions.Enabled && _clientFactory.GetIndexingHttpClient() is not null;
+
+    public Task<int?> ReplaceCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks,
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
+        ReplaceAsync(documentId, chunks, observeRemoval, observePartialUpsert, CanVerifyCrawlChunks, cancellationToken);
+
+    private async Task<int?> ReplaceAsync(string documentId, IEnumerable<SearchChunk> newChunks,
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, bool repairVectors, CancellationToken cancellationToken)
     {
         if (!_hybridOptions.Enabled) return null;
-        if (_readiness?.IsReady == false)
-            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder verification");
+        if (_readiness?.IsIndexingConfigured == false)
+            throw new InvalidOperationException("Hybrid indexing is waiting for REST embedder configuration");
         await EnsureIndexAsync(cancellationToken);
         List<SearchChunk> chunkList = EligibleChunks(newChunks);
 
@@ -323,9 +334,20 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         // releases did, discarded every vector of the document and re-embedded all of it.
         // Confirm stale removals independently. The subsequent upsert can succeed even if a
         // removal failed, and a replacement with no passages has no upsert to wait for.
-        IReadOnlyList<string> existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
         HashSet<string> keep = chunkList.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        List<string> stale = existingIds.Where(id => !keep.Contains(id)).ToList();
+        List<string> stale;
+        if (repairVectors)
+        {
+            var stored = await ReadCrawlChunksAsync(documentId, cancellationToken);
+            // Replacing an identical template can retain an explicitly empty vector.
+            // Remove only the obsolete passages and those whose vectors need repair.
+            stale = stored.Where(c => !keep.Contains(c.Key) || !c.Value.ValidVector).Select(c => c.Key).ToList();
+        }
+        else
+        {
+            var existingIds = await GetChunkIdsAsync(documentId, cancellationToken);
+            stale = existingIds.Where(id => !keep.Contains(id)).ToList();
+        }
         Meilisearch.Index index = _client.Index(_hybridOptions.ChunkIndexName);
         foreach (string[] batch in stale.Chunk(1000))
         {
@@ -335,6 +357,65 @@ public sealed class MeilisearchChunkIndexingService : IChunkIndexingService
         }
         return await SubmitChunkUpsertAsync(chunkList, observePartialUpsert, cancellationToken);
     }
+
+    public async Task<bool> VerifyCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks, CancellationToken cancellationToken)
+    {
+        if (!CanVerifyCrawlChunks) return true;
+        var expected = EligibleChunks(chunks);
+        var stored = await ReadCrawlChunksAsync(documentId, cancellationToken);
+        int confirmed = 0, vectors = 0, matching = 0;
+        foreach (SearchChunk chunk in expected)
+        {
+            if (!stored.TryGetValue(chunk.Id, out var found)) continue;
+            confirmed++;
+            if (found.ValidVector) vectors++;
+            if (found.Title == chunk.Title && found.SectionTitle == chunk.SectionTitle && found.Content == chunk.Content)
+                matching++;
+        }
+        bool ready = confirmed == expected.Count && matching == expected.Count && vectors == expected.Count && stored.Count == expected.Count;
+        _logger.LogDebug("Document {DocumentId} chunk readiness {Ready}. Expected {ExpectedChunks} chunks and {ExpectedEmbeddings} embeddings for {Embedder}; found {IndexedChunks} chunks, {MatchingChunks} with matching content, {ValidEmbeddings} valid embeddings and {StaleChunks} obsolete chunks",
+            documentId, ready, expected.Count, expected.Count, _hybridOptions.EmbedderName, confirmed, matching, vectors, stored.Count - confirmed);
+        return ready;
+    }
+
+    private async Task<Dictionary<string, StoredCrawlChunk>> ReadCrawlChunksAsync(string documentId, CancellationToken ct)
+    {
+        HttpClient http = _clientFactory.GetIndexingHttpClient()!;
+        string index = Uri.EscapeDataString(_hybridOptions.ChunkIndexName);
+        string filter = Uri.EscapeDataString($"documentId = {JsonSerializer.Serialize(documentId)}");
+        const int pageSize = 100;
+        var stored = new Dictionary<string, StoredCrawlChunk>(StringComparer.Ordinal);
+        for (int offset = 0; ; offset += pageSize)
+        {
+            using HttpResponseMessage response = await http.GetAsync(
+                $"indexes/{index}/documents?filter={filter}&limit={pageSize}&offset={offset}&fields=id,title,sectionTitle,content&retrieveVectors=true", ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return stored;
+            response.EnsureSuccessStatusCode();
+            JsonElement page = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            JsonElement results = page.GetProperty("results");
+            foreach (JsonElement chunk in results.EnumerateArray())
+            {
+                string id = chunk.GetProperty("id").GetString()!;
+                stored[id] = new StoredCrawlChunk(ReadText(chunk, "title"), ReadText(chunk, "sectionTitle"),
+                    ReadText(chunk, "content"), HasValidVector(chunk, _hybridOptions.EmbedderName));
+            }
+            if (results.GetArrayLength() < pageSize) return stored;
+        }
+    }
+
+    private static string? ReadText(JsonElement chunk, string field) =>
+        chunk.TryGetProperty(field, out JsonElement value) ? value.GetString() : null;
+
+    internal static bool HasValidVector(JsonElement chunk, string embedder) =>
+        chunk.TryGetProperty("_vectors", out var vectors) && vectors.ValueKind == JsonValueKind.Object &&
+        vectors.TryGetProperty(embedder, out var vector) && vector.ValueKind == JsonValueKind.Object &&
+        vector.TryGetProperty("embeddings", out var embeddings) && embeddings.ValueKind == JsonValueKind.Array &&
+        embeddings.GetArrayLength() == 1 && embeddings[0].ValueKind == JsonValueKind.Array &&
+        embeddings[0].GetArrayLength() == EmbedderConfigurationService.EmbedderDimensions &&
+        embeddings[0].EnumerateArray().All(value => value.ValueKind == JsonValueKind.Number &&
+            value.TryGetSingle(out float component) && float.IsFinite(component));
+
+    private sealed record StoredCrawlChunk(string? Title, string? SectionTitle, string? Content, bool ValidVector);
 
     private List<SearchChunk> EligibleChunks(IEnumerable<SearchChunk> chunks)
     {

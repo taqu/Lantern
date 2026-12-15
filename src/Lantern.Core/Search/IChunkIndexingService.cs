@@ -2,6 +2,9 @@ namespace Lantern.Core.Search;
 
 public interface IChunkIndexingService
 {
+    bool CanVerifyCrawlChunks => false;
+    Task<bool> VerifyCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks, CancellationToken cancellationToken) =>
+        Task.FromResult(true);
     Task EnsureIndexAsync(CancellationToken cancellationToken = default);
     Task UpsertChunksAsync(IEnumerable<SearchChunk> chunks, CancellationToken cancellationToken = default);
     Task DeleteChunksByDocumentAsync(string documentId, CancellationToken cancellationToken = default);
@@ -17,5 +20,8 @@ public interface IChunkIndexingService
     Task<int?> ReplaceDocumentChunksAsync(string documentId, IEnumerable<SearchChunk> newChunks,
         Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
         ReplaceDocumentChunksAsync(documentId, newChunks, observeRemoval, cancellationToken);
+    Task<int?> ReplaceCrawlChunksAsync(string documentId, IReadOnlyList<SearchChunk> chunks,
+        Func<int, Task> observeRemoval, Func<int, Task> observePartialUpsert, CancellationToken cancellationToken) =>
+        ReplaceDocumentChunksAsync(documentId, chunks, observeRemoval, observePartialUpsert, cancellationToken);
     Task DeleteChunkAsync(string chunkId, CancellationToken cancellationToken = default);
 }

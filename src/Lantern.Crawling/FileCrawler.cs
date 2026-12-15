@@ -51,7 +51,6 @@ public sealed class FileCrawler(
         int active = 0, peakActive = 0, peakQueued = 0, deletedFiles = 0;
         bool unresolved = false;
         object counters = new();
-        var readiness = new Lazy<Task>(() => syncService.WaitForReadinessAsync(cancellationToken));
 
         logger.LogInformation("Crawl {ScanId} starting for crawler {CrawlerId} at {RootPath}",
             scanId, configuration.CrawlerId, configuration.RootPath);
@@ -163,7 +162,7 @@ public sealed class FileCrawler(
                             scanId, documentId, Stopwatch.GetElapsedTime(enqueuedAt).TotalMilliseconds);
                         (outcome, error) = await syncService.SyncAsync(
                             file, configuration.CrawlerId, scanId, cancellationToken,
-                            configuration.IndexingJobId, () => readiness.Value);
+                            configuration.IndexingJobId);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
                     catch (Exception ex)

@@ -19,19 +19,16 @@ public sealed class FileSynchronizationService(
     HybridSearchReadiness? readiness = null,
     IOptions<FileCrawlingOptions>? options = null)
 {
-    internal Task WaitForReadinessAsync(CancellationToken ct) =>
-        readiness?.WaitAsync(TimeSpan.FromSeconds(options?.Value.HybridReadinessTimeoutSeconds ?? 90), ct)
-        ?? Task.CompletedTask;
-
     public async Task<(FileSyncOutcome Outcome, string? Error)> SyncAsync(
         DiscoveredFile file,
         Guid crawlerId,
         Guid scanId,
         CancellationToken cancellationToken,
-        Guid? jobId = null,
-        Func<Task>? waitForReadiness = null)
+        Guid? jobId = null)
     {
+        bool verifyHybrid = chunkIndexing.CanVerifyCrawlChunks;
         FileState? existing = await stateRepository.FindAsync(crawlerId, file.CanonicalPath, cancellationToken);
+        bool wasPending = existing?.PendingMeilisearchTaskUid is not null;
         if (existing is { PendingMeilisearchTaskUid: not null,
             SyncStatus: CrawlSyncStatus.IndexingPending or CrawlSyncStatus.WaitingForEmbeddingReadiness })
         {
@@ -45,7 +42,7 @@ public sealed class FileSynchronizationService(
             {
                 bool wasNew = existing.LastIndexedAt is null;
                 await ObserveAsync(existing, cancellationToken);
-                if (existing.SyncStatus == CrawlSyncStatus.Indexed &&
+                if (!verifyHybrid && existing.SyncStatus == CrawlSyncStatus.Indexed &&
                     existing.FileSize == file.FileSize && existing.LastWriteTimeUtc == file.LastWriteTimeUtc)
                     return (wasNew ? FileSyncOutcome.Indexed : FileSyncOutcome.Updated, null);
             }
@@ -58,17 +55,17 @@ public sealed class FileSynchronizationService(
                 return (FileSyncOutcome.Unresolved, ex.Message);
             }
         }
-        if (existing is { SyncStatus: CrawlSyncStatus.Indexed }
-            && existing.FileSize == file.FileSize
-            && existing.LastWriteTimeUtc == file.LastWriteTimeUtc)
+        bool sameFingerprint = existing is not null && existing.FileSize == file.FileSize &&
+            existing.LastWriteTimeUtc == file.LastWriteTimeUtc;
+        bool previouslyIndexed = existing?.SyncStatus == CrawlSyncStatus.Indexed;
+        if (!verifyHybrid && previouslyIndexed && sameFingerprint)
         {
-            existing.LastSeenScanId = scanId;
+            existing!.LastSeenScanId = scanId;
             await stateRepository.SaveAsync(existing, cancellationToken);
             return (FileSyncOutcome.Unchanged, null);
         }
 
-        bool resumePassages = existing is { SyncStatus: CrawlSyncStatus.ParentIndexed }
-            && existing.FileSize == file.FileSize && existing.LastWriteTimeUtc == file.LastWriteTimeUtc;
+        bool resumePassages = existing?.SyncStatus == CrawlSyncStatus.ParentIndexed && sameFingerprint;
         bool isNew = existing?.LastIndexedAt is null;
         string documentId = DocumentIdentity.Generate("file", crawlerId.ToString(), file.CanonicalPath);
         using var scope = logger.BeginScope("Crawl {ScanId} document {DocumentId}", scanId, documentId);
@@ -158,7 +155,7 @@ public sealed class FileSynchronizationService(
             return (FileSyncOutcome.Failed, error);
         }
 
-        var chunks = (result.Chunks ?? []).Select(chunk => chunk.WithDocumentMetadata(doc));
+        var chunks = (result.Chunks ?? []).Select(chunk => chunk.WithDocumentMetadata(doc)).ToArray();
 
         FileState state = existing ?? new FileState { CrawlerId = crawlerId, CanonicalPath = file.CanonicalPath };
         state.DocumentId = documentId;
@@ -170,7 +167,12 @@ public sealed class FileSynchronizationService(
 
         try
         {
-            if (!resumePassages)
+            bool parentConfirmed = verifyHybrid && sameFingerprint
+                ? await documentIndexing.VerifyCrawlParentAsync(doc, cancellationToken)
+                : resumePassages;
+            logger.LogDebug("Crawl {ScanId} document {DocumentId} existing parent matches {ParentConfirmed}; source fingerprint matches {SameFingerprint}",
+                scanId, documentId, parentConfirmed, sameFingerprint);
+            if (!parentConfirmed)
             {
                 long submissionStarted = Stopwatch.GetTimestamp();
                 int parentTaskUid = await documentIndexing.SubmitUpsertAsync(doc, cancellationToken);
@@ -178,31 +180,54 @@ public sealed class FileSynchronizationService(
                     parentTaskUid, Stopwatch.GetElapsedTime(submissionStarted).TotalMilliseconds);
                 await TrackAndObserveAsync(state, parentTaskUid, FileIndexingStage.Parent, cancellationToken);
             }
-
-            if (readiness?.IsReady == false)
+            else if (!previouslyIndexed)
             {
-                try { await (waitForReadiness?.Invoke() ?? WaitForReadinessAsync(cancellationToken)); }
-                catch (TimeoutException)
-                {
-                    const string error = "embedding_not_ready: Timed out waiting for hybrid indexing readiness. The parent document is indexed.";
-                    state.LastError = error;
-                    await stateRepository.SaveAsync(state, cancellationToken);
-                    return (FileSyncOutcome.Unresolved, error);
-                }
+                state.SyncStatus = CrawlSyncStatus.ParentIndexed;
             }
 
-            int? chunkTaskUid = await chunkIndexing.ReplaceDocumentChunksAsync(documentId, chunks,
-                uid => TrackAndObserveAsync(state, uid, FileIndexingStage.Prune, cancellationToken),
-                uid => TrackAndObserveAsync(state, uid, FileIndexingStage.PartialPassages, cancellationToken), cancellationToken);
-            if (chunkTaskUid is int uid)
-                await TrackAndObserveAsync(state, uid, FileIndexingStage.Passages, cancellationToken);
+            if (readiness?.IsIndexingConfigured == false)
+            {
+                logger.LogDebug("Crawl {ScanId} document {DocumentId} waiting for embedder configuration at {MonitoringStartedAt}",
+                    scanId, documentId, DateTimeOffset.UtcNow);
+                await readiness.WaitForIndexingSetupAsync(
+                    TimeSpan.FromSeconds(options?.Value.HybridReadinessTimeoutSeconds ?? 90), cancellationToken);
+            }
+
+            bool passagesConfirmed = verifyHybrid && sameFingerprint && parentConfirmed &&
+                await chunkIndexing.VerifyCrawlChunksAsync(documentId, chunks, cancellationToken);
+            if (!passagesConfirmed)
+            {
+                int? chunkTaskUid = await chunkIndexing.ReplaceCrawlChunksAsync(documentId, chunks,
+                    uid => TrackAndObserveAsync(state, uid, FileIndexingStage.Prune, cancellationToken),
+                    uid => TrackAndObserveAsync(state, uid, FileIndexingStage.PartialPassages, cancellationToken), cancellationToken);
+                if (chunkTaskUid is int uid)
+                    await TrackAndObserveAsync(state, uid, verifyHybrid ? FileIndexingStage.PassagesAwaitingVerification : FileIndexingStage.Passages,
+                        cancellationToken);
+                if (verifyHybrid && !await chunkIndexing.VerifyCrawlChunksAsync(documentId, chunks, cancellationToken))
+                    throw new IndexingTaskTerminalException(
+                        $"chunk_verification_failed: Document {documentId} is missing current passages or valid vectors after indexing. Check Meilisearch chunk and embedder settings.", false);
+            }
+            else if (parentConfirmed && previouslyIndexed && !wasPending && sizeAfter == file.FileSize && lwAfter == file.LastWriteTimeUtc)
+            {
+                state.LastError = null;
+                await stateRepository.SaveAsync(state, cancellationToken);
+                return (FileSyncOutcome.Unchanged, null);
+            }
         }
         catch (IndexingTaskOutcomeUnknownException ex)
         {
+            state.LastError = ex.Message;
+            await stateRepository.SaveAsync(state, CancellationToken.None);
             return (FileSyncOutcome.Unresolved, ex.Message);
         }
         catch (IndexingTaskTerminalException ex)
         {
+            if (state.SyncStatus is CrawlSyncStatus.ParentIndexed or CrawlSyncStatus.Indexed)
+            {
+                state.SyncStatus = CrawlSyncStatus.ParentIndexed;
+                state.LastError = ex.Message;
+                await stateRepository.SaveAsync(state, CancellationToken.None);
+            }
             return (FileSyncOutcome.Failed, $"index_task_terminal: {ex.Message}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -263,8 +288,8 @@ public sealed class FileSynchronizationService(
         state.LastError = null;
         // Record an accepted UID even when cancellation arrives with the response.
         await stateRepository.SaveAsync(state, CancellationToken.None);
-        logger.LogDebug("Crawl {ScanId} document {DocumentId} is waiting for Meilisearch task {TaskUid} at stage {IndexingStage}",
-            state.LastSeenScanId, state.DocumentId, uid, stage);
+        logger.LogDebug("Crawl {ScanId} document {DocumentId} is waiting for Meilisearch task {TaskUid} at stage {IndexingStage}. Checkpoint submission {SubmittedAt}, monitoring started {MonitoringStartedAt}",
+            state.LastSeenScanId, state.DocumentId, uid, stage, state.IndexingTaskSubmittedAt, DateTimeOffset.UtcNow);
         await ObserveAsync(state, ct);
     }
 
@@ -300,6 +325,8 @@ public sealed class FileSynchronizationService(
                 {
                     string message = $"Last observed Meilisearch status: {status}.";
                     if (state.LastError == message) return;
+                    logger.LogDebug("Crawl {ScanId} document {DocumentId} observed Meilisearch task {TaskUid} at {Status}",
+                        state.LastSeenScanId, state.DocumentId, uid, status);
                     state.LastError = message;
                     await stateRepository.SaveAsync(state, CancellationToken.None);
                 }, ct);

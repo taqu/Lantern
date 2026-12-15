@@ -4,6 +4,7 @@ public interface IDocumentIndexingService
 {
     Task EnsureIndexAsync(CancellationToken cancellationToken = default);
     Task UpsertAsync(SearchDocument document, CancellationToken cancellationToken = default);
+    Task<bool> VerifyCrawlParentAsync(SearchDocument document, CancellationToken cancellationToken) => Task.FromResult(true);
     // Submits a document upsert and returns the Meilisearch task UID without waiting for completion.
     Task<int> SubmitUpsertAsync(SearchDocument document, CancellationToken cancellationToken = default);
     Task WaitAsync(int taskUid, string operation, CancellationToken cancellationToken = default);

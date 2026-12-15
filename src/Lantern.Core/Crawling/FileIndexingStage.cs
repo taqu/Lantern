@@ -6,6 +6,7 @@ public static class FileIndexingStage
     public const string Prune = "Obsolete passage removal";
     public const string PartialPassages = "Partial passage upsert";
     public const string Passages = "Passage upsert";
+    public const string PassagesAwaitingVerification = "Passage upsert awaiting vector verification";
     public const string DeletePassages = "Delete document passages";
     public const string DeleteParent = "Delete document";
 

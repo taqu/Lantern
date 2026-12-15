@@ -29,7 +29,14 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     private readonly string _filesDir = Path.Combine(Path.GetTempPath(), "lantern-crawl-files-" + Guid.NewGuid().ToString("N"));
     private ServiceProvider _services = null!;
 
-    private IFileCrawler Crawler => _services.GetRequiredService<IFileCrawler>();
+    private IFileCrawler Crawler
+    {
+        get
+        {
+            _services.GetRequiredService<HybridSearchReadiness>().CompleteIndexingSetup();
+            return _services.GetRequiredService<IFileCrawler>();
+        }
+    }
 
     public async Task InitializeAsync()
     {
@@ -80,7 +87,7 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     private FileCrawlerConfiguration MakeConfig(
         IReadOnlyList<string>? extensions = null,
         IReadOnlyList<string>? excluded = null,
-        bool recursive = true) =>
+        bool recursive = true, int concurrency = 2) =>
         new()
         {
             CrawlerId = Guid.NewGuid(),
@@ -90,7 +97,7 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
             IncludedExtensions = extensions ?? [".txt", ".md"],
             ExcludedDirectories = excluded ?? [],
             MaxFileSizeMB = 10,
-            MaxConcurrentFiles = 2
+            MaxConcurrentFiles = concurrency
         };
 
     [Fact]
@@ -163,28 +170,68 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     {
         await File.WriteAllTextAsync(Path.Combine(_filesDir, "hybrid.txt"), "A document awaiting hybrid readiness.");
         var readiness = _services.GetRequiredService<HybridSearchReadiness>();
-        readiness.SetReady(false);
         FileCrawlerConfiguration configuration = MakeConfig();
         var index = _services.GetRequiredService<TestIndex>();
+        IFileCrawler crawler = _services.GetRequiredService<IFileCrawler>();
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
-        Task<FileCrawlResult> run = Crawler.CrawlAsync(configuration, deadline.Token);
+        Task<FileCrawlResult> run = crawler.CrawlAsync(configuration, deadline.Token);
         if (becomesReady)
         {
             while (index.Documents.IsEmpty)
                 await Task.Delay(10, deadline.Token);
+            var settings = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            readiness.ReportIndexingSetup("observing Meilisearch embedder settings task 10", settings.Task);
+            await Task.Delay(TimeSpan.FromMilliseconds(1200), deadline.Token);
             Assert.False(run.IsCompleted);
-            readiness.SetReady(true);
+            readiness.CompleteIndexingSetup();
+            settings.SetResult();
         }
         FileCrawlResult first = await run;
         Assert.Equal(0, first.SkippedFiles);
         Assert.Equal(1, first.CompletedFiles);
         Assert.Equal(becomesReady ? CrawlStatus.Completed : CrawlStatus.IndexingUnresolved, first.Status);
         Assert.Equal(becomesReady ? 0 : 1, first.FailedFiles);
-        readiness.SetReady(true);
-        FileCrawlResult second = await Crawler.CrawlAsync(configuration, deadline.Token);
+        readiness.CompleteIndexingSetup();
+        FileCrawlResult second = await crawler.CrawlAsync(configuration, deadline.Token);
         Assert.Equal(CrawlStatus.Completed, second.Status);
         Assert.Equal(becomesReady ? 1 : 0, second.UnchangedFiles);
         Assert.Equal(1, index.Submissions);
+    }
+
+    [Fact]
+    public void StoredChunkVectorsMustMatchTheConfiguredEmbedderAndDimensions()
+    {
+        static JsonElement StoredVector(string name, int dimensions) => JsonSerializer.SerializeToElement(new
+        {
+            _vectors = new Dictionary<string, object>
+            {
+                [name] = new { regenerate = true, embeddings = new[] { new float[dimensions] } }
+            }
+        });
+
+        Assert.True(MeilisearchChunkIndexingService.HasValidVector(StoredVector("expected", 384), "expected"));
+        Assert.False(MeilisearchChunkIndexingService.HasValidVector(StoredVector("other", 384), "expected"));
+        Assert.False(MeilisearchChunkIndexingService.HasValidVector(StoredVector("expected", 383), "expected"));
+    }
+
+    [Fact]
+    public async Task SharedSearchProbeDoesNotStrandSeventeenDocumentsAfterTwoSucceed()
+    {
+        var readiness = _services.GetRequiredService<HybridSearchReadiness>();
+        var index = _services.GetRequiredService<TestIndex>();
+        for (int i = 0; i < 19; i++)
+            await File.WriteAllTextAsync(Path.Combine(_filesDir, $"probe-{i:D2}.txt"), $"Distinct searchable text for document {i}.");
+
+        index.Wait = (_, _) =>
+        {
+            if (index.Submissions == 3)
+                readiness.SetReady(false);
+            return Task.CompletedTask;
+        };
+        FileCrawlResult result = await Crawler.CrawlAsync(MakeConfig(concurrency: 1));
+        Assert.Equal(19, index.Documents.Count);
+        Assert.True(result.IndexedOrUpdatedFiles == 19,
+            $"Discovered {result.DiscoveredFiles}, completed {result.CompletedFiles}, indexed {result.IndexedOrUpdatedFiles}, failed {result.FailedFiles}. {result.Errors.FirstOrDefault()}");
     }
 
     [Fact]
@@ -410,7 +457,7 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     {
         using var transport = new DelayedTaskHandler(advancing);
         using var http = new HttpClient(transport) { BaseAddress = new Uri("http://meilisearch.test") };
-        var index = new MeilisearchIndexingService(new TestMeilisearchClientFactory(new MeilisearchClient(http, "test")),
+        var index = new MeilisearchIndexingService(new TestMeilisearchClientFactory(new MeilisearchClient(http, "test"), http),
             new MeilisearchOptions
             {
                 CrawlTaskNoProgressTimeoutSeconds = 1,
@@ -450,6 +497,11 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             int ms = (int)_elapsed.ElapsedMilliseconds;
+            if (request.RequestUri!.AbsolutePath == "/batches")
+            {
+                object[] steps = [new { currentStep = "embedding", finished = advancing ? ms / 250 : 0, total = 20 }];
+                return Reply(new { results = new[] { new { uid = 12, progress = new { steps }, duration = ms } } });
+            }
             if (request.RequestUri!.AbsolutePath == "/tasks")
             {
                 object[] results = advancing
@@ -460,7 +512,7 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
             Assert.Equal("/tasks/50", request.RequestUri.AbsolutePath);
             if (++Polls == 2 && advancing)
                 throw new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests);
-            string stage = advancing && ms >= 2100 ? "succeeded"
+            string stage = advancing && ms >= 3200 ? "succeeded"
                 : advancing && ms >= 1600 ? "processing" : "enqueued";
             return Reply(new
             {

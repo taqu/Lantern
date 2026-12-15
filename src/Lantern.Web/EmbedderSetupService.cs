@@ -1,5 +1,3 @@
-using System.Net.Http;
-using System.Text.Json;
 using Lantern.Core.Search;
 using Lantern.Embedding;
 using Lantern.Infrastructure.Search;
@@ -23,7 +21,6 @@ internal sealed class EmbedderSetupService : BackgroundService
     private readonly EmbeddingOptions _embeddingOptions;
     private readonly ILogger<EmbedderSetupService> _logger;
     private readonly HybridSearchReadiness _readiness;
-    private readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
 
     public EmbedderSetupService(
         EmbedderConfigurationService embedderConfig,
@@ -43,56 +40,6 @@ internal sealed class EmbedderSetupService : BackgroundService
         _readiness = readiness;
     }
 
-    // Returns false and logs if the embedding server cannot produce a valid response.
-    // This prevents Meilisearch from being pointed at an endpoint that will only fail.
-    private async Task<bool> VerifyEmbeddingServerAsync(string embedUrl, CancellationToken cancellationToken)
-    {
-        const string probe = "test";
-        try
-        {
-            using var request = new StringContent(
-                $"{{\"text\":\"{probe}\"}}",
-                System.Text.Encoding.UTF8,
-                "application/json");
-            using var response = await _httpClient.PostAsync(embedUrl, request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogError(
-                    "Embedding server preflight failed: {Status} {Url}. Embedder not configured.",
-                    (int)response.StatusCode, embedUrl);
-                return false;
-            }
-            using var doc = await JsonDocument.ParseAsync(
-                await response.Content.ReadAsStreamAsync(cancellationToken), default, cancellationToken);
-            if (!doc.RootElement.TryGetProperty("embedding", out var arr) ||
-               arr.ValueKind != JsonValueKind.Array)
-            {
-                _logger.LogError(
-                    "Embedding server response missing 'embedding' array at {Url}. Embedder not configured.",
-                    embedUrl);
-                return false;
-            }
-            int dims = arr.GetArrayLength();
-            if (dims != 384 || arr.EnumerateArray().Any(value => value.ValueKind != JsonValueKind.Number ||
-                !value.TryGetSingle(out float component) || !float.IsFinite(component)))
-            {
-                _logger.LogError(
-                    "Embedding server returned an invalid {Dims}-dimensional vector at {Url}. Embedder not configured.",
-                    dims, embedUrl);
-                return false;
-            }
-            _logger.LogInformation("Embedding server preflight passed: {Dims}-dimensional vector returned from {Url}.", dims, embedUrl);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogError(ex,
-                "Embedding server at {Url} is unreachable. Confirm the server is running and the address is correct. Embedder not configured.",
-                embedUrl);
-            return false;
-        }
-    }
-
     protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         try
@@ -103,6 +50,7 @@ internal sealed class EmbedderSetupService : BackgroundService
             if (cancellationToken.IsCancellationRequested) return;
 
             // 2. Wait for embedding model to load
+            _readiness.ReportIndexingSetup("loading the embedding model");
             while (_embeddingStatus.Status == ModelStatus.NotLoaded || _embeddingStatus.Status == ModelStatus.Loading)
             {
                 if (cancellationToken.IsCancellationRequested) return;
@@ -112,10 +60,12 @@ internal sealed class EmbedderSetupService : BackgroundService
             {
                 _logger.LogWarning("Embedding model failed to load; hybrid search embedder not configured. {Message}",
                     _embeddingStatus.Message);
+                _readiness.ReportIndexingSetup("loading the embedding model", failure: "The embedding model failed to load. Check Lantern embedding logs.");
                 return;
             }
 
             // 3. Ensure chunk index exists (retry on transient Meilisearch errors)
+            _readiness.ReportIndexingSetup("initializing the Meilisearch chunk index");
             while (!cancellationToken.IsCancellationRequested)
             {
                 try
@@ -132,37 +82,31 @@ internal sealed class EmbedderSetupService : BackgroundService
             if (cancellationToken.IsCancellationRequested) return;
 
             // 4. Wait for the embedding HTTP server to begin listening
+            _readiness.ReportIndexingSetup("waiting for the embedding HTTP server");
             await _embeddingStatus.Listening.WaitAsync(cancellationToken);
             if (cancellationToken.IsCancellationRequested) return;
             string embedUrl = _embeddingOptions.Endpoint.AbsoluteUri;
 
-            // 5. Verify embedding server responds with a valid vector (retry until ready)
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                if (await VerifyEmbeddingServerAsync(embedUrl, cancellationToken))
-                    break;
-                _logger.LogInformation("Embedding server preflight failed; retrying in 30 s.");
-                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
-            }
-            if (cancellationToken.IsCancellationRequested) return;
-
-            // 6. Configure the REST embedder on the Meilisearch chunk index (retry on failure)
+            // 5. Configure the REST embedder on the Meilisearch chunk index.
+            _readiness.ReportIndexingSetup("configuring the Meilisearch REST embedder");
             while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
-                    await _embedderConfig.ConfigureEmbedderAsync(embedUrl, cancellationToken);
+                    await _embedderConfig.ConfigureEmbedderAsync(embedUrl, cancellationToken, (uid, operation) =>
+                        _readiness.ReportIndexingSetup($"observing Meilisearch embedder settings task {uid}", operation));
                     break;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not (OperationCanceledException or IndexingTaskTerminalException))
                 {
                     _logger.LogError(ex, "Failed to configure Meilisearch embedder; retrying in 30 s.");
                     await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
                 }
             }
             if (cancellationToken.IsCancellationRequested) return;
+            _readiness.CompleteIndexingSetup();
 
-            // 7. Periodic semantic probe — sets readiness for the chunk indexing service
+            // 6. Periodic semantic probe for search health
             using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
             do
             {
@@ -185,16 +129,22 @@ internal sealed class EmbedderSetupService : BackgroundService
                             "Embedding endpoint: {EmbedUrl}",
                             _embeddingOptions.Endpoint.AbsoluteUri);
                     else
-                        _logger.LogWarning(ex, "Meilisearch semantic probe failed. Hybrid indexing suspended.");
+                        _logger.LogWarning(ex, "Meilisearch semantic query probe failed.");
                 }
             } while (await timer.WaitForNextTickAsync(cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
+        catch (IndexingTaskTerminalException ex)
+        {
+            _logger.LogError("Embedder setup failed. {Reason}", ex.Message);
+            _readiness.ReportIndexingSetup("initializing the embedder", failure: ex.Message);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled error in embedder setup service.");
+            _readiness.ReportIndexingSetup("initializing the embedder", failure: "Embedder setup stopped. Check Lantern embedder setup logs.");
         }
     }
 
@@ -209,6 +159,5 @@ internal sealed class EmbedderSetupService : BackgroundService
     {
         _readiness.SetReady(false);
         base.Dispose();
-        _httpClient.Dispose();
     }
 }

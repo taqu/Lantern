@@ -100,10 +100,11 @@ public sealed class EmbeddingServer : BackgroundService
         }
 
         TaskCompletionSource<float[]> tcs = new TaskCompletionSource<float[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        EmbeddingRequestItem item = new EmbeddingRequestItem(request.Text, tcs, context.RequestAborted);
+        EmbeddingRequestItem item = new(request.Text, tcs, context.RequestAborted) { TraceId = context.TraceIdentifier };
         try
         {
             long queuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            _logger.LogDebug("Embedding request {TraceId} entering inference queue at {QueuedAt}", item.TraceId, DateTimeOffset.UtcNow);
             await _queue.EnqueueAsync(item, context.RequestAborted);
             await Task.WhenAny(item.Started.Task, tcs.Task).WaitAsync(context.RequestAborted);
             _logger.LogDebug("Embedding request {TraceId} waited {QueueMs} ms for inference",

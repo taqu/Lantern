@@ -24,6 +24,9 @@ public interface IMeilisearchClientFactory
     /// </summary>
     MeilisearchClient GetIndexingClient();
 
+    // The SDK does not expose vector retrieval on the documents API or batch progress.
+    HttpClient? GetIndexingHttpClient() => null;
+
     /// <summary>
     /// Administrative client for authorized server-side maintenance.
     /// Includes <c>Indexing</c> + task cancellation, dumps, and snapshots;

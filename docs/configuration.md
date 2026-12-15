@@ -335,7 +335,7 @@ rules. Use the search engine's own settings for custom dictionaries.
 | Key | Type | Default | Purpose | Values | Unit | Example |
 | --- | --- | --- | --- | --- | --- | --- |
 | `FileCrawling:QueueCapacity` | int | `32` | Bounded file crawler work queue | Positive recommended | — | `32` |
-| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | Shared wait per file crawl, starting when the first document needs an unready embedder. An unresolved job can resume from confirmed parent documents | > 0 | seconds | `90` |
+| `FileCrawling:HybridReadinessTimeoutSeconds` | int | `90` | No-progress window while waiting for local embedder setup. Submitted REST embedder settings and crawl indexing tasks use the Meilisearch task progress monitor | > 0 | seconds | `90` |
 | `FileCrawling:FollowDirectoryLinks` | bool | `false` | Reserved link traversal switch. Directory enumeration applies its existing link policy | true, false | — | `true` |
 
 ### WebCrawling
