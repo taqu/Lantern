@@ -137,7 +137,9 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
         {
             var outstanding = await Client.GetTasksAsync(new TasksQuery
             {
-                IndexUids = indexes, Statuses = unfinished, Limit = 100
+                IndexUids = indexes,
+                Statuses = unfinished,
+                Limit = 100
             }, ct);
             List<int> uids = outstanding.Results.Select(task => task.Uid).ToList();
             if (uids.Count == 0)
@@ -145,7 +147,9 @@ internal sealed class MeilisearchTestSession : IAsyncDisposable
 
             var cancellation = await Client.CancelTasksAsync(new CancelTasksQuery
             {
-                IndexUids = indexes, Uids = uids, Statuses = unfinished
+                IndexUids = indexes,
+                Uids = uids,
+                Statuses = unfinished
             }, ct);
             await WaitForSuccessAsync(cancellation, ct);
             foreach (int uid in uids)

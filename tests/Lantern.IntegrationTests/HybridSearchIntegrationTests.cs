@@ -208,6 +208,7 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
 
     [Fact]
     [Trait("Category", "MeilisearchIntegration")]
+    [Trait("Category", "Embedding")]
     public async Task SearchChunksPageAsync_HybridMode_EmbedderNotConfigured_ThrowsSearchException()
     {
 
@@ -227,6 +228,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task SearchChunksPageAsync_HybridMode_JapaneseQuery_ReturnsResults()
     {
 
@@ -250,6 +253,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task SearchChunksPageAsync_HybridMode_WithEmbedder_ReturnsPopulatedHits()
     {
 
@@ -272,6 +277,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task SearchChunksPageAsync_HybridMode_EmptyResults_HitsIsEmptyNotNull()
     {
 
@@ -288,6 +295,8 @@ public sealed class HybridSearchIntegrationTests : IAsyncLifetime
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EmbeddingIntegration")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task HybridPagesContainRankedDocumentsAndStopAtTheEngineLimit()
     {
         const string query = "gpu rendering performance";

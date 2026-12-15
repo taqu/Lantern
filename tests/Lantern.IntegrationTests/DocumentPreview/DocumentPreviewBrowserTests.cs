@@ -296,6 +296,8 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public Task HybridProductionCrawlerFilesOpenPreviews() => VerifyProductionCrawlerFilesOpenPreviewsAsync(hybrid: true);
 
     private async Task VerifyProductionCrawlerFilesOpenPreviewsAsync(bool hybrid)
@@ -634,6 +636,8 @@ public sealed class DocumentPreviewBrowserTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public Task HybridSearchResultsOpenAuthorizedPreviews() => VerifySearchResultsOpenAuthorizedPreviewsAsync(hybrid: true);
 
     private async Task VerifySearchResultsOpenAuthorizedPreviewsAsync(bool hybrid)

@@ -144,6 +144,7 @@ public sealed class MatchingPassageServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridReusesTheOriginalThresholdAndEmbedsTheQueryOncePerContext()
     {
         string a = await _site.AddFileAsync("a.txt", "x"u8.ToArray());
@@ -165,6 +166,7 @@ public sealed class MatchingPassageServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task ConfiguredPassageThresholdCanOnlyBeStricter()
     {
         await using PreviewTestSite weaker = CreateSite(new() { ["MatchingPassages:RankingScoreThreshold"] = "0.3" });
@@ -181,6 +183,7 @@ public sealed class MatchingPassageServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridPolicyKeepsLiteralMatchesAndStrongSemanticPassagesOnly()
     {
         string id = await _site.AddFileAsync("gi.pdf", "%PDF"u8.ToArray());

@@ -84,11 +84,18 @@ jobs:
       - name: Format check
         run: dotnet format --verify-no-changes
 
+      - name: Checkout qualification test script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: artifacts/qualification-tooling
+          sparse-checkout: scripts/Test-Standard.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Unit and component tests
-        run: >
-          dotnet test --configuration Release --no-build
-          --filter "Category=Unit|Category=Component"
-          --logger "trx;LogFileName=unit-tests.trx"
+        shell: pwsh
+        run: ./artifacts/qualification-tooling/scripts/Test-Standard.ps1 -SourceRoot . -NoBuild -LogFileName unit-tests.trx
 
       - name: Upload unit test results
         if: always()

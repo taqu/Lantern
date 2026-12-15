@@ -29,13 +29,13 @@ jobs:
         include:
           - os: ubuntu-latest
             profile: UX-3 Functional
-            filter: Category=Browser&Feature=UX3&Category!=ExternalEmbedding
+            filter: Category=Browser&Feature=UX3&Category!=ExternalEmbedding&Category!=Embedding&Category!=HybridIndexing
           - os: windows-latest
             profile: UX-3 Functional
-            filter: Category=Browser&Feature=UX3&Category!=ExternalEmbedding
+            filter: Category=Browser&Feature=UX3&Category!=ExternalEmbedding&Category!=Embedding&Category!=HybridIndexing
           - os: ubuntu-latest
             profile: Live Browser Tests
-            filter: Category=Browser&Feature!=UX3&Category!=ExternalEmbedding
+            filter: Category=Browser&Feature!=UX3&Category!=ExternalEmbedding&Category!=Embedding&Category!=HybridIndexing
     env:
       LANTERN_TEST_MEILI_URL: http://127.0.0.1:17700
       LANTERN_TEST_MEILI_API_KEY: lantern-ci-${{ github.run_id }}-${{ github.run_attempt }}-browser-test
@@ -147,7 +147,7 @@ jobs:
               $env:LANTERN_UX3_PHASE_LOG = Join-Path $results.FullName "theme-$attempt-phases.log"
               $testArguments = @(
                   'test', 'tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj', '--configuration', 'Release',
-                  '--no-build', '--filter', 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference',
+                  '--no-build', '--filter', 'FullyQualifiedName=Lantern.IntegrationTests.ThemeBrowserTests.ThemeSwitchesPreserveGeometryFocusAndPreference&Category!=Embedding&Category!=HybridIndexing',
                   '--logger', "trx;LogFileName=theme-$attempt.trx", '--results-directory', $results.FullName,
                   '--blame-hang-timeout', '60s', '--blame-hang-dump-type', 'none',
                   '--', 'RunConfiguration.TreatNoTestsAsError=true'
@@ -220,7 +220,7 @@ jobs:
           export LANTERN_UX3_VISUAL_ARTIFACTS="$PWD/artifacts/ux3-visual"
           dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj \
             --configuration Release \
-            --filter "Feature=UX3&Category=VisualRegression&Category!=ExternalEmbedding" \
+            --filter "Feature=UX3&Category=VisualRegression&Category!=ExternalEmbedding&Category!=Embedding&Category!=HybridIndexing" \
             --logger "trx;LogFileName=ux3-visual.trx" \
             --results-directory artifacts/test-results/visual \
             -- RunConfiguration.TreatNoTestsAsError=true

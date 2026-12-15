@@ -1,0 +1,159 @@
+name: Embedding Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Test scope
+        type: choice
+        options: [all, unit-component, integration]
+        default: all
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  unit-component:
+    name: Embedding Unit and Component Tests (${{ matrix.os }})
+    if: inputs.scope != 'integration'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run embedding unit and component tests
+        run: >-
+          dotnet test Lantern.slnx
+          --configuration Release
+          --filter "(Category=Unit|Category=Component)&(Category=Embedding|Category=HybridIndexing)"
+          --logger "trx;LogFileName=embedding-unit-component.trx"
+          --collect:"XPlat Code Coverage"
+      - name: Upload unit and component results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: embedding-unit-component-${{ runner.os }}
+          path: |
+            tests/**/TestResults/embedding-unit-component.trx
+            tests/**/TestResults/**/coverage.cobertura.xml
+          retention-days: 30
+
+  meilisearch:
+    name: Embedding Meilisearch Integration Tests (${{ matrix.os }})
+    if: inputs.scope != 'unit-component'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    env:
+      MEILISEARCH_VERSION: '1.57.0'
+      MEILISEARCH_SHA256: '032CD009E73A16FF77BBBF1FC911A03D6F8672F57E02D8A43310C63732BF6888'
+      LANTERN_TEST_MEILI_URL: http://127.0.0.1:17700
+      LANTERN_TEST_MEILI_API_KEY: lantern-embedding-${{ github.run_id }}-${{ github.run_attempt }}-meilisearch
+      LANTERN_TEST_MEILI_INDEX_PREFIX: lantern-embedding-${{ github.run_id }}-${{ github.run_attempt }}
+      LANTERN_TEST_MEILI_TIMEOUT_SECONDS: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Start isolated Meilisearch (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          docker run --detach --name lantern-embedding-meilisearch --network host \
+            --env MEILI_HTTP_ADDR=127.0.0.1:17700 \
+            --env MEILI_ENV=production \
+            --env MEILI_NO_ANALYTICS=true \
+            --env MEILI_MASTER_KEY="$LANTERN_TEST_MEILI_API_KEY" \
+            --env MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS=127.0.0.1/32 \
+            "getmeili/meilisearch:v$MEILISEARCH_VERSION"
+
+      - name: Start isolated Meilisearch (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $directory = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "lantern-meili-$([guid]::NewGuid())")
+          $exe = Join-Path $directory.FullName 'meilisearch.exe'
+          $url = "https://github.com/meilisearch/meilisearch/releases/download/v$env:MEILISEARCH_VERSION/meilisearch-windows-amd64.exe"
+          Invoke-WebRequest -Uri $url -OutFile $exe
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:MEILISEARCH_SHA256) {
+              throw 'Meilisearch checksum mismatch.'
+          }
+          $env:MEILI_MASTER_KEY = $env:LANTERN_TEST_MEILI_API_KEY
+          $env:MEILI_EXPERIMENTAL_ALLOWED_IP_NETWORKS = '127.0.0.1/32'
+          $process = Start-Process -FilePath $exe -WorkingDirectory $directory.FullName -WindowStyle Hidden -PassThru `
+              -ArgumentList '--http-addr 127.0.0.1:17700 --db-path data.ms --env production --no-analytics' `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'embedding-meili-out.log') `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'embedding-meili-error.log')
+          "EMBEDDING_MEILI_PID=$($process.Id)" >> $env:GITHUB_ENV
+
+      - name: Wait for authenticated Meilisearch readiness
+        shell: pwsh
+        run: |
+          $headers = @{ Authorization = "Bearer $env:LANTERN_TEST_MEILI_API_KEY" }
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline) {
+              try {
+                  $version = Invoke-RestMethod "$env:LANTERN_TEST_MEILI_URL/version" -Headers $headers -TimeoutSec 3
+                  if ($version.pkgVersion -eq $env:MEILISEARCH_VERSION) { exit 0 }
+              } catch {
+                  Write-Verbose $_
+              }
+              Start-Sleep -Seconds 2
+          }
+          throw "Meilisearch $env:MEILISEARCH_VERSION did not accept authenticated requests within 60 seconds."
+
+      - name: Run embedding Meilisearch integration tests
+        timeout-minutes: 20
+        run: >-
+          dotnet test tests/Lantern.IntegrationTests/Lantern.IntegrationTests.csproj
+          --configuration Release
+          --filter "Category=MeilisearchIntegration&(Category=Embedding|Category=HybridIndexing)"
+          --logger "trx;LogFileName=embedding-integration.trx"
+          --results-directory artifacts/test-results/embedding-integration
+          --collect:"XPlat Code Coverage"
+
+      - name: Capture Meilisearch logs and remove container
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          if docker inspect lantern-embedding-meilisearch >/dev/null 2>&1; then
+            docker logs lantern-embedding-meilisearch > "$RUNNER_TEMP/embedding-meili-out.log" 2>&1
+            docker rm --force --volumes lantern-embedding-meilisearch
+          fi
+
+      - name: Stop Meilisearch (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:EMBEDDING_MEILI_PID) {
+              Get-Process -Id $env:EMBEDDING_MEILI_PID -ErrorAction SilentlyContinue | Stop-Process
+          }
+
+      - name: Upload integration results and Meilisearch logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: embedding-integration-${{ runner.os }}
+          path: |
+            artifacts/test-results/embedding-integration/
+            ${{ runner.temp }}/embedding-meili-*.log
+          retention-days: 30
+
+  native:
+    name: Real model validation (Windows)
+    if: inputs.scope != 'unit-component'
+    uses: ./.github/workflows/native-embedding.yml

@@ -36,6 +36,8 @@ public sealed class NativeEmbeddingTests(ITestOutputHelper output) : IAsyncLifet
     [Fact]
     [Trait("Category", "ExternalEmbedding")]
     [Trait("Category", "EndToEnd")]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task GraniteProducesStoredVectorsAndSemanticHits()
     {
         Uri endpointUrl = _session.Settings.Endpoint;

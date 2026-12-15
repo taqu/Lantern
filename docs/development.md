@@ -273,7 +273,7 @@ To enable it, add to `appsettings.Development.Local.json`:
 
 ```shell
 git lfs pull --include="tests/Lantern.IntegrationTests/data/**,samples/documents/**" --exclude=""
-dotnet test Lantern.slnx --configuration Release
+pwsh -File ./scripts/Test-Standard.ps1
 ```
 
 This runs the unit and component tests on Windows or Linux. See

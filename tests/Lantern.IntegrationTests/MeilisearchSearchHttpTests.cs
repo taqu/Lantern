@@ -12,6 +12,7 @@ namespace Lantern.IntegrationTests;
 public sealed class MeilisearchSearchHttpTests
 {
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequestSendsScopedKeyAndMapsSearchHits()
     {
         using HttpClient http = new HttpClient(new SearchHandler(async (request, cancellationToken) =>
@@ -53,6 +54,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_ExplicitThreshold_SendsConfiguredValue()
     {
         double? capturedThreshold = null;
@@ -71,6 +73,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_ThresholdZero_OmitsThresholdFromRequest()
     {
         bool thresholdPresent = false;
@@ -107,6 +110,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_LogRankingScoresEnabled_SendsShowRankingScore()
     {
         bool showRankingScorePresent = false;
@@ -143,6 +147,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_AlwaysSendsShowRankingScore()
     {
         bool showRankingScorePresent = false;
@@ -162,6 +167,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_AppSideFiltering_ExcludesChunksBelowThreshold()
     {
         using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
@@ -180,6 +186,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_AppSideFiltering_IncludesChunksAtExactThreshold()
     {
         using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
@@ -197,6 +204,7 @@ public sealed class MeilisearchSearchHttpTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public async Task HybridRequest_AppSideFiltering_PassesChunksWithNoScore()
     {
         // When _rankingScore is absent (null), the chunk must not be filtered.
@@ -233,6 +241,7 @@ public sealed class MeilisearchSearchHttpTests
     [InlineData(HttpStatusCode.OK, """{"hits":null,"estimatedTotalHits":0}""")]
     [InlineData(HttpStatusCode.OK, """{"hits":[{"id":"missing-document-id"}],"estimatedTotalHits":1}""")]
     [InlineData(HttpStatusCode.OK, """{"hits":[{"id":"blank-document-id","documentId":" "}],"estimatedTotalHits":1}""")]
+    [Trait("Category", "Embedding")]
     public async Task InvalidResponseSurfacesSearchError(HttpStatusCode status, string body)
     {
         using HttpClient http = new HttpClient(new SearchHandler((_, _) => Task.FromResult(Json(status, body))))

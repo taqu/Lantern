@@ -169,6 +169,8 @@ public sealed class MultilingualSearchIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task ChunkKeywordSearchDeduplicatesAndPaginatesWithMissingVectors()
     {
         string indexName = _session.NewIndexUid("multilingual-chunks");

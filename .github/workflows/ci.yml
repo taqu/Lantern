@@ -112,13 +112,8 @@ jobs:
         run: dotnet restore Lantern.slnx
 
       - name: Run unit and component tests
-        run: >
-          dotnet test Lantern.slnx
-          --configuration Release
-          --no-restore
-          --filter "Category=Unit|Category=Component"
-          --logger "trx;LogFileName=default.trx"
-          --collect:"XPlat Code Coverage"
+        shell: pwsh
+        run: ./scripts/Test-Standard.ps1 -NoRestore -LogFileName default.trx -CollectCoverage
 
       - name: Setup Python
         uses: actions/setup-python@v5

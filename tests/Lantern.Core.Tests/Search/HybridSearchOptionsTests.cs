@@ -59,6 +59,7 @@ public sealed class HybridSearchOptionsTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public void DefaultDistribution_IsNull()
     {
         var opts = new HybridSearchOptions();
@@ -66,6 +67,7 @@ public sealed class HybridSearchOptionsTests
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
     public void GetValidationError_NullDistribution_ReturnsNull()
     {
         var opts = new HybridSearchOptions { Distribution = null };
@@ -76,6 +78,7 @@ public sealed class HybridSearchOptionsTests
     [InlineData(0.5, 0.1)]
     [InlineData(0.0, 0.01)]
     [InlineData(1.0, 0.5)]
+    [Trait("Category", "Embedding")]
     public void GetValidationError_ValidDistribution_ReturnsNull(double mean, double sigma)
     {
         var opts = new HybridSearchOptions
@@ -89,6 +92,7 @@ public sealed class HybridSearchOptionsTests
     [InlineData(-0.1, 0.1)]
     [InlineData(1.1, 0.1)]
     [InlineData(double.NaN, 0.1)]
+    [Trait("Category", "Embedding")]
     public void GetValidationError_InvalidDistributionMean_ReturnsError(double mean, double sigma)
     {
         var opts = new HybridSearchOptions
@@ -103,6 +107,7 @@ public sealed class HybridSearchOptionsTests
     [InlineData(0.5, -0.1)]
     [InlineData(0.5, 1.1)]
     [InlineData(0.5, double.NaN)]
+    [Trait("Category", "Embedding")]
     public void GetValidationError_InvalidDistributionSigma_ReturnsError(double mean, double sigma)
     {
         var opts = new HybridSearchOptions

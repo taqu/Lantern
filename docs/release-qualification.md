@@ -20,10 +20,11 @@ dotnet build --configuration Release
 ### 2. Unit and component tests
 
 ```powershell
-dotnet test Lantern.slnx --configuration Release
+./scripts/Test-Standard.ps1
 ```
 
-All selected tests must pass. Platform-specific capability skips are documented in [Testing](testing.md).
+The gate runs the standard Unit and Component selection and excludes `Embedding`
+and `HybridIndexing`. Platform-specific skips are documented in [Testing](testing.md).
 
 ### 3. SQLite integration tests
 
@@ -35,7 +36,8 @@ restart recovery, and integrity constraints.
 ### 4. Meilisearch integration tests
 
 Requires a real Meilisearch Community Edition process.
-Verified via `ci.yml` `integration-tests` job.
+CI and release call `meilisearch-integration.yml` for the standard Meilisearch
+selection, which excludes `Embedding` and `HybridIndexing`.
 
 ### 5. Document extraction regression tests
 
@@ -70,12 +72,12 @@ metadata synchronization, category filtering.
 
 Verified as part of `Lantern.IntegrationTests`.
 Categories: authentication/authorization, web crawler SSRF, filesystem
-security, extraction security, search security, embedding security.
+security, extraction security, and search security.
 
-### 11. Browser tests
+### 11. Browser tests (optional)
 
-Verified by `release.yml` `browser-tests` job via `browser-tests.yml`.
-Runs on Linux with a Meilisearch Docker service. No embedding runtime or model required.
+Run `browser-tests.yml` manually for Playwright checks. The live preview cases
+use isolated Meilisearch.
 
 ### 12. Native embedding tests (optional)
 
@@ -97,9 +99,10 @@ inference for real model tests.
 
 ### 13. Hybrid search integration tests (optional)
 
-Verified by `native-embedding.yml` when triggered manually.
-Requires: real Meilisearch, real embedding model, REST embedder configured.
-Covered by the `ExternalEmbedding` category.
+Dispatch `embedding-validation.yml` to run the Windows and Linux hybrid crawl and
+vector regressions against isolated Meilisearch. The Windows native job also
+validates hybrid search with the actual model. Standard CI and release validation
+do not certify embedding or hybrid indexing correctness.
 
 ### 14. Backup and recovery verification
 
@@ -195,7 +198,7 @@ Run it manually when changes affect embedding or hybrid search behavior.
 
 ## Native Model Availability
 
-The GGUF model is not committed to the repository. When running external embedding tests
+The GGUF model is stored in Git LFS. When running external embedding tests
 before release:
 
 1. Ensure the model is present at `resources/granite-embedding-97M-multilingual-r2.gguf`.
@@ -209,9 +212,7 @@ before release:
   on standard GitHub-hosted runners. Full UNC coverage relies on path normalization
   tests; real share access must be verified manually.
 
-- The GGUF model is not available on GitHub-hosted runners. The `native-embedding.yml`
-  workflow requires either a self-hosted runner with the model installed, or the model
-  must be provided another way (see `docs/ci.md`).
+- The hosted native job requires access to the Git LFS model. See [CI Infrastructure](ci.md).
 
 - Backup/restore cross-system consistency testing requires coordinated
   Meilisearch and SQLite backup state, which is partially manual.

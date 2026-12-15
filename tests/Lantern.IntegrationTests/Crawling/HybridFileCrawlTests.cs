@@ -25,6 +25,8 @@ public sealed class HybridFileCrawlCollection;
 
 [Collection(nameof(HybridFileCrawlCollection))]
 [Trait("Category", "MeilisearchIntegration")]
+[Trait("Category", "Embedding")]
+[Trait("Category", "HybridIndexing")]
 public sealed class HybridFileCrawlTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Embedder = "controlled";
@@ -216,7 +218,9 @@ public sealed class HybridFileCrawlTests(ITestOutputHelper output) : IAsyncLifet
             {
                 var queued = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
                 {
-                    IndexUids = [_parentIndex], Statuses = [TaskInfoStatus.Enqueued], Limit = 1
+                    IndexUids = [_parentIndex],
+                    Statuses = [TaskInfoStatus.Enqueued],
+                    Limit = 1
                 }, Ct);
                 if (queued.Results.Any())
                     break;
@@ -240,7 +244,9 @@ public sealed class HybridFileCrawlTests(ITestOutputHelper output) : IAsyncLifet
         Assert.Equal(19, _embeddingCalls);
         var tasks = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
         {
-            IndexUids = [_parentIndex, _chunkIndex], Types = [TaskInfoType.DocumentAdditionOrUpdate], Limit = 100
+            IndexUids = [_parentIndex, _chunkIndex],
+            Types = [TaskInfoType.DocumentAdditionOrUpdate],
+            Limit = 100
         }, Ct);
         Assert.Contains(tasks.Results, task => task.IndexUid == _parentIndex &&
             task.StartedAt - task.EnqueuedAt > TimeSpan.FromSeconds(10));
@@ -413,7 +419,8 @@ public sealed class HybridFileCrawlTests(ITestOutputHelper output) : IAsyncLifet
             await Task.Delay(TimeSpan.FromSeconds(10.5), Ct);
             var active = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
             {
-                IndexUids = [_chunkIndex], Statuses = [TaskInfoStatus.Processing]
+                IndexUids = [_chunkIndex],
+                Statuses = [TaskInfoStatus.Processing]
             }, Ct);
             Assert.Single(active.Results);
         }

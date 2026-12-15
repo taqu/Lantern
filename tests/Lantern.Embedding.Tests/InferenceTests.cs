@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace Lantern.Embedding.Tests;
 
 [Trait("Category", "Unit")]
+[Trait("Category", "Embedding")]
 public sealed class InferenceTests
 {
     [Theory]

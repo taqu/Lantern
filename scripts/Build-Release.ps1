@@ -93,9 +93,7 @@ Push-Location -LiteralPath $RepoRoot
 try {
     if (-not $SkipTests) {
         Write-Step "Running unit and component tests..."
-        & dotnet test (Join-Path $RepoRoot "Lantern.slnx") --configuration Release 2>&1 |
-            Select-String -Pattern 'Passed|Failed|Error|Skipped' | Select-Object -Last 5
-        if ($LASTEXITCODE -ne 0) { Write-Fail "Unit or component tests failed" }
+        & (Join-Path $ToolRoot 'scripts/Test-Standard.ps1') -SourceRoot $RepoRoot
         Write-OK "Unit and component tests passed"
     }
 

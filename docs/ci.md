@@ -6,18 +6,20 @@ This document describes the GitHub Actions CI configuration for Lantern.
 
 | Workflow | Trigger | Tests |
 |---|---|---|
-| `ci.yml` | Branch pushes, PRs to `main`, and manual runs | Unit/Component (Windows + Linux), Meilisearch integration, Browser |
-| `browser-tests.yml` | Called from `ci.yml` and `release.yml` | Playwright Browser tests on Linux with Meilisearch Docker service |
+| `ci.yml` | Branch pushes, PRs to `main`, and manual runs | Standard Unit/Component (Windows + Linux) and Meilisearch integration |
+| `browser-tests.yml` | Manual dispatch or reusable call | Playwright checks on Linux and Windows |
 | `meilisearch-integration.yml` | Called from `ci.yml` and `release.yml` | Meilisearch integration tests on Linux |
-| `release.yml` | Version tags or manual runs | Unit/Component, Meilisearch, Browser, then packaging and smoke tests |
-| `native-embedding.yml` | Manual dispatch only | `ExternalEmbedding` tests (real Granite GGUF + LlamaPure). Not a release dependency. |
+| `release.yml` | Version tags or manual runs | Standard Unit/Component and Meilisearch, then packaging and smoke tests |
+| `embedding-validation.yml` | Manual dispatch | Embedding Unit/Component and Meilisearch integration on Windows and Linux, plus the native Windows job |
+| `native-embedding.yml` | Manual dispatch or reusable call | `ExternalEmbedding` tests using the Granite GGUF and LlamaPure on Windows |
 
-The standard CI and release workflows do not require the external embedding runtime or
-the Granite GGUF model. All `ExternalEmbedding` tests are excluded from standard runs.
+Standard CI and release validation exclude `Embedding` and `HybridIndexing` tests.
+Embedding validation runs independently, with separate test and coverage artifacts.
 
 The `unit-tests` matrix runs on `windows-latest` and `ubuntu-latest`.
-It restores and builds the solution, fetches only the document fixtures from
-Git LFS, and runs xUnit categories `Unit` and `Component`.
+It restores the solution, fetches only the document fixtures from Git LFS, and uses
+`scripts/Test-Standard.ps1` to build and test the three standard test projects. The
+solution build also compiles production embedding code.
 Publish validation runs after the matrix and smoke-tests the published
 application with synthetic cached role keys and an offline search endpoint.
 The format and dependency-audit jobs run independently after the build.
@@ -28,37 +30,18 @@ and category prerequisites.
 
 ## Meilisearch Setup
 
-Integration tests run against a real Meilisearch Community Edition process. Docker is not required.
+The reusable standard job starts Meilisearch 1.57.0 in Docker on Linux. It binds to
+`127.0.0.1:17700`, checks the version with run-specific credentials, and uses
+unique index names and test data.
 
-### Binary
+The standard integration filter is
+`Category=MeilisearchIntegration&Category!=Embedding&Category!=HybridIndexing`.
+An unreachable instance, missing test key, or failed Meilisearch task fails the job.
 
-| Property | Value |
-|---|---|
-| Version | 1.57.0 |
-| Source | Official GitHub release (`meilisearch/meilisearch`) |
-| File | `meilisearch-windows-amd64.exe` |
-| SHA-256 | `032CD009E73A16FF77BBBF1FC911A03D6F8672F57E02D8A43310C63732BF6888` |
-| Cache key | `meilisearch-windows-amd64-{version}` |
-
-The binary is cached in GitHub Actions by version. A cache miss downloads from the official release URL and verifies the SHA-256 before proceeding. A checksum mismatch fails the job.
-
-### Lifecycle in CI
-
-1. Download and verify binary (or restore from cache).
-2. Generate an ephemeral master key (random 48-character alphanumeric string, not a secret).
-3. Create an isolated temporary data directory under `$RUNNER_TEMP`.
-4. Start the process bound to `127.0.0.1:17700 --no-analytics`.
-5. Poll `/health` up to 60 seconds. Fail if Meilisearch does not become ready.
-6. Export `MEILI_MASTER_KEY` and `MEILI_HOST` for the test runner.
-7. Run tests.
-8. Stop and clean up the process and data directory (runs even on failure).
-
-Meilisearch stdout and stderr are captured to `$RUNNER_TEMP/meili-out.log` and `meili-err.log`. On failure these are uploaded as artifacts.
-
-### Failure Policy
-
-The dedicated job runs `--filter "Category=Integration"`. An unreachable
-instance, missing test key, or failed Meilisearch task fails verification.
+The manual embedding integration job also runs on Windows with the checksum-verified
+Meilisearch binary. It allows REST requests to the loopback test provider and
+uploads Meilisearch diagnostics. Test fixtures retain their provider until
+outstanding tasks can be reconciled.
 
 ## NuGet Caching
 
@@ -80,9 +63,8 @@ category (which covers `EmbeddingIntegration`, `EndToEnd`, and `Evaluation`).
 The selected tests start Lantern's LlamaPure embedding host and fail if the model is
 unavailable.
 
-This workflow is not called from `ci.yml` or `release.yml`. Trigger it manually in an
-environment where the GGUF model is available. See `docs/release-qualification.md` for
-when to run it before tagging a release.
+Dispatch it directly or select `integration` or `all` in `embedding-validation.yml`.
+See [Release Qualification](release-qualification.md) for the optional release checks.
 
 ## Artifact Collection
 
@@ -91,6 +73,8 @@ when to run it before tagging a release.
 | `default-test-results-Windows` / `default-test-results-Linux` | TRX and coverage from all three test projects | 30 days |
 | `integration-test-results` | TRX and coverage from real Meilisearch tests | 30 days |
 | `browser-test-results` | TRX and coverage from Playwright browser tests | 30 days |
+| `embedding-unit-component-<OS>` | TRX and coverage from embedding Unit and Component tests | 30 days |
+| `embedding-integration-<OS>` | TRX, coverage, and Meilisearch logs from embedding integration | 30 days |
 | `embedding-test-results` | TRX and coverage from `ExternalEmbedding` tests (manual run only) | 30 days |
 | `dependency-audit` | `nuget-audit.txt` | 30 days |
 | `publish-win-x64` | `Lantern.Web.exe` + `wwwroot/` | 7 days |

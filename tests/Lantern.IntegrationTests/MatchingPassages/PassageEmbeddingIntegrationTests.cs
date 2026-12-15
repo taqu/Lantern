@@ -15,6 +15,8 @@ namespace Lantern.IntegrationTests.MatchingPassages;
 /// </summary>
 [Trait("Category", "ExternalEmbedding")]
 [Trait("Category", "EmbeddingIntegration")]
+[Trait("Category", "Embedding")]
+[Trait("Category", "HybridIndexing")]
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class PassageEmbeddingIntegrationTests : IAsyncLifetime
 {

@@ -1,5 +1,5 @@
 <RunSettings>
   <RunConfiguration>
-    <TestCaseFilter>Category=Unit|Category=Component</TestCaseFilter>
+    <TestCaseFilter>(Category=Unit|Category=Component)&amp;Category!=Embedding&amp;Category!=HybridIndexing</TestCaseFilter>
   </RunConfiguration>
 </RunSettings>

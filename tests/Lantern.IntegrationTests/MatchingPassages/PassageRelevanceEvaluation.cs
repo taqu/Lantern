@@ -55,6 +55,8 @@ public static class PassageRelevanceSet
 
 [Trait("Category", "ExternalEmbedding")]
 [Trait("Category", "Evaluation")]
+[Trait("Category", "Embedding")]
+[Trait("Category", "HybridIndexing")]
 [Collection(nameof(RealEmbeddingTests))]
 public sealed class PassageRelevanceEvaluation(Xunit.Abstractions.ITestOutputHelper output) : IAsyncLifetime
 {

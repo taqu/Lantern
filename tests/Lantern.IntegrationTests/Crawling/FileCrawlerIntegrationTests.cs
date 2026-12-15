@@ -166,6 +166,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task ModelReadinessDoesNotTurnDiscoveredDocumentsIntoSkips(bool becomesReady)
     {
         await File.WriteAllTextAsync(Path.Combine(_filesDir, "hybrid.txt"), "A document awaiting hybrid readiness.");
@@ -199,6 +201,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public void StoredChunkVectorsMustMatchTheConfiguredEmbedderAndDimensions()
     {
         static JsonElement StoredVector(string name, int dimensions) => JsonSerializer.SerializeToElement(new
@@ -215,6 +219,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task SharedSearchProbeDoesNotStrandSeventeenDocumentsAfterTwoSucceed()
     {
         var readiness = _services.GetRequiredService<HybridSearchReadiness>();
@@ -514,7 +520,9 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
                 throw new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests);
             string stage = advancing && ms >= 3200 ? "succeeded"
                 : processing ? "processing" : "enqueued";
-            return Reply(new { results = new[] { new
+            return Reply(new
+            {
+                results = new[] { new
             {
                 uid = 50,
                 indexUid = "lantern-documents",
@@ -522,7 +530,8 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
                 enqueuedAt = _enqueued,
                 startedAt = processing ? startedAt : (DateTimeOffset?)null,
                 type = "documentAdditionOrUpdate"
-            } } });
+            } }
+            });
         }
 
         private static Task<HttpResponseMessage> Reply(object body) =>

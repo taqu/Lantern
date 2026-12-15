@@ -236,6 +236,8 @@ public sealed class PassageSearchIntegrationTests : IAsyncLifetime
     // ── Hybrid with deterministic vectors ─────────────────────────────────
 
     [Fact]
+    [Trait("Category", "Embedding")]
+    [Trait("Category", "HybridIndexing")]
     public async Task HybridPassagesUseTheContextVectorThresholdAndScope()
     {
         // A separate index with a user-provided embedder and fixed 3-dimensional vectors.
