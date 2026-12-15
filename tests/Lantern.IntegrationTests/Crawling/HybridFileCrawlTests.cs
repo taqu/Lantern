@@ -46,8 +46,12 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         string files = Directory.CreateDirectory(Path.Combine(_root, "files")).FullName;
         _crawlerConfig = new FileCrawlerConfiguration
         {
-            CrawlerId = Guid.NewGuid(), Name = "Hybrid regression files", RootPath = files,
-            IncludedExtensions = [".txt"], MaxConcurrentFiles = 1, MaxFileSizeMB = 1
+            CrawlerId = Guid.NewGuid(),
+            Name = "Hybrid regression files",
+            RootPath = files,
+            IncludedExtensions = [".txt"],
+            MaxConcurrentFiles = 1,
+            MaxFileSizeMB = 1
         };
         _parentIndex = _session.NewIndexUid("hybrid-files");
         _chunkIndex = _session.NewIndexUid("hybrid-file-chunks");
@@ -185,14 +189,22 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
                 string id = DocumentId(path);
                 await parents.UpsertAsync(DocumentNormalizer.Normalize(new SearchDocument
                 {
-                    SourceId = _crawlerConfig.CrawlerId.ToString(), SourceType = "file", Path = path,
-                    Title = Path.GetFileNameWithoutExtension(file.Name), Content = await File.ReadAllTextAsync(path, Ct), ModifiedAt = file.LastWriteTimeUtc,
-                    Extension = file.Extension, Size = file.Length
+                    SourceId = _crawlerConfig.CrawlerId.ToString(),
+                    SourceType = "file",
+                    Path = path,
+                    Title = Path.GetFileNameWithoutExtension(file.Name),
+                    Content = await File.ReadAllTextAsync(path, Ct),
+                    ModifiedAt = file.LastWriteTimeUtc,
+                    Extension = file.Extension,
+                    Size = file.Length
                 }), Ct);
                 await states.SaveAsync(new FileState
                 {
-                    CrawlerId = _crawlerConfig.CrawlerId, DocumentId = id, CanonicalPath = path,
-                    FileSize = file.Length, LastWriteTimeUtc = file.LastWriteTimeUtc,
+                    CrawlerId = _crawlerConfig.CrawlerId,
+                    DocumentId = id,
+                    CanonicalPath = path,
+                    FileSize = file.Length,
+                    LastWriteTimeUtc = file.LastWriteTimeUtc,
                     SyncStatus = CrawlSyncStatus.ParentIndexed
                 }, Ct);
                 Assert.Equal(0, (await _session.Client.Index(_chunkIndex).GetDocumentsAsync<JsonElement>(
@@ -207,7 +219,9 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         Assert.Equal(19, (await _session.Client.Index(_chunkIndex).GetStatsAsync(Ct)).NumberOfDocuments);
         var parentWrites = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
         {
-            IndexUids = [_parentIndex], Types = [TaskInfoType.DocumentAdditionOrUpdate], Limit = 100
+            IndexUids = [_parentIndex],
+            Types = [TaskInfoType.DocumentAdditionOrUpdate],
+            Limit = 100
         }, Ct);
         Assert.Equal(19, parentWrites.Results.Count());
     }
@@ -280,7 +294,8 @@ public sealed class HybridFileCrawlTests : IAsyncLifetime
         await AssertStoredAsync([path]);
         var chunkWrites = await _session.Client.GetTasksAsync(new Meilisearch.QueryParameters.TasksQuery
         {
-            IndexUids = [_chunkIndex], Types = [TaskInfoType.DocumentAdditionOrUpdate]
+            IndexUids = [_chunkIndex],
+            Types = [TaskInfoType.DocumentAdditionOrUpdate]
         }, Ct);
         Assert.Equal(uid, Assert.Single(chunkWrites.Results).Uid);
     }

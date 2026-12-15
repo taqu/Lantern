@@ -29,8 +29,11 @@ public sealed class FileSynchronizationService(
         bool verifyHybrid = chunkIndexing.CanVerifyCrawlChunks;
         FileState? existing = await stateRepository.FindAsync(crawlerId, file.CanonicalPath, cancellationToken);
         bool wasPending = existing?.PendingMeilisearchTaskUid is not null;
-        if (existing is { PendingMeilisearchTaskUid: not null,
-            SyncStatus: CrawlSyncStatus.IndexingPending or CrawlSyncStatus.WaitingForEmbeddingReadiness })
+        if (existing is
+            {
+                PendingMeilisearchTaskUid: not null,
+                SyncStatus: CrawlSyncStatus.IndexingPending or CrawlSyncStatus.WaitingForEmbeddingReadiness
+            })
         {
             if (existing.SyncStatus == CrawlSyncStatus.WaitingForEmbeddingReadiness)
                 existing.IndexingStage = FileIndexingStage.Parent;

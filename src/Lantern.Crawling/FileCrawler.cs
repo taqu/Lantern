@@ -92,9 +92,15 @@ public sealed class FileCrawler(
             lock (counters)
                 return new JobProgress
                 {
-                    DiscoveredFiles = discovered, ProcessedFiles = indexed + updated, IndexedFiles = indexed,
-                    UnchangedFiles = unchanged, FailedFiles = failed, SkippedFiles = skipped, CanceledFiles = canceled,
-                    QueuedFiles = discovered - active - Completed(), ActiveFiles = active
+                    DiscoveredFiles = discovered,
+                    ProcessedFiles = indexed + updated,
+                    IndexedFiles = indexed,
+                    UnchangedFiles = unchanged,
+                    FailedFiles = failed,
+                    SkippedFiles = skipped,
+                    CanceledFiles = canceled,
+                    QueuedFiles = discovered - active - Completed(),
+                    ActiveFiles = active
                 };
         }
 

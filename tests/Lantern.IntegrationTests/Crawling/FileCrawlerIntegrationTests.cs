@@ -1,7 +1,7 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Lantern.Core.Crawling;
 using Lantern.Core.Jobs;
@@ -516,7 +516,10 @@ public sealed class FileCrawlerIntegrationTests : IAsyncLifetime
                 : advancing && ms >= 1600 ? "processing" : "enqueued";
             return Reply(new
             {
-                uid = 50, indexUid = "lantern-documents", status = stage, enqueuedAt = _enqueued,
+                uid = 50,
+                indexUid = "lantern-documents",
+                status = stage,
+                enqueuedAt = _enqueued,
                 type = "documentAdditionOrUpdate"
             });
         }
